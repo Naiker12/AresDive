@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Permisos de las ventanas de AresDive","local":true,"windows":["main","command-bar","overlay"],"permissions":["core:default"]}}

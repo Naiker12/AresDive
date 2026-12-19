@@ -1,0 +1,170 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --radius: 0.5rem;
+  --background: rgba(32, 32, 32, 0.78);
+  --foreground: #ffffff;
+  --card: rgba(44, 44, 44, 0.88);
+  --card-foreground: #ffffff;
+  --popover: rgba(35, 35, 35, 0.94);
+  --popover-foreground: #ffffff;
+  --primary: #c8102e;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.08);
+  --secondary-foreground: #ffffff;
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: rgba(255, 255, 255, 0.68);
+  --accent: rgba(255, 255, 255, 0.1);
+  --accent-foreground: #ffffff;
+  --destructive: #ff99a4;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #e2657c;
+  --ad-app-canvas: #111015;
+  --ad-surface-solid: #202020;
+  --ad-success: #6ccb5f;
+  --ad-warning: #fce100;
+  --ad-glow: 0 0 24px rgba(200, 16, 46, 0.24);
+  --ad-shadow-float: 0 18px 60px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --ad-dur-instant: 80ms;
+  --ad-dur-fast: 120ms;
+  --ad-dur-base: 200ms;
+  --ad-dur-slow: 320ms;
+  --ad-dur-brand: 600ms;
+  --ad-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ad-ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ad-ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  font-family: var(--font-sans);
+  color: var(--foreground);
+  background: var(--ad-app-canvas);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --background: rgba(243, 243, 243, 0.82);
+    --foreground: #1b1b1b;
+    --card: rgba(255, 255, 255, 0.9);
+    --card-foreground: #1b1b1b;
+    --popover: rgba(252, 252, 252, 0.96);
+    --popover-foreground: #1b1b1b;
+    --secondary: rgba(0, 0, 0, 0.06);
+    --secondary-foreground: #1b1b1b;
+    --muted: rgba(0, 0, 0, 0.05);
+    --muted-foreground: rgba(0, 0, 0, 0.64);
+    --accent: rgba(0, 0, 0, 0.07);
+    --accent-foreground: #1b1b1b;
+    --destructive: #c42b1c;
+    --border: rgba(0, 0, 0, 0.1);
+    --input: rgba(0, 0, 0, 0.14);
+    --ring: #a61d35;
+    --ad-app-canvas: #f3f3f3;
+    --ad-surface-solid: #f3f3f3;
+    --ad-shadow-float: 0 18px 60px rgba(0, 0, 0, 0.16), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: rgba(32, 32, 32, 0.78);
+  --foreground: #ffffff;
+  --card: rgba(44, 44, 44, 0.88);
+  --card-foreground: #ffffff;
+  --popover: rgba(35, 35, 35, 0.94);
+  --popover-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.08);
+  --secondary-foreground: #ffffff;
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: rgba(255, 255, 255, 0.68);
+  --accent: rgba(255, 255, 255, 0.1);
+  --accent-foreground: #ffffff;
+  --destructive: #ff99a4;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #e2657c;
+  --ad-app-canvas: #111015;
+  --ad-surface-solid: #202020;
+  --ad-shadow-float: 0 18px 60px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: rgba(243, 243, 243, 0.82);
+  --foreground: #1b1b1b;
+  --card: rgba(255, 255, 255, 0.9);
+  --card-foreground: #1b1b1b;
+  --popover: rgba(252, 252, 252, 0.96);
+  --popover-foreground: #1b1b1b;
+  --secondary: rgba(0, 0, 0, 0.06);
+  --secondary-foreground: #1b1b1b;
+  --muted: rgba(0, 0, 0, 0.05);
+  --muted-foreground: rgba(0, 0, 0, 0.64);
+  --accent: rgba(0, 0, 0, 0.07);
+  --accent-foreground: #1b1b1b;
+  --destructive: #c42b1c;
+  --border: rgba(0, 0, 0, 0.1);
+  --input: rgba(0, 0, 0, 0.14);
+  --ring: #a61d35;
+  --ad-app-canvas: #f3f3f3;
+  --ad-surface-solid: #f3f3f3;
+  --ad-shadow-float: 0 18px 60px rgba(0, 0, 0, 0.16), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
+}
+
+:root[data-transparency="off"] {
+  --background: var(--ad-surface-solid);
+  --card: var(--ad-surface-solid);
+  --popover: var(--ad-surface-solid);
+}
+
+@media (forced-colors: active) {
+  :root {
+    --background: Canvas;
+    --foreground: CanvasText;
+    --card: Canvas;
+    --card-foreground: CanvasText;
+    --popover: Canvas;
+    --popover-foreground: CanvasText;
+    --primary: Highlight;
+    --primary-foreground: HighlightText;
+    --border: CanvasText;
+    --ring: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ad-dur-instant: 0ms;
+    --ad-dur-fast: 0ms;
+    --ad-dur-base: 0ms;
+    --ad-dur-slow: 0ms;
+    --ad-dur-brand: 0ms;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+}

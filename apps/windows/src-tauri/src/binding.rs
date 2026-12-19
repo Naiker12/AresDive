@@ -1,0 +1,105 @@
+//! Bind a single approved policy decision to a single isolated UIA action.
+use crate::executor::{self, Action, Target};
+#[cfg(not(test))]
+use crate::executor::WorkerRequest;
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub target: Target,
+    pub task: String,
+    pub app: String,
+    pub window: String,
+    pub epoch: u64,
+    pub elements: HashMap<u32, String>,
+}
+
+pub(crate) fn execute_approved(
+    snapshot: &Snapshot,
+    command: &Value,
+    approval: &mut Option<Value>,
+    drive_mode: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    if cancelled() {
+        return Err("Tarea detenida.");
+    }
+    let accepted = approval.take().ok_or("Falta aprobaciÃƒÂ³n.")?;
+    let line = command
+        .get("line")
+        .and_then(Value::as_str)
+        .ok_or("Comando invÃƒÂ¡lido.")?;
+    let target = command.get("target").ok_or("Falta destino.")?;
+    if command.get("task").and_then(Value::as_str) != Some(snapshot.task.as_str())
+        || command.get("frame_epoch").and_then(Value::as_u64) != Some(snapshot.epoch)
+        || target.get("device").and_then(Value::as_str) != Some("local-win")
+        || target.get("app").and_then(Value::as_str) != Some(snapshot.app.as_str())
+        || target.get("window").and_then(Value::as_str) != Some(snapshot.window.as_str())
+        || accepted.get("task") != command.get("task")
+        || accepted.get("target") != Some(target)
+        || accepted.get("action").and_then(Value::as_str) != Some(line)
+    {
+        return Err("La aprobaciÃƒÂ³n, el destino o la observaciÃƒÂ³n no coinciden.");
+    }
+    if drive_mode {
+        if !matches!(line.split_whitespace().next(), Some("click" | "type" | "press")) {
+            return Err("AcciÃƒÂ³n no admitida en Drive.");
+        }
+        #[cfg(test)]
+        return crate::input::execute(snapshot.target.hwnd, line)
+            .map_err(|_| "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada.");
+        #[cfg(not(test))]
+        return executor::run_worker(
+            WorkerRequest::Drive { target: snapshot.target, command: line.to_string() },
+            cancelled,
+        )
+        .map(|_| ())
+        .map_err(|_| "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada.");
+    }
+    let (verb, arguments) = line.split_once(' ').ok_or("Comando invÃƒÂ¡lido.")?;
+    let (reference, action) = if verb == "type" {
+        let (reference, encoded) = arguments.split_once(' ').ok_or("Falta texto.")?;
+        let decoded: String = serde_json::from_str(encoded).map_err(|_| "Texto invÃƒÂ¡lido.")?;
+        (reference, Some(decoded))
+    } else if verb == "press" {
+        (arguments, None)
+    } else {
+        return Err("AcciÃƒÂ³n no admitida.");
+    };
+    let index: u32 = reference
+        .strip_prefix('#')
+        .ok_or("Control no vinculado.")?
+        .parse()
+        .map_err(|_| "Control invÃƒÂ¡lido.")?;
+    let id = snapshot
+        .elements
+        .get(&index)
+        .ok_or("Control fuera de la observaciÃƒÂ³n.")?;
+    if cancelled() {
+        return Err("Tarea detenida.");
+    }
+    let action = match action {
+        Some(text) => Action::SetText { id: id.clone(), text },
+        None => Action::Invoke { id: id.clone() },
+    };
+    #[cfg(test)]
+    {
+        let _ = cancelled;
+        executor::execute(snapshot.target, action, || false)
+    }
+    #[cfg(not(test))]
+    {
+        executor::run_worker(
+            WorkerRequest::Execute {
+                target: snapshot.target,
+                index,
+                expected_id: id.clone(),
+                action,
+            },
+            cancelled,
+        )
+        .map(|_| ())
+        .map_err(|_| "UIA falló, se detuvo o agotó 15 segundos; revisa el estado de la ventana.")
+    }
+}

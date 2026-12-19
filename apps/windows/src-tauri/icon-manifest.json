@@ -1,0 +1,6 @@
+{
+  "default": "../src/assets/brand/aresdive-app-icon.svg",
+  "bg_color": "#202020",
+  "android_fg": "../src/assets/brand/aresdive-android-foreground.svg",
+  "android_fg_scale": 85
+}
