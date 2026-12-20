@@ -138,6 +138,7 @@ class Error(Base):
     code: str
     message: str
     recoverable: bool = True
+    outcome: TaskOutcome | None = None
 
 class Stop(Base):
     type: Literal["stop"] = "stop"

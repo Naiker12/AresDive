@@ -567,14 +567,18 @@ export function CommandBar() {
           } else if (e.type === "error" || e.type === "client_error") {
             setBusy(false);
             setConfirmation(null);
-            setLastProviderError(e.message);
+            const displayError =
+              e.type === "error"
+                ? formatOutcomeMessage(e.outcome) || e.message
+                : e.message;
+            setLastProviderError(displayError);
             playCue("error", current.current);
             setActivity("Error");
-            setNotice(e.message);
+            setNotice(displayError);
             const modelIssue = /modelo|endpoint|api key|clave|proveedor|404|401|403|cuota|rate.?limit/i.test(e.message);
             setExpanded(false);
             void invoke("show_notice", {
-              text: e.message,
+              text: displayError,
               action: modelIssue ? "open-settings:models" : "retry-voice",
               kind: "error",
               key: "task-error",
@@ -622,14 +626,21 @@ export function CommandBar() {
       void invoke("dismiss_notice", { key: "live-voice" }).catch(() => undefined);
     }
   }, [voice.phase, partial]);
+  const waitingSeconds = Math.floor(elapsedMs / 1000);
   useEffect(() => {
     if (!isTauri()) return;
     if (busy && !confirmation && !consentPrompt && !expanded) {
-      void invoke("show_notice", { text: activity || "Trabajando…", kind: "live", key: "task-working" }).catch(() => undefined);
+      const slow =
+        waitingSeconds >= 6 &&
+        (activity === "Conectando…" || activity === "Pensando…" || !activity);
+      const text = slow
+        ? `El modelo está tardando · ${waitingSeconds} s`
+        : activity || "Trabajando…";
+      void invoke("show_notice", { text, kind: "live", key: "task-working" }).catch(() => undefined);
     } else {
       void invoke("dismiss_notice", { key: "task-working" }).catch(() => undefined);
     }
-  }, [busy, confirmation, consentPrompt, expanded, activity]);
+  }, [busy, confirmation, consentPrompt, expanded, activity, waitingSeconds >= 6 ? waitingSeconds : 0]);
   useEffect(() => {
     if (!isTauri()) return;
     const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,

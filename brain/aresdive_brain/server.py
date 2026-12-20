@@ -169,8 +169,8 @@ async def receive(ws: WebSocket):
     return adapter.validate_python(await ws.receive_json())
 
 
-async def error(ws: WebSocket, code: str, message: str) -> None:
-    await send(ws, Error(**envelope(), code=code, message=message))
+async def error(ws: WebSocket, code: str, message: str, outcome: TaskOutcome | None = None) -> None:
+    await send(ws, Error(**envelope(), code=code, message=message, outcome=outcome))
 
 
 @app.websocket('/ws')
@@ -236,14 +236,22 @@ async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerPro
         outcome = TaskOutcome(task=task_id, verdict='stopped')
         await send(ws, State(**envelope(), state='idle', task=task_id, outcome=outcome))
     except ProviderError as exc:
-        await error(ws, 'provider_error', str(exc))
+        msg = str(exc)
+        await error(ws, 'provider_error', msg,
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason=msg[:200] or 'provider_error'))
     except (TimeoutError, BudgetExceeded) as exc:
         code = str(exc) if isinstance(exc, BudgetExceeded) else 'time_limit'
-        await error(ws, 'budget_exceeded', f'Task stopped: {code}.')
+        msg = f'Task stopped: {code}.'
+        await error(ws, 'budget_exceeded', msg,
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason=msg[:200]))
     except (InvalidCommand, ValidationError, ValueError):
-        await error(ws, 'invalid_message', 'Invalid command or client message.')
+        msg = 'Invalid command or client message.'
+        await error(ws, 'invalid_message', msg,
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason=msg))
     except OSError:
-        await error(ws, 'audit_error', 'Audit failed; task stopped.')
+        msg = 'Audit failed; task stopped.'
+        await error(ws, 'audit_error', msg,
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason=msg))
 
 
 def _record_timing(task_id: str, mode: str, timings: dict[str, float | None], usage: dict[str, int] | None) -> None:
@@ -308,7 +316,10 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'evaluated')
                 if verdict.decision == Decision.DENY:
                     blocked_count += 1
-                    await error(ws, 'policy_denied', verdict.reason)
+                    await error(ws, 'policy_denied', verdict.reason,
+                                outcome=TaskOutcome(task=task_id, verdict='blocked',
+                                                    executed=executed_count, simulated=simulated_count,
+                                                    blocked=blocked_count, reason=verdict.reason[:200]))
                     return
                 if verdict.decision == Decision.CONFIRM:
                     request = ConfirmRequest(**envelope(), task=task_id, action=action.line,
@@ -319,7 +330,10 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                         reply = await asyncio.wait_for(receive(ws), timeout=request.timeout_s)
                     except asyncio.TimeoutError:
                         audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'timeout')
-                        await error(ws, 'confirmation_timeout', 'Confirmation expired; action cancelled.')
+                        await error(ws, 'confirmation_timeout', 'Confirmation expired; action cancelled.',
+                                    outcome=TaskOutcome(task=task_id, verdict='blocked',
+                                                        executed=executed_count, simulated=simulated_count,
+                                                        blocked=blocked_count + 1, reason='Confirmation expired'))
                         return
                     if isinstance(reply, Stop):
                         audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'stopped')
@@ -328,7 +342,10 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     accepted = isinstance(reply, ConfirmResponse) and reply.request_id == request.id and reply.accepted
                     audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'accepted' if accepted else 'rejected')
                     if not accepted:
-                        await error(ws, 'confirmation_denied', 'Confirmation rejected or invalid; action cancelled.')
+                        await error(ws, 'confirmation_denied', 'Confirmation rejected or invalid; action cancelled.',
+                                    outcome=TaskOutcome(task=task_id, verdict='blocked',
+                                                        executed=executed_count, simulated=simulated_count,
+                                                        blocked=blocked_count + 1, reason='Confirmation rejected'))
                         return
                 budget.check_time()
                 if inference_ms is None:
@@ -395,7 +412,10 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
         parser.finish()
         if not reobserved:
             break
-    await error(ws, 'incomplete_task', 'Provider finished without a done command.')
+    await error(ws, 'incomplete_task', 'Provider finished without a done command.',
+                outcome=TaskOutcome(task=task_id, verdict='incomplete',
+                                    executed=executed_count, simulated=simulated_count,
+                                    blocked=blocked_count, reason='sin comando done'))
 
 
 def _bind_loopback(port: int) -> pysocket.socket:

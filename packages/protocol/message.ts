@@ -62,6 +62,7 @@ export interface Error {
   "code": string;
   "message": string;
   "recoverable"?: boolean;
+  "outcome"?: TaskOutcome | null;
 }
 
 export interface Hello {
