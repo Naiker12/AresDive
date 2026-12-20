@@ -1,10 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod accelerators;
 mod binding;
 mod capture;
+mod desktop;
 mod executor;
 mod input;
+mod notifications;
 mod observe;
+mod providers;
+mod redact;
+mod settings;
 mod stop_hook;
+mod whisper;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -13,9 +20,9 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, WindowEvent,
+    Emitter, Manager, Runtime, WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tungstenite::{client::IntoClientRequest, connect, Message};
 
 #[derive(Debug)]
@@ -76,8 +83,7 @@ fn is_informational(line: &str) -> bool {
 }
 
 fn is_drive_allowed(line: &str) -> bool {
-    let Some((verb, _)) = line.split_once(' ') else { return false };
-    matches!(verb, "click" | "type" | "press")
+    input::validate_command(line).is_ok()
 }
 
 fn matches_approval(command: &Value, approval: &Value) -> bool {
@@ -95,9 +101,23 @@ fn send(
         .send(Message::Text(value.to_string().into()))
         .map_err(|e| e.to_string())
 }
-fn notify(app: &tauri::AppHandle, event: Value) {
+fn notify<R: Runtime>(app: &tauri::AppHandle<R>, event: Value) {
     let _ = app.emit("brain-event", &event);
     let kind = event["type"].as_str().unwrap_or_default();
+    if let Ok(prefs) = settings::load_preferences(app.clone()) {
+        let done = kind == "state" && event["state"] == "done";
+        let failed = kind == "client_error" || kind == "error";
+        if prefs.notifications && ((done && prefs.notify_completion) || failed) {
+            notifications::show(
+                app,
+                if done {
+                    "Tarea terminada"
+                } else {
+                    "La tarea necesita atención"
+                },
+            );
+        }
+    }
     let active = kind == "select-window"
         || kind == "confirm_request"
         || (kind == "state" && event["state"] == "thinking");
@@ -135,10 +155,24 @@ fn tray_icon_rgba() -> Vec<u8> {
     rgba
 }
 
-fn show_window(app: &tauri::AppHandle, label: &str) {
+fn show_window<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+fn tray_window_label(action: &str) -> Option<&'static str> {
+    match action {
+        "show" => Some("main"),
+        "command" => Some("command-bar"),
+        _ => None,
+    }
+}
+
+fn show_tray_window<R: Runtime>(app: &tauri::AppHandle<R>, action: &str) {
+    if let Some(label) = tray_window_label(action) {
+        show_window(app, label);
     }
 }
 
@@ -164,6 +198,8 @@ fn start_task(
     if token.is_empty() {
         return Err("ARESDIVE_TOKEN está vacío.".into());
     }
+    let profile = settings::load_preferences(app.clone())?;
+    let provider_config = providers::configuration(&profile)?;
     let (tx, rx) = mpsc::channel();
     let mut slot = state.0.lock().map_err(|_| "Error de sesión")?;
     if slot.is_some() {
@@ -180,41 +216,76 @@ fn start_task(
             while Instant::now() < selection_deadline {
                 if CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() {
                     notify(&app, json!({"type":"stopped"}));
-                    if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
+                    if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                        *slot = None;
+                    }
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if let Err(reason) = settings::verify_excluded(&app, hwnd) {
+                notify(&app, json!({"type":"client_error","message":reason}));
+                if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                    *slot = None;
+                }
+                return;
+            }
             match executor::run_worker(
-                executor::WorkerRequest::Observe { hwnd: hwnd.0 as isize },
-                || CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() || stop_hook::take_human_input(),
+                executor::WorkerRequest::Observe {
+                    hwnd: hwnd.0 as isize,
+                },
+                || {
+                    CANCELLED.load(Ordering::SeqCst)
+                        || stop_hook::is_stopped()
+                        || stop_hook::take_human_input()
+                },
             ) {
                 Ok(Some(data)) => {
-                    let target: executor::Target = match serde_json::from_value(data["target"].clone()) {
+                    let target: executor::Target = match serde_json::from_value(
+                        data["target"].clone(),
+                    ) {
                         Ok(target) => target,
                         Err(_) => {
-                            notify(&app, json!({"type":"client_error", "message":"Respuesta de observación inválida."}));
-                            if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
+                            notify(
+                                &app,
+                                json!({"type":"client_error", "message":"Respuesta de observación inválida."}),
+                            );
+                            if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                                *slot = None;
+                            }
                             return;
                         }
                     };
-                    let observation: observe::Observation = match serde_json::from_value(data["observation"].clone()) {
+                    let observation: observe::Observation = match serde_json::from_value(
+                        data["observation"].clone(),
+                    ) {
                         Ok(observation) => observation,
                         Err(_) => {
-                            notify(&app, json!({"type":"client_error", "message":"Respuesta de observación inválida."}));
-                            if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
+                            notify(
+                                &app,
+                                json!({"type":"client_error", "message":"Respuesta de observación inválida."}),
+                            );
+                            if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                                *slot = None;
+                            }
                             return;
                         }
                     };
-                    let mapping: std::collections::HashMap<u32, String> = match serde_json::from_value(data["mapping"].clone()) {
-                        Ok(mapping) => mapping,
-                        Err(_) => {
-                            notify(&app, json!({"type":"client_error", "message":"Mapa de controles inválido."}));
-                            if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
-                            return;
-                        }
-                    };
+                    let mapping: std::collections::HashMap<u32, String> =
+                        match serde_json::from_value(data["mapping"].clone()) {
+                            Ok(mapping) => mapping,
+                            Err(_) => {
+                                notify(
+                                    &app,
+                                    json!({"type":"client_error", "message":"Mapa de controles inválido."}),
+                                );
+                                if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                                    *slot = None;
+                                }
+                                return;
+                            }
+                        };
                     let elements: Vec<Value> = observation
                         .elements
                         .iter()
@@ -238,7 +309,9 @@ fn start_task(
                 Err(reason) => {
                     if CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() {
                         notify(&app, json!({"type":"stopped"}));
-                        if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
+                        if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                            *slot = None;
+                        }
                         return;
                     }
                     notify(&app, json!({"type":"client_error", "message":reason}));
@@ -248,15 +321,30 @@ fn start_task(
                     return;
                 }
                 Ok(None) => {
-                    notify(&app, json!({"type":"client_error", "message":"Observación vacía."}));
-                    if let Ok(mut slot) = app.state::<Session>().0.lock() { *slot = None; }
+                    notify(
+                        &app,
+                        json!({"type":"client_error", "message":"Observación vacía."}),
+                    );
+                    if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                        *slot = None;
+                    }
                     return;
                 }
             }
         } else {
             None
         };
-        if let Err(reason) = run_session(&app, &token, &text, rx, observation, real_mode, drive_mode) {
+        if let Err(reason) = run_session(
+            &app,
+            &token,
+            &text,
+            rx,
+            observation,
+            real_mode,
+            drive_mode,
+            provider_config,
+            "ws://127.0.0.1:8765/ws",
+        ) {
             notify(&app, json!({"type":"client_error", "message":reason}));
         }
         if let Ok(mut slot) = app.state::<Session>().0.lock() {
@@ -267,8 +355,8 @@ fn start_task(
     Ok(())
 }
 
-fn run_session(
-    app: &tauri::AppHandle,
+fn run_session<R: Runtime>(
+    app: &tauri::AppHandle<R>,
     token: &str,
     text: &str,
     rx: mpsc::Receiver<Control>,
@@ -282,8 +370,10 @@ fn run_session(
     )>,
     real_mode: bool,
     drive_mode: bool,
+    provider_config: Value,
+    endpoint: &str,
 ) -> Result<(), String> {
-    let mut request = "ws://127.0.0.1:8765/ws"
+    let mut request = endpoint
         .into_client_request()
         .map_err(|e| format!("Conexión: {e}"))?;
     request.headers_mut().insert(
@@ -301,11 +391,15 @@ fn run_session(
             .set_write_timeout(Some(Duration::from_secs(5)))
             .map_err(|e| e.to_string())?;
     }
+    send(&mut socket, &provider_config)?;
     let mut hello = envelope("hello");
     hello["platform"] = json!("windows");
     hello["capabilities"] = if real_mode {
-        if drive_mode { json!(["dry-run", "background", "drive"]) }
-        else { json!(["dry-run", "background"]) }
+        if drive_mode {
+            json!(["dry-run", "background", "drive"])
+        } else {
+            json!(["dry-run", "background"])
+        }
     } else {
         json!(["dry-run"])
     };
@@ -326,7 +420,10 @@ fn run_session(
         if stop_hook::take_human_input() {
             let _ = send(&mut socket, &envelope("stop"));
             let _ = socket.close(None);
-            notify(app, json!({"type":"stopped", "reason":"human_intervention"}));
+            notify(
+                app,
+                json!({"type":"stopped", "reason":"human_intervention"}),
+            );
             return Ok(());
         }
         if stop_hook::take_stop() {
@@ -433,7 +530,9 @@ fn run_session(
                 if drive_mode && !is_informational(line) && !is_drive_allowed(line) {
                     return Err("Acción fuera de la lista permitida de Drive.".into());
                 }
-                if !drive_mode && real_mode && !is_informational(line)
+                if !drive_mode
+                    && real_mode
+                    && !is_informational(line)
                     && !matches!(line.split_whitespace().next(), Some("type" | "press"))
                 {
                     return Err("Background solo admite type #N y press #N.".into());
@@ -452,10 +551,15 @@ fn run_session(
                 notify(app, value.clone());
                 let id = value["id"].as_str().ok_or("Comando sin identificador")?;
                 let started = Instant::now();
+                if real_mode && !is_informational(line) {
+                    notify(app, json!({"type":"action-start", "line":line}));
+                }
                 let execution = if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
                     binding::execute_approved(binding, &value, &mut approval, drive_mode, || {
-                        CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() || stop_hook::take_human_input()
+                        CANCELLED.load(Ordering::SeqCst)
+                            || stop_hook::is_stopped()
+                            || stop_hook::take_human_input()
                     })
                 } else {
                     approval.take();
@@ -468,6 +572,10 @@ fn run_session(
                 if let Err(reason) = execution {
                     result["error"] = json!(reason);
                 }
+                notify(
+                    app,
+                    json!({"type":"action-result","ok":result["ok"],"cmd_id":id}),
+                );
                 send(&mut socket, &result)?;
             }
             Some("confirm_request") => {
@@ -548,12 +656,12 @@ fn confirm_action(
         .map_err(|_| "La sesión terminó".into())
 }
 #[tauri::command]
-async fn inspect_foreground() -> Result<observe::Observation, String> {
+async fn inspect_foreground(app: tauri::AppHandle) -> Result<observe::Observation, String> {
     if INSPECTING.swap(true, Ordering::SeqCst) {
         return Err("Ya hay una inspección en curso.".into());
     }
     INSPECT_CANCELLED.store(false, Ordering::SeqCst);
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             if INSPECT_CANCELLED.load(Ordering::SeqCst) {
@@ -563,11 +671,20 @@ async fn inspect_foreground() -> Result<observe::Observation, String> {
             std::thread::sleep(Duration::from_millis(25));
         }
         let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if let Err(reason) = settings::verify_excluded(&app, hwnd) {
+            INSPECTING.store(false, Ordering::SeqCst);
+            return Err(reason);
+        }
         let result = executor::run_worker(
-            executor::WorkerRequest::Inspect { hwnd: hwnd.0 as isize },
+            executor::WorkerRequest::Inspect {
+                hwnd: hwnd.0 as isize,
+            },
             || INSPECT_CANCELLED.load(Ordering::SeqCst),
-        ).and_then(|value| serde_json::from_value(value.ok_or_else(|| "Inspección vacía.".to_string())?)
-            .map_err(|_| "Respuesta de inspección inválida.".to_string()));
+        )
+        .and_then(|value| {
+            serde_json::from_value(value.ok_or_else(|| "Inspección vacía.".to_string())?)
+                .map_err(|_| "Respuesta de inspección inválida.".to_string())
+        });
         INSPECTING.store(false, Ordering::SeqCst);
         result
     })
@@ -575,12 +692,12 @@ async fn inspect_foreground() -> Result<observe::Observation, String> {
     .map_err(|_| "No se pudo completar la observación.".to_string())?
 }
 #[tauri::command]
-async fn capture_foreground() -> Result<capture::Preview, String> {
+async fn capture_foreground(app: tauri::AppHandle) -> Result<capture::Preview, String> {
     if INSPECTING.swap(true, Ordering::SeqCst) {
         return Err("Ya hay una observación en curso.".into());
     }
     INSPECT_CANCELLED.store(false, Ordering::SeqCst);
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             if INSPECT_CANCELLED.load(Ordering::SeqCst) {
@@ -590,11 +707,29 @@ async fn capture_foreground() -> Result<capture::Preview, String> {
             std::thread::sleep(Duration::from_millis(25));
         }
         let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if let Err(reason) = settings::verify_excluded(&app, hwnd) {
+            INSPECTING.store(false, Ordering::SeqCst);
+            return Err(reason);
+        }
+        let prefs = match settings::load_preferences(app.clone()) {
+            Ok(p) => p,
+            Err(e) => {
+                INSPECTING.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
         let result = executor::run_worker(
-            executor::WorkerRequest::Capture { hwnd: hwnd.0 as isize },
+            executor::WorkerRequest::Capture {
+                hwnd: hwnd.0 as isize,
+                faces: prefs.redact_faces,
+                text: prefs.redact_text,
+            },
             || INSPECT_CANCELLED.load(Ordering::SeqCst),
-        ).and_then(|value| serde_json::from_value(value.ok_or_else(|| "Captura vacía.".to_string())?)
-            .map_err(|_| "Respuesta de captura inválida.".to_string()));
+        )
+        .and_then(|value| {
+            serde_json::from_value(value.ok_or_else(|| "Captura vacía.".to_string())?)
+                .map_err(|_| "Respuesta de captura inválida.".to_string())
+        });
         INSPECTING.store(false, Ordering::SeqCst);
         result
     })
@@ -644,20 +779,114 @@ fn show_command_bar(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn command_bar_ready(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("command-bar")
+        .ok_or("Barra no disponible")?;
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
+        let y = monitor.position().y + (32.0 * monitor.scale_factor()) as i32;
+        window
+            .set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+    }
+    if settings::load_preferences(app.clone())
+        .unwrap_or_default()
+        .tray_start
+    {
+        return Ok(());
+    }
+    show_command_bar(app)
+}
+
+#[tauri::command]
+fn resize_command_bar(
+    app: tauri::AppHandle,
+    expanded: bool,
+    listening: bool,
+) -> Result<(), String> {
+    let preferred = settings::load_preferences(app.clone())
+        .unwrap_or_default()
+        .bar_width;
+    let width = if expanded {
+        preferred.max(390)
+    } else if listening {
+        preferred
+    } else {
+        match preferred {
+            480 => 300,
+            560 => 350,
+            _ => 240,
+        }
+    };
+    let height = if expanded { 440 } else { 54 };
+    app.get_webview_window("command-bar")
+        .ok_or("Barra no disponible")?
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     if std::env::args_os().any(|arg| arg == "--aresdive-uia-worker") {
         executor::worker_main();
         return;
     }
     stop_hook::start();
-    let command_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
-    let handler_shortcut = command_shortcut.clone();
     tauri::Builder::default()
+        .manage(KeyBindings::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
-                    if shortcut != &handler_shortcut || event.state() != ShortcutState::Pressed {
+                    let Ok(keys) = app.state::<KeyBindings>().0.lock().map(|v| v.clone()) else {
                         return;
+                    };
+                    let pressed = event.state() == ShortcutState::Pressed;
+                    if pressed && EDITING_KEY.load(Ordering::Relaxed) {
+                        if let Some(settings) = app
+                            .get_webview_window("settings")
+                            .filter(|w| w.is_focused().unwrap_or(false))
+                        {
+                            if let Some(index) = keys.0.iter().position(|k| k == shortcut) {
+                                let _ = settings.emit("shortcut:existing", index);
+                            }
+                            return;
+                        }
+                    }
+                    match keys.0.iter().position(|k| k == shortcut) {
+                        Some(0) => {
+                            if pressed {
+                                let _ = show_command_bar(app.clone());
+                            }
+                            if let Some(bar) = app.get_webview_window("command-bar") {
+                                if keys.1 {
+                                    let _ = bar.emit("voice:hold", pressed);
+                                } else if pressed {
+                                    let _ = bar.emit("voice:toggle", ());
+                                }
+                            }
+                            return;
+                        }
+                        Some(2) if pressed => {
+                            let _ = settings::show_settings(app.clone(), None);
+                            return;
+                        }
+                        Some(3) if pressed => {
+                            if let Some(bar) = app.get_webview_window("command-bar") {
+                                let _ = bar.emit("task:confirm", ());
+                            }
+                            return;
+                        }
+                        Some(4) if pressed => {
+                            let _ = show_command_bar(app.clone());
+                            if let Some(bar) = app.get_webview_window("command-bar") {
+                                let _ = bar.emit("task:cycle-mode", ());
+                            }
+                            return;
+                        }
+                        Some(1) if pressed => {}
+                        _ => return,
                     }
                     if let Some(window) = app.get_webview_window("command-bar") {
                         if window.is_visible().unwrap_or(false) {
@@ -671,8 +900,17 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
-            if let Err(error) = app.global_shortcut().register(command_shortcut) {
-                eprintln!("No se pudo registrar Ctrl+Shift+Espacio: {error}");
+            if let Ok(prefs) = settings::load_preferences(app.handle().clone()) {
+                if let Err(e) = settings::set_process_priority(&prefs.process_priority) {
+                    eprintln!("{e}");
+                }
+                if let Some(bar) = app.get_webview_window("command-bar") {
+                    let _ = bar.set_always_on_top(prefs.always_on_top);
+                    let _ = bar.set_size(tauri::LogicalSize::new(240, 54));
+                }
+                if let Err(e) = bind_keys(app.handle(), &prefs) {
+                    eprintln!("{e}");
+                }
             }
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.set_ignore_cursor_events(true);
@@ -696,28 +934,42 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_window(app, "main"),
+                    "show" => show_tray_window(app, "show"),
                     "command" => {
-                        show_window(app, "command-bar");
+                        show_tray_window(app, "command");
                         let _ = app.emit("command-bar:show", ());
                     }
                     "quit" => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if matches!(event, TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    }) {
-                        show_window(&tray.app_handle(), "main");
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        show_tray_window(tray.app_handle(), "show");
                     }
                 })
                 .build(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
+            if window.label() == "settings" && matches!(event, WindowEvent::Focused(false)) {
+                let settings = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    if settings.is_visible().unwrap_or(false)
+                        && !settings.is_focused().unwrap_or(false)
+                    {
+                        let _ = settings.hide();
+                    }
+                });
+            }
+            if window.label() == "main" || window.label() == "settings" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();
@@ -726,6 +978,32 @@ fn main() {
         })
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
+            whisper::install_whisper,
+            whisper::whisper_status,
+            providers::open_provider_portal,
+            providers::voice_ready,
+            providers::transcribe_audio,
+            providers::test_speech_connection,
+            providers::has_provider_key,
+            providers::save_provider_key,
+            providers::delete_provider_key,
+            providers::list_provider_models,
+            providers::test_provider_connection,
+            desktop::install_ollama,
+            edit_shortcut,
+            shortcut_status,
+            accelerators::accelerator_sample,
+            desktop::audio_outputs,
+            desktop::installed_voices,
+            desktop::speak,
+            desktop::stop_speech,
+            settings::system_sample,
+            settings::process_sample,
+            settings::load_preferences,
+            settings::save_preferences,
+            settings::show_settings,
+            settings::toggle_settings,
+            settings::hide_settings,
             start_task,
             stop_task,
             confirm_action,
@@ -735,7 +1013,9 @@ fn main() {
             stop_shortcut_available,
             hide_command_bar,
             show_dashboard,
-            show_command_bar
+            show_command_bar,
+            command_bar_ready,
+            resize_command_bar
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar AresDive");
@@ -744,6 +1024,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_actions_open_the_expected_windows() {
+        assert_eq!(tray_window_label("show"), Some("main"));
+        assert_eq!(tray_window_label("command"), Some("command-bar"));
+        assert_eq!(tray_window_label("unknown"), None);
+    }
 
     #[test]
     fn confirmation_is_bound_to_the_current_request_and_single_use() {
@@ -792,4 +1079,67 @@ mod tests {
         assert_eq!(first["v"], 1);
         assert_ne!(first["id"], second["id"]);
     }
+}
+
+static EDITING_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[tauri::command]
+fn edit_shortcut(active: bool) {
+    EDITING_KEY.store(active, Ordering::Relaxed);
+}
+#[tauri::command]
+fn shortcut_status(app: tauri::AppHandle) -> bool {
+    app.state::<KeyBindings>()
+        .0
+        .lock()
+        .is_ok_and(|v| v.0.len() == 5)
+}
+#[derive(Default)]
+struct KeyBindings(std::sync::Mutex<(Vec<Shortcut>, bool)>);
+fn parse_keys(p: &settings::Preferences) -> Result<Vec<Shortcut>, String> {
+    let mut keys = vec![];
+    for raw in [
+        &p.talk_key,
+        &p.bar_key,
+        &p.settings_key,
+        &p.confirm_key,
+        &p.mode_key,
+    ] {
+        let key: Shortcut = raw.parse().map_err(|_| format!("Atajo no válido: {raw}"))?;
+        if key.mods.is_empty() || keys.contains(&key) {
+            return Err("Usa combinaciones distintas con modificadores".into());
+        }
+        keys.push(key);
+    }
+    if !p.shortcuts {
+        keys.clear()
+    }
+    Ok(keys)
+}
+fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<(), String> {
+    let next = parse_keys(p)?;
+    let state = app.state::<KeyBindings>();
+    let mut current = state.0.lock().map_err(|_| "Atajos bloqueados")?;
+    let manager = app.global_shortcut();
+    let mut added = vec![];
+    for &key in next.iter().filter(|k| !current.0.contains(k)) {
+        if manager.register(key).is_err() {
+            for new in added {
+                let _ = manager.unregister(new);
+            }
+            return Err(format!("Atajo no disponible en Windows: {key}"));
+        }
+        added.push(key);
+    }
+    for &old in current.0.iter().filter(|k| !next.contains(k)) {
+        let _ = manager.unregister(old);
+    }
+    *current = (next, p.hold);
+    Ok(())
+}
+#[test]
+fn desktop_keys() {
+    let mut p = settings::Preferences::default();
+    assert_eq!(parse_keys(&p).unwrap().len(), 5);
+    p.bar_key = p.talk_key.clone();
+    assert!(parse_keys(&p).is_err());
 }

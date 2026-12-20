@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
+use std::os::windows::io::AsRawHandle;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use std::os::windows::io::AsRawHandle;
 use windows::{
     core::BSTR,
     Win32::{
@@ -42,16 +42,29 @@ pub(crate) enum Action {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub(crate) enum WorkerRequest {
-    Observe { hwnd: isize },
-    Inspect { hwnd: isize },
-    Capture { hwnd: isize },
+    Observe {
+        hwnd: isize,
+    },
+    Inspect {
+        hwnd: isize,
+    },
+    Capture {
+        hwnd: isize,
+        #[serde(default)]
+        faces: bool,
+        #[serde(default)]
+        text: bool,
+    },
     Execute {
         target: Target,
         index: u32,
         expected_id: String,
         action: Action,
     },
-    Drive { target: Target, command: String },
+    Drive {
+        target: Target,
+        command: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,9 +76,8 @@ pub(crate) struct WorkerResponse {
 
 pub(crate) fn worker_main() {
     if !is_child_of_same_executable() {
-        let _ = std::io::stdout().write_all(
-            br#"{"ok":false,"data":null,"error":"Trabajador UIA no autorizado."}"#,
-        );
+        let _ = std::io::stdout()
+            .write_all(br#"{"ok":false,"data":null,"error":"Trabajador UIA no autorizado."}"#);
         std::process::exit(2);
     }
     let mut input = String::new();
@@ -78,8 +90,16 @@ pub(crate) fn worker_main() {
         })
         .and_then(handle_worker_request);
     let response = match result {
-        Ok(data) => WorkerResponse { ok: true, data, error: None },
-        Err(error) => WorkerResponse { ok: false, data: None, error: Some(error) },
+        Ok(data) => WorkerResponse {
+            ok: true,
+            data,
+            error: None,
+        },
+        Err(error) => WorkerResponse {
+            ok: false,
+            data: None,
+            error: Some(error),
+        },
     };
     if let Ok(encoded) = serde_json::to_vec(&response) {
         let _ = std::io::stdout().write_all(&encoded);
@@ -107,7 +127,9 @@ fn is_child_of_same_executable() -> bool {
         ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
     }
     let _ = unsafe { windows::Win32::Foundation::CloseHandle(snapshot) };
-    let Some(parent_pid) = found_parent else { return false };
+    let Some(parent_pid) = found_parent else {
+        return false;
+    };
     let current = match std::env::current_exe() {
         Ok(path) => path.to_string_lossy().to_lowercase(),
         Err(_) => return false,
@@ -118,7 +140,9 @@ fn is_child_of_same_executable() -> bool {
             false,
             parent_pid,
         )
-    }) else { return false };
+    }) else {
+        return false;
+    };
     let mut buffer = vec![0u16; 32768];
     let mut length = buffer.len() as u32;
     let queried = unsafe {
@@ -131,11 +155,12 @@ fn is_child_of_same_executable() -> bool {
     }
     .is_ok();
     let _ = unsafe { windows::Win32::Foundation::CloseHandle(parent) };
-    queried && String::from_utf16(&buffer[..length as usize])
-        .is_ok_and(|path| path.to_lowercase() == current)
+    queried
+        && String::from_utf16(&buffer[..length as usize])
+            .is_ok_and(|path| path.to_lowercase() == current)
 }
 
-fn handle_worker_request(request: WorkerRequest) -> Result<Option<Value>, String> {
+pub(crate) fn handle_worker_request(request: WorkerRequest) -> Result<Option<Value>, String> {
     match request {
         WorkerRequest::Observe { hwnd } => {
             let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut std::ffi::c_void);
@@ -151,14 +176,23 @@ fn handle_worker_request(request: WorkerRequest) -> Result<Option<Value>, String
         WorkerRequest::Inspect { hwnd } => {
             let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut std::ffi::c_void);
             let observation = crate::observe::inspect_window(hwnd)?;
-            Ok(Some(serde_json::to_value(observation).map_err(|_| "No se pudo serializar la inspección.".to_string())?))
+            Ok(Some(serde_json::to_value(observation).map_err(|_| {
+                "No se pudo serializar la inspección.".to_string()
+            })?))
         }
-        WorkerRequest::Capture { hwnd } => {
+        WorkerRequest::Capture { hwnd, faces, text } => {
             let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut std::ffi::c_void);
-            let preview = crate::capture::capture_window(hwnd)?;
-            Ok(Some(serde_json::to_value(preview).map_err(|_| "No se pudo serializar la captura.".to_string())?))
+            let preview = crate::capture::capture_protected(hwnd, faces, text)?;
+            Ok(Some(serde_json::to_value(preview).map_err(|_| {
+                "No se pudo serializar la captura.".to_string()
+            })?))
         }
-        WorkerRequest::Execute { target, index, expected_id, action } => {
+        WorkerRequest::Execute {
+            target,
+            index,
+            expected_id,
+            action,
+        } => {
             target.verify().map_err(str::to_string)?;
             let hwnd = windows::Win32::Foundation::HWND(target.hwnd as *mut std::ffi::c_void);
             let (_, _, mapping) = crate::observe::bind_observation(hwnd)?;
@@ -187,7 +221,8 @@ pub(crate) fn run_worker(
     if cancelled() {
         return Err("Tarea detenida.".into());
     }
-    let exe = std::env::current_exe().map_err(|_| "No se pudo iniciar el trabajador UIA.".to_string())?;
+    let exe =
+        std::env::current_exe().map_err(|_| "No se pudo iniciar el trabajador UIA.".to_string())?;
     let mut child = Command::new(exe)
         .arg("--aresdive-uia-worker")
         .stdin(Stdio::piped())
@@ -195,7 +230,7 @@ pub(crate) fn run_worker(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "No se pudo iniciar el trabajador UIA.".to_string())?;
-    let _job = match WorkerJob::attach(&child) {
+    let job = match WorkerJob::attach(&child) {
         Ok(job) => job,
         Err(error) => {
             let _ = child.kill();
@@ -204,37 +239,52 @@ pub(crate) fn run_worker(
         }
     };
     let stdout = child.stdout.take().ok_or("Respuesta UIA no disponible.")?;
-    let reader = std::thread::spawn(move || {
+    let (output_tx, output_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut output = Vec::new();
-        std::io::BufReader::new(stdout).read_to_end(&mut output).map(|_| output)
+        let result = std::io::BufReader::new(stdout)
+            .read_to_end(&mut output)
+            .map(|_| output);
+        let _ = output_tx.send(result);
     });
-    let payload = serde_json::to_vec(&request).map_err(|_| "Solicitud UIA inválida.".to_string())?;
-    child.stdin.take().ok_or("Canal del trabajador UIA no disponible.")?
-        .write_all(&payload).map_err(|_| "No se pudo enviar la solicitud UIA.".to_string())?;
+    let payload =
+        serde_json::to_vec(&request).map_err(|_| "Solicitud UIA inválida.".to_string())?;
+    child
+        .stdin
+        .take()
+        .ok_or("Canal del trabajador UIA no disponible.")?
+        .write_all(&payload)
+        .map_err(|_| "No se pudo enviar la solicitud UIA.".to_string())?;
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if cancelled() {
+            job.terminate();
             let _ = child.kill();
             let _ = child.wait();
-            let _ = reader.join();
             return Err("Tarea detenida; trabajador UIA finalizado.".into());
         }
         if Instant::now() >= deadline {
+            job.terminate();
             let _ = child.kill();
             let _ = child.wait();
-            let _ = reader.join();
             return Err("UIA superó el límite de 15 segundos; trabajador finalizado.".into());
         }
         match child.try_wait() {
             Err(_) => {
+                job.terminate();
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return Err("No se pudo consultar el trabajador UIA.".into());
             }
             Ok(Some(status)) => {
-                let output = reader.join().map_err(|_| "No se pudo leer UIA.")?
-                    .map_err(|_| "No se pudo leer UIA.")?;
+                let output = match output_rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(Ok(output)) => output,
+                    Ok(Err(_)) => return Err("No se pudo leer UIA.".into()),
+                    Err(_) => {
+                        job.terminate();
+                        return Err("El trabajador UIA no cerró su canal de salida.".into());
+                    }
+                };
                 if !status.success() {
                     return Err("El trabajador UIA terminó con error.".into());
                 }
@@ -243,7 +293,9 @@ pub(crate) fn run_worker(
                 return if response.ok {
                     Ok(response.data)
                 } else {
-                    Err(response.error.unwrap_or_else(|| "Falló la operación UIA.".into()))
+                    Err(response
+                        .error
+                        .unwrap_or_else(|| "Falló la operación UIA.".into()))
                 };
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
@@ -256,13 +308,12 @@ struct WorkerJob(windows::Win32::Foundation::HANDLE);
 impl WorkerJob {
     fn attach(child: &std::process::Child) -> Result<Self, String> {
         use windows::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_LIMIT_INFORMATION,
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JobObjectExtendedLimitInformation, SetInformationJobObject,
         };
-        let job = unsafe {
-            CreateJobObjectW(None, windows::core::PCWSTR::null())
-        }.map_err(|_| "No se pudo crear el aislamiento del trabajador UIA.".to_string())?;
+        let job = unsafe { CreateJobObjectW(None, windows::core::PCWSTR::null()) }
+            .map_err(|_| "No se pudo crear el aislamiento del trabajador UIA.".to_string())?;
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation = JOBOBJECT_BASIC_LIMIT_INFORMATION {
             LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -286,6 +337,10 @@ impl WorkerJob {
             return Err("No se pudo aislar el trabajador UIA en un Job Object.".into());
         }
         Ok(Self(job))
+    }
+
+    fn terminate(&self) {
+        let _ = unsafe { windows::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
     }
 }
 
@@ -480,7 +535,8 @@ pub(crate) fn execute(
             let pattern: IUIAutomationValuePattern =
                 unsafe { element.GetCurrentPatternAs(UIA_ValuePatternId) }
                     .map_err(|_| "El control no acepta texto.")?;
-            unsafe { pattern.SetValue(&BSTR::from(text.as_str())) }.map_err(|_| "No se pudo escribir.")?;
+            unsafe { pattern.SetValue(&BSTR::from(text.as_str())) }
+                .map_err(|_| "No se pudo escribir.")?;
             let observed =
                 unsafe { pattern.CurrentValue() }.map_err(|_| "No se pudo verificar el texto.")?;
             if observed.to_string() != text {
@@ -496,4 +552,44 @@ pub(crate) fn execute(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::WorkerJob;
+    use std::{
+        os::windows::process::CommandExt,
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn terminating_worker_job_unblocks_child_process() {
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "timeout /t 30 /nobreak >nul"])
+            .creation_flags(0x08000000)
+            .spawn()
+            .expect("start disposable worker process");
+        let job = WorkerJob::attach(&child).expect("isolate disposable worker");
+        job.terminate();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    assert!(!status.success(), "terminated worker exited successfully");
+                    break;
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                result => {
+                    job.terminate();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("worker did not terminate promptly: {result:?}");
+                }
+            }
+        }
+    }
 }

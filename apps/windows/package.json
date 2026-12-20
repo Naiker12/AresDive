@@ -11,14 +11,21 @@
     "build-storybook": "storybook build"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "@tauri-apps/api": "^2.0.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "cmdk": "1.1.1",
+    "cn": "^0.5.2",
     "i18next": "^27.2.15",
+    "lucide-react": "^1.94.0",
     "motion": "15.0.3",
+    "radix-ui": "^1.9.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-i18next": "^18.0.3",
     "sonner": "2.0.8",
+    "tailwind-merge": "^3.7.3",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

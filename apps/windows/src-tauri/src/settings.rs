@@ -1,0 +1,447 @@
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preferences {
+    pub redact_faces: bool,
+    pub redact_text: bool,
+    pub notifications: bool,
+    pub notify_completion: bool,
+    pub process_priority: String,
+    pub excluded_apps: Vec<String>,
+    pub history_days: u16,
+    pub autostart: bool,
+    pub language: String,
+    pub realtime: bool,
+    pub mode_key: String,
+    pub confirm_key: String,
+    pub tray_start: bool,
+    pub hide_blur: bool,
+    pub bar_width: u32,
+    pub sounds: bool,
+    pub alerts: bool,
+    pub spoken: bool,
+    pub tts_voice: String,
+    pub tts_output: String,
+    pub rate: i32,
+    pub volume: i32,
+    pub shortcuts: bool,
+    pub talk_key: String,
+    pub bar_key: String,
+    pub settings_key: String,
+    pub hold: bool,
+    pub microphone: String,
+    pub noise: bool,
+    pub sensitivity: i32,
+    pub vad: bool,
+    pub history_enabled: bool,
+    pub theme: String,
+    pub transparency: bool,
+    pub opacity: u8,
+    pub always_on_top: bool,
+    pub provider: String,
+    pub model: String,
+    pub endpoint: String,
+    pub region: String,
+    pub project: String,
+    pub api_version: String,
+    pub voice_provider: String,
+    pub voice_model: String,
+    pub voice_endpoint: String,
+    pub execution_mode: String,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            redact_faces: false,
+            redact_text: false,
+            notifications: false,
+            notify_completion: true,
+            process_priority: "normal".into(),
+            excluded_apps: Vec::new(),
+            history_days: 0,
+            autostart: false,
+            language: "es".into(),
+            realtime: true,
+            mode_key: "Ctrl+Alt+KeyM".into(),
+            confirm_key: "Ctrl+Enter".into(),
+            tray_start: false,
+            hide_blur: false,
+            bar_width: 390,
+            sounds: false,
+            alerts: false,
+            spoken: false,
+            tts_voice: "".into(),
+            tts_output: "".into(),
+            rate: 0,
+            volume: 80,
+            shortcuts: true,
+            talk_key: "Ctrl+Alt+Space".into(),
+            bar_key: "Ctrl+Shift+Space".into(),
+            settings_key: "Ctrl+Alt+KeyS".into(),
+            hold: false,
+            microphone: "".into(),
+            noise: true,
+            sensitivity: 50,
+            vad: false,
+            history_enabled: true,
+            theme: "dark".into(),
+            transparency: true,
+            opacity: 94,
+            always_on_top: true,
+            provider: "OpenAI".into(),
+            model: "gpt-4o-mini".into(),
+            endpoint: String::new(),
+            region: String::new(),
+            project: String::new(),
+            api_version: String::new(),
+            voice_provider: "OpenAI".into(),
+            voice_model: "whisper-1".into(),
+            voice_endpoint: String::new(),
+            execution_mode: "dry-run".into(),
+        }
+    }
+}
+#[tauri::command]
+pub fn load_preferences<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Preferences, String> {
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| "No se pudo localizar la configuración")?
+        .join("preferences.json");
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mut preferences: Preferences =
+                serde_json::from_slice(&bytes).map_err(|_| "Configuración no válida")?;
+            // Migrate the previous simulated default to an explicit real model.
+            if preferences.provider == "Simulación" {
+                preferences.provider = "OpenAI".into();
+                preferences.model = "gpt-4o-mini".into();
+                preferences.endpoint.clear();
+            }
+            Ok(preferences)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
+        Err(_) => Err("No se pudo leer la configuración".into()),
+    }
+}
+#[tauri::command]
+pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Result<(), String> {
+    crate::providers::validate_voice_profile(&preferences)?;
+    if !["low", "normal", "above"].contains(&preferences.process_priority.as_str()) {
+        return Err("Prioridad no válida".into());
+    }
+    if preferences.excluded_apps.len() > 50
+        || preferences
+            .excluded_apps
+            .iter()
+            .any(|s| !valid_excluded_app(s))
+    {
+        return Err("Usa nombres de ejecutables terminados en .exe, sin rutas".into());
+    }
+    if !["auto", "es", "en"].contains(&preferences.language.as_str())
+        || ![0, 1, 7, 30].contains(&preferences.history_days)
+        || ![390, 480, 560].contains(&preferences.bar_width)
+        || !(-10..=10).contains(&preferences.rate)
+        || !(0..=100).contains(&preferences.volume)
+        || !(0..=100).contains(&preferences.sensitivity)
+        || !["dark", "light", "system"].contains(&preferences.theme.as_str())
+        || !(70..=100).contains(&preferences.opacity)
+        || !["dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
+    {
+        return Err("Preferencias fuera de rango".into());
+    }
+    if preferences.provider.len() > 100
+        || preferences.model.len() > 200
+        || preferences.endpoint.len() > 500
+    {
+        return Err("Perfil demasiado largo".into());
+    }
+    if !preferences.endpoint.is_empty() {
+        let url = tauri::Url::parse(&preferences.endpoint).map_err(|_| "URL no válida")?;
+        if !["http", "https"].contains(&url.scheme())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Usa una URL HTTP sin credenciales, parámetros ni fragmentos".into());
+        }
+    }
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| "No se pudo localizar la configuración")?;
+    std::fs::create_dir_all(&dir).map_err(|_| "No se pudo crear la configuración")?;
+    let bytes = serde_json::to_vec_pretty(&preferences).map_err(|_| "No se pudo serializar")?;
+    let temp = dir.join("preferences.tmp");
+    std::fs::write(&temp, bytes).map_err(|_| "No se pudieron guardar los ajustes")?;
+    let previous = load_preferences(app.clone())?;
+    crate::bind_keys(&app, &preferences)?;
+    if preferences.autostart != previous.autostart {
+        if let Err(error) = set_autostart(preferences.autostart) {
+            let _ = crate::bind_keys(&app, &previous);
+            return Err(error);
+        }
+    }
+    if let Err(error) = set_process_priority(&preferences.process_priority) {
+        let _ = crate::bind_keys(&app, &previous);
+        if preferences.autostart != previous.autostart {
+            let _ = set_autostart(previous.autostart);
+        }
+        return Err(error);
+    }
+    if std::fs::rename(temp, dir.join("preferences.json")).is_err() {
+        let _ = set_process_priority(&previous.process_priority);
+        let _ = crate::bind_keys(&app, &previous);
+        if preferences.autostart != previous.autostart {
+            let _ = set_autostart(previous.autostart);
+        }
+        return Err("No se pudieron guardar los ajustes".into());
+    }
+    if !preferences.spoken {
+        crate::desktop::stop_speech();
+    }
+    if let Some(bar) = app.get_webview_window("command-bar") {
+        bar.set_always_on_top(preferences.always_on_top)
+            .map_err(|_| "No se pudo actualizar la ventana")?;
+    }
+    app.emit("preferences:changed", preferences)
+        .map_err(|_| "No se pudo actualizar la interfaz".into())
+}
+#[tauri::command]
+pub fn show_settings(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+    let window = app
+        .get_webview_window("settings")
+        .ok_or("Ajustes no disponibles")?;
+    let command_bar = app.get_webview_window("command-bar");
+    let monitor = command_bar
+        .as_ref()
+        .and_then(|bar| bar.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let work = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let px = |n: f64| (n * scale).round() as i32;
+        let left = work.position.x + px(6.);
+        let top = work.position.y + px(6.);
+        let right = left + work.size.width as i32 - px(12.);
+        let bottom = top + work.size.height as i32 - px(12.);
+        let width = px(620.).min(right - left);
+        let anchor = command_bar
+            .as_ref()
+            .filter(|b| b.is_visible().unwrap_or(false))
+            .and_then(|b| Some((b.outer_position().ok()?, b.outer_size().ok()?)));
+        let (x, y) = anchor.map_or(
+            ((left + right - width) / 2, (top + bottom - px(568.)) / 2),
+            |(p, s)| (p.x + s.width as i32 / 2, p.y + s.height as i32),
+        );
+        let x = x.clamp(left, (right - width).max(left));
+        let y = y.clamp(top, (bottom - px(340.)).max(top));
+        let height = px(568.).min(bottom - y);
+        window
+            .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+        let pointer = anchor
+            .filter(|(p, s)| p.y + s.height as i32 == y)
+            .map(|(p, s)| {
+                p.x + s.width as i32 - px(if s.width as i32 <= px(390.) { 31. } else { 40. }) - x
+            })
+            .filter(|v| *v > px(18.) && *v < width - px(18.))
+            .unwrap_or(0);
+        window
+            .emit("settings:pointer", pointer as f64 / scale)
+            .map_err(|e| e.to_string())?;
+    }
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    if let Some(tab) = tab {
+        window
+            .emit("settings:tab", tab)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn toggle_settings(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("settings")
+        .ok_or("Ajustes no disponibles")?;
+    if window.is_visible().map_err(|e| e.to_string())? {
+        hide_settings(app)
+    } else {
+        show_settings(app, None)
+    }
+}
+#[tauri::command]
+pub fn hide_settings(app: tauri::AppHandle) -> Result<(), String> {
+    app.get_webview_window("settings")
+        .ok_or("Ajustes no disponibles")?
+        .hide()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn system_sample() -> Result<[u64; 4], String> {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::{
+            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            Threading::GetSystemTimes,
+        },
+    };
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
+    // Output pointers refer to initialized, writable stack values.
+    unsafe {
+        GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user))
+            .map_err(|e| e.to_string())?;
+        GlobalMemoryStatusEx(&mut mem).map_err(|e| e.to_string())?;
+    }
+    let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+    Ok([
+        ticks(idle),
+        ticks(kernel) + ticks(user),
+        mem.ullTotalPhys - mem.ullAvailPhys,
+        mem.ullTotalPhys,
+    ])
+}
+
+fn valid_excluded_app(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty()
+        && name.len() <= 128
+        && name.to_ascii_lowercase().ends_with(".exe")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?'))
+}
+pub(crate) fn verify_excluded(
+    app: &tauri::AppHandle,
+    hwnd: windows::Win32::Foundation::HWND,
+) -> Result<(), String> {
+    let prefs = load_preferences(app.clone())?;
+    if prefs.excluded_apps.is_empty() {
+        return Ok(());
+    }
+    let mut pid = 0;
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    let target = crate::executor::Target::bind(hwnd.0 as isize, pid).map_err(str::to_string)?;
+    let name = target.executable().map_err(str::to_string)?;
+    if prefs
+        .excluded_apps
+        .iter()
+        .any(|s| s.trim().eq_ignore_ascii_case(&name))
+    {
+        return Err("Esta aplicación está excluida de la captura y observación.".into());
+    }
+    Ok(())
+}
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    use winreg::{enums::*, RegKey};
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            KEY_SET_VALUE,
+        )
+        .map_err(|_| "No se pudo acceder al inicio de Windows")?;
+    if enabled {
+        let exe = std::env::current_exe().map_err(|_| "No se encontró la aplicación")?;
+        let command = format!("\"{}\"", exe.display());
+        key.set_value("AresDive", &command)
+            .map_err(|_| "No se pudo configurar el inicio de Windows")?;
+    } else if let Err(e) = key.delete_value("AresDive") {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err("No se pudo quitar el inicio de Windows".into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_excluded_names() {
+    assert!(valid_excluded_app("notepad.exe"));
+    assert!(valid_excluded_app("MY APP.EXE"));
+    for invalid in ["", "notepad", "C:\\notepad.exe", "../x.exe", "bad?.exe"] {
+        assert!(!valid_excluded_app(invalid));
+    }
+}
+
+pub(crate) fn set_process_priority(value: &str) -> Result<(), String> {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
+        BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+    };
+    let class = match value {
+        "low" => BELOW_NORMAL_PRIORITY_CLASS,
+        "normal" => NORMAL_PRIORITY_CLASS,
+        "above" => ABOVE_NORMAL_PRIORITY_CLASS,
+        _ => return Err("Prioridad no válida".into()),
+    };
+    unsafe { SetPriorityClass(GetCurrentProcess(), class) }
+        .map_err(|_| "No se pudo cambiar la prioridad del proceso".into())
+}
+
+#[test]
+fn desktop_process_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+        NORMAL_PRIORITY_CLASS, PROCESS_CREATION_FLAGS,
+    };
+    unsafe {
+        let process = GetCurrentProcess();
+        let original = GetPriorityClass(process);
+        assert_ne!(original, 0);
+        set_process_priority("low").expect("prioridad baja");
+        let low = GetPriorityClass(process);
+        SetPriorityClass(process, PROCESS_CREATION_FLAGS(original)).expect("restaurar prioridad");
+        assert_eq!(low, BELOW_NORMAL_PRIORITY_CLASS.0);
+        assert_ne!(NORMAL_PRIORITY_CLASS.0, 0);
+    }
+    assert!(set_process_priority("unknown").is_err());
+}
+
+#[tauri::command]
+pub fn process_sample() -> Result<[u64; 3], String> {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            Threading::{GetCurrentProcess, GetProcessTimes},
+        },
+    };
+    let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    mem.cb = size;
+    let [mut created, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    unsafe {
+        let process = GetCurrentProcess();
+        GetProcessMemoryInfo(process, std::ptr::addr_of_mut!(mem).cast(), size)
+            .map_err(|_| "No se pudo leer la memoria del proceso")?;
+        GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user)
+            .map_err(|_| "No se pudo leer el tiempo del proceso")?;
+    }
+    let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+    Ok([
+        ticks(kernel) + ticks(user),
+        mem.WorkingSetSize as u64,
+        mem.PrivateUsage as u64,
+    ])
+}
+#[test]
+fn desktop_process_metrics() {
+    let [ticks, working, private] = process_sample().unwrap();
+    assert!(ticks > 0 && working > 0 && private > 0);
+}

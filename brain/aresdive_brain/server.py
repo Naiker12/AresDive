@@ -13,10 +13,114 @@ from .grammar import InvalidCommand, LineParser
 from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
                        Hello, State, Stop, TaskStart, adapter, envelope, new_id)
-from .provider import FakeProvider, PlannerProvider
+from .provider import PlannerProvider
+from .real_provider import ProviderConfig, ProviderError, RealProvider
+from .speech import MAX_AUDIO_BYTES, speech_kwargs, test_audio, transcribe
 
 app = FastAPI(title='AresDive Brain', docs_url=None, redoc_url=None, openapi_url=None)
-provider: PlannerProvider = FakeProvider()
+# Optional injection point used by deterministic protocol tests. Production sessions
+# must send their real provider profile from the native client.
+provider: PlannerProvider | None = None
+
+
+class TaskStopped(Exception):
+    pass
+
+
+async def cancellable_stream(ws: WebSocket, stream):
+    """Listen for Stop while waiting for the next model chunk, not during command ACKs."""
+    iterator = stream.__aiter__()
+    try:
+        while True:
+            next_chunk = asyncio.create_task(anext(iterator))
+            incoming = asyncio.create_task(receive(ws))
+            try:
+                done, _ = await asyncio.wait({next_chunk, incoming}, return_when=asyncio.FIRST_COMPLETED)
+                if incoming in done:
+                    if isinstance(incoming.result(), Stop):
+                        raise TaskStopped()
+                    raise ValueError('Unexpected client message during inference')
+                try:
+                    chunk = next_chunk.result()
+                except StopAsyncIteration:
+                    return
+            finally:
+                for pending in (next_chunk, incoming):
+                    if not pending.done():
+                        pending.cancel()
+                await asyncio.gather(next_chunk, incoming, return_exceptions=True)
+            yield chunk
+    finally:
+        await iterator.aclose()
+
+
+def authorized(ws: WebSocket) -> bool:
+    token = os.environ.get('ARESDIVE_TOKEN', '')
+    return (ws.headers.get('origin') is None and bool(token)
+            and hmac.compare_digest(ws.headers.get('authorization', ''), 'Bearer ' + token))
+
+
+@app.websocket('/transcribe')
+@app.websocket('/speech-test')
+async def speech_request(ws: WebSocket):
+    if not authorized(ws):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        async with asyncio.timeout(35):
+            payload = await ws.receive_json()
+            language = payload.pop("language", "es")
+            if language not in ("auto", "es", "en"):
+                raise ProviderError("Idioma de reconocimiento no válido.")
+            config = ProviderConfig.model_validate(payload)
+            speech_kwargs(config)
+            testing = ws.url.path == '/speech-test'
+            audio = test_audio() if testing else await ws.receive_bytes()
+            if len(audio) > MAX_AUDIO_BYTES:
+                raise ProviderError('La grabación supera el límite de 2 MB.')
+            result = await transcribe(config, audio, allow_empty=testing, language=language)
+            if testing:
+                result.pop('text', None)
+            await ws.send_json(result)
+    except ValidationError:
+        await ws.send_json({'ok': False, 'message': 'Configura proveedor, modelo y credenciales en Voz y audio.'})
+    except ProviderError as exc:
+        await ws.send_json({'ok': False, 'message': str(exc)})
+    except TimeoutError:
+        await ws.send_json({'ok': False, 'message': 'Se agotó el plazo de transcripción.'})
+    except WebSocketDisconnect:
+        return
+    finally:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass
+
+
+@app.websocket('/provider-test')
+async def provider_test(ws: WebSocket):
+    if not authorized(ws):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        async with asyncio.timeout(35):
+            config = ProviderConfig.model_validate(await ws.receive_json())
+            await ws.send_json(await RealProvider(config).test())
+    except ValidationError:
+        await ws.send_json({'ok': False, 'message': 'Configuración incompleta o no válida. Revisa modelo, credenciales, URL y región.'})
+    except ProviderError as exc:
+        await ws.send_json({'ok': False, 'message': str(exc)})
+    except TimeoutError:
+        await ws.send_json({'ok': False, 'message': 'La prueba de conexión agotó el plazo.'})
+    except WebSocketDisconnect:
+        return
+    finally:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass
 
 
 def elapsed(start: float) -> float:
@@ -46,20 +150,27 @@ async def error(ws: WebSocket, code: str, message: str) -> None:
 
 @app.websocket('/ws')
 async def socket(ws: WebSocket):
-    token = os.environ.get('ARESDIVE_TOKEN', '')
-    supplied = ws.headers.get('authorization', '')
     # The console client sends no Origin. Browser-origin requests are not needed.
-    if ws.headers.get('origin') is not None or not token or not hmac.compare_digest(supplied, 'Bearer ' + token):
+    if not authorized(ws):
         await ws.close(code=1008)
         return
     await ws.accept()
     try:
         try:
-            hello = await receive(ws)
+            session_provider = provider
+            initial = await asyncio.wait_for(ws.receive_json(), timeout=10)
+            if isinstance(initial, dict) and initial.get('type') == 'provider_config':
+                config = ProviderConfig.model_validate(initial)
+                session_provider = RealProvider(config)
+                # Resolve/validate routing and credential shape before accepting tasks.
+                if isinstance(session_provider, RealProvider):
+                    session_provider.kwargs()
+                initial = await asyncio.wait_for(ws.receive_json(), timeout=10)
+            hello = adapter.validate_python(initial)
             if not isinstance(hello, Hello):
                 await error(ws, 'expected_hello', 'First message must be hello.')
                 return
-        except (ValidationError, ValueError):
+        except (ValidationError, ValueError, ProviderError, TimeoutError):
             await error(ws, 'invalid_message', 'Invalid message or incompatible protocol version.')
             return
         await send(ws, State(**envelope(), state='idle'))
@@ -75,19 +186,26 @@ async def socket(ws: WebSocket):
                 if msg.mode in {'background', 'drive'} and msg.mode not in hello.capabilities:
                     await error(ws, 'unsupported_mode', 'Client did not declare the requested control capability.')
                     continue
-                await run_task(ws, msg)
+                if session_provider is None:
+                    await error(ws, 'provider_required', 'Configura y guarda un proveedor real desde AresDive antes de iniciar una tarea.')
+                    continue
+                await run_task(ws, msg, session_provider)
             else:
                 await error(ws, 'expected_task', 'Expected a dry-run task.')
     except WebSocketDisconnect:
         return
 
 
-async def run_task(ws: WebSocket, task: TaskStart) -> None:
+async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerProvider | None = None) -> None:
     task_id = new_id()
     budget = TaskBudget()
     try:
         async with asyncio.timeout(budget.max_seconds):
-            await _run_task(ws, task, task_id, budget)
+            await _run_task(ws, task, task_id, budget, selected_provider)
+    except TaskStopped:
+        await send(ws, State(**envelope(), state='idle', task=task_id))
+    except ProviderError as exc:
+        await error(ws, 'provider_error', str(exc))
     except (TimeoutError, BudgetExceeded) as exc:
         code = str(exc) if isinstance(exc, BudgetExceeded) else 'time_limit'
         await error(ws, 'budget_exceeded', f'Task stopped: {code}.')
@@ -97,7 +215,8 @@ async def run_task(ws: WebSocket, task: TaskStart) -> None:
         await error(ws, 'audit_error', 'Audit failed; task stopped.')
 
 
-async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBudget) -> None:
+async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBudget,
+                    selected_provider: PlannerProvider | None = None) -> None:
     start = time.perf_counter()
     await send(ws, State(**envelope(), state='thinking', task=task_id))
     parser = LineParser()
@@ -105,7 +224,10 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     dispatch_ms = 0.0
     app_ms = 0.0
     blocked = frozenset(a.strip().casefold() for a in os.environ.get('ARESDIVE_BLOCKED_APPS', '').split(',') if a.strip())
-    async for chunk in provider.stream(task.text, tuple(task.observation)):
+    selected = selected_provider or provider
+    stream = (selected.stream(task.text, tuple(task.observation), task.mode)
+              if isinstance(selected, RealProvider) else selected.stream(task.text, tuple(task.observation)))
+    async for chunk in cancellable_stream(ws, stream):
         budget.add_chunk(chunk)
         for line in parser.feed(chunk):
             budget.add_step(line)

@@ -1,0 +1,156 @@
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from aresdive_brain import real_provider as rp
+from aresdive_brain.protocol import CommandResult, Hello, TaskStart, Target, envelope
+from aresdive_brain.server import app
+
+
+def config(**kw):
+    return rp.ProviderConfig(provider='API compatible personalizada', model='test-model',
+                             endpoint='http://127.0.0.1:1234/v1', **kw)
+
+
+def test_routes_and_secret_validation():
+    for provider in rp.ROUTES:
+        c = rp.ProviderConfig(provider=provider, model='owner/model', key='secret',
+                              endpoint='https://example.com/v1', region='region', project='project', api_version='version')
+        if provider == 'Amazon Bedrock':
+            c.key = rp.SecretStr('{"aws_access_key_id":"id","aws_secret_access_key":"secret"}')
+        if provider == 'Google Vertex AI':
+            c.key = rp.SecretStr('')
+        args = rp.RealProvider(c).kwargs()
+        assert args['model'] == rp.ROUTES[provider] + '/owner/model'
+        assert 'secret' not in repr(c)
+    for url in ['https://user:password@example.com', 'http://example.com/v1', 'file:///tmp', 'https://example.com?key=secret']:
+        with pytest.raises(ValidationError):
+            rp.ProviderConfig(provider='OpenAI', model='x', key='secret', endpoint=url)
+
+
+def test_sdk_errors_are_redacted(monkeypatch):
+    class Forbidden(Exception):
+        status_code = 401
+    async def fail(**kw):
+        raise Forbidden('Authorization: Bearer PRIVATE_SECRET https://private-url')
+    monkeypatch.setattr(rp, 'sdk', lambda: SimpleNamespace(acompletion=fail))
+    with pytest.raises(rp.ProviderError) as caught:
+        asyncio.run(rp.RealProvider(config(key='PRIVATE_SECRET')).test())
+    assert 'PRIVATE_SECRET' not in str(caught.value)
+    assert 'private-url' not in str(caught.value)
+
+
+def test_provider_test_requires_auth_and_rejects_browser(monkeypatch):
+    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    with TestClient(app) as client:
+        for headers in [{}, {'authorization':'Bearer wrong'}, {'authorization':'Bearer test-token', 'origin':'http://localhost'}]:
+            with pytest.raises(Exception):
+                with client.websocket_connect('/provider-test', headers=headers):
+                    pass
+
+
+@pytest.fixture
+def compatible_server():
+    requests = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append((self.path, self.headers.get('Authorization'), body))
+            if body['model'] == 'unauthorized':
+                self.send_response(401)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"error":{"message":"secret-was-rejected","type":"auth"}}')
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream' if body.get('stream') else 'application/json')
+            self.end_headers()
+            if body.get('stream'):
+                for text in ['say "Modelo ', 'real"\ndone "OK"']:
+                    chunk = {'id':'test', 'object':'chat.completion.chunk', 'model':body['model'],
+                             'choices':[{'index':0, 'delta':{'content':text}, 'finish_reason':None}]}
+                    self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                final = {'id':'test', 'object':'chat.completion.chunk', 'model':body['model'],
+                         'choices':[{'index':0, 'delta':{}, 'finish_reason':'stop'}]}
+                self.wfile.write(('data: ' + json.dumps(final) + '\n\ndata: [DONE]\n\n').encode())
+            else:
+                response = {'id':'test','object':'chat.completion','model':body['model'],
+                            'choices':[{'index':0,'message':{'role':'assistant','content':'OK'},'finish_reason':'stop'}]}
+                self.wfile.write(json.dumps(response).encode())
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f'http://127.0.0.1:{server.server_port}/v1', requests
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+def test_real_sdk_test_and_stream_through_authenticated_brain(monkeypatch, compatible_server):
+    endpoint, requests = compatible_server
+    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    profile = {'type':'provider_config','provider':'API compatible personalizada','model':'fixture',
+               'endpoint':endpoint, 'key':'fixture-secret'}
+    headers = {'Authorization':'Bearer test-token'}
+    with TestClient(app) as client:
+        with client.websocket_connect('/provider-test', headers=headers) as ws:
+            ws.send_json(profile)
+            reply = ws.receive_json()
+            assert reply['ok'] is True, (reply, requests)
+            assert 'fixture-secret' not in json.dumps(reply)
+        with client.websocket_connect('/ws', headers=headers) as ws:
+            ws.send_json(profile)
+            ws.send_json(Hello(**envelope()).model_dump())
+            assert ws.receive_json()['state'] == 'idle'
+            ws.send_json(TaskStart(**envelope(), text='hola', target=Target(device='local-win')).model_dump())
+            assert ws.receive_json()['state'] == 'thinking'
+            lines = []
+            while True:
+                message = ws.receive_json()
+                if message['type'] == 'command':
+                    lines.append(message['line'])
+                    ws.send_json(CommandResult(**envelope(), cmd_id=message['id'], ok=True).model_dump())
+                else:
+                    assert message['type'] == 'state' and message['state'] == 'done', json.dumps(message)
+                    break
+            assert lines == ['say "Modelo real"', 'done "OK"']
+        with client.websocket_connect('/provider-test', headers=headers) as ws:
+            ws.send_json({**profile, 'model':'unauthorized'})
+            reply = ws.receive_json()
+            assert reply['ok'] is False
+            assert 'secret-was-rejected' not in json.dumps(reply)
+    assert all(auth == 'Bearer fixture-secret' for _, auth, _ in requests)
+    assert all(path == '/v1/chat/completions' for path, _, _ in requests)
+    task_body = next(body for _, _, body in requests if body.get('stream'))
+    assert 'DATOS NO CONFIABLES' in task_body['messages'][0]['content']
+
+
+def test_stop_cancels_waiting_model(monkeypatch):
+    from aresdive_brain import server
+    closed = threading.Event()
+    class Slow:
+        async def stream(self, text, observation):
+            try:
+                await asyncio.sleep(30)
+                yield 'done "late"\n'
+            finally:
+                closed.set()
+    monkeypatch.setattr(server, 'provider', Slow())
+    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    with TestClient(app) as client:
+        with client.websocket_connect('/ws', headers={'authorization':'Bearer test-token'}) as ws:
+            ws.send_json(Hello(**envelope()).model_dump())
+            ws.receive_json()
+            ws.send_json(TaskStart(**envelope(), text='hola', target=Target(device='local-win')).model_dump())
+            assert ws.receive_json()['state'] == 'thinking'
+            ws.send_json({**envelope(), 'type':'stop'})
+            assert ws.receive_json()['state'] == 'idle'
+    assert closed.wait(1)

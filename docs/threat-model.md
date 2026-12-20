@@ -1,28 +1,31 @@
-# Modelo de amenazas: fase 1
+# Modelo de amenazas de AresDive para Windows
 
-## Alcance y límites
+## Alcance
 
-Los clientes disponibles son una consola de simulación y una vista previa Tauri de Windows. Hay inspección local de nombres de controles UI Automation y captura local bajo demanda; no hay teclado, ratón, shell, API, red externa ni sistema de archivos controlados por el agente. La captura usa PrintWindow, rechaza ventanas protegidas y árboles con campos de contraseña o truncados, pero depende de la información de UIA y puede contener otros datos sensibles visibles. No se envía al cerebro. El proveedor es falso. El protocolo acepta `dry-run` y `background`; este último exige capacidad declarada, aplicación, ventana y versión de observación. El cliente Tauri ofrece `dry-run` y un modo `background` experimental de activación explícita. No existe aislamiento para ejecutar código: `run_program` se deniega siempre. La ruta real necesita validación y revisión adicionales antes de considerarse terminada.
+El cliente Tauri se conecta al cerebro exclusivamente por loopback. El token queda en el proceso Rust y el servidor rechaza encabezados `Origin`. Las tareas comienzan en `dry-run`. `background` y `drive` requieren activación explícita, una ventana observada, identificadores del proceso y ventana, una época de observación y una confirmación separada para cada acción.
 
-## Confianza y decisiones
+El cerebro incluido usa un proveedor determinista para las pruebas. Las observaciones envían nombres y tipos de controles, nunca valores de campos. Los nombres pueden incluir información privada que la propia aplicación exponga. La captura usa `PrintWindow`, solo se inicia a petición, no se envía al cerebro y puede mostrar datos visibles que UIA no identifica como sensibles.
 
-La petición original se trata como intención del usuario; cada línea del proveedor se marca como `tool`, no como instrucción del usuario. Todavía no hay observaciones de pantalla ni metadatos fiables que permitan determinar si el destino y el efecto de una acción coinciden con la intención. Por ello las acciones de interfaz se clasifican conservadoramente como R3 y requieren una confirmación explícita por acción. El contenido del modelo o de una futura pantalla no puede aprobarla. Las acciones informativas simuladas son R0; una clasificación adicional solo puede aumentar el riesgo.
+## Autorización de acciones
 
-La confirmación muestra el comando, el destino, el riesgo y la razón. La respuesta debe referirse a la solicitud vigente. Rechazo, respuesta inválida, parada o vencimiento cancelan la acción. El cliente no interactivo rechaza por defecto. El tiempo máximo de la tarea también puede cancelar la espera. R3 nunca se acepta automáticamente.
+El policy gate del cerebro clasifica de forma conservadora las acciones de interfaz como R3. La UI muestra la acción, el destino y el riesgo. Rechazo, vencimiento o parada cancelan el comando. El cliente vuelve a comprobar el destino, la tarea, la época y la identidad exacta de la acción aprobada. Consume cada aprobación una sola vez.
 
-Las apps listadas en `ARESDIVE_BLOCKED_APPS` se deniegan por nombre exacto, sin distinguir mayúsculas. Es una primera barrera para simulación: todavía no hay una identidad de proceso o ventana verificada, por lo que no sustituye una lista de bloqueo del cliente Windows futuro.
+`background` admite `type #N` mediante `ValuePattern` y `press #N` mediante `InvokePattern`. Antes de actuar, el ejecutor vuelve a inspeccionar el mapa de controles, exige un `AutomationId` único y verifica ventana, PID, hora de creación del proceso, estado habilitado y campo no protegido. El texto se verifica con lectura posterior. `Invoke` no ofrece una prueba genérica de que la acción haya producido el resultado esperado.
 
-## Límites y auditoría
+`drive` admite un clic sencillo dentro del área útil de la ventana seleccionada, texto literal JSON de hasta 512 caracteres y teclas de una lista acotada. Verifica el proceso y el foco antes de enviar entradas. Esc dos veces, el botón Detener o una entrada física sobre el proceso objetivo detienen la tarea. La detección de intervención humana depende de los hooks de teclado y ratón de Windows.
 
-Cada tarea permite como máximo 40 líneas, 60 segundos y 32768 caracteres de salida del proveedor; la tercera repetición consecutiva de la misma línea detiene la tarea. Estos límites no comprueban cambios de estado, porque aún no hay observaciones. La tarea se detiene aunque el proveedor se quede esperando. Los presupuestos de tokens y dinero requieren contabilidad de proveedores reales y aún no están implementados.
+`run_program` y comandos que quedan fuera de las capacidades de cada modo se rechazan. No existe un ejecutor para shell, archivos, API, red externa o programas.
 
-Con `ARESDIVE_AUDIT_PATH` se activa un JSONL local de eventos con tipo de acción, riesgo, decisión y resultado, sin texto del comando, destino ni contenido de pantalla. Si no se configura, no se escribe archivo. Si falla la escritura configurada, se detiene la tarea. Es un registro append-only a nivel de aplicación, no un registro resistente a alteraciones por otros procesos.
+## Aislamiento y límites
 
-## Fronteras pendientes
+Observación, captura y cada operación UIA corren en un proceso hijo separado. El hijo se asigna a un Windows Job Object con terminación al cerrarse el Job. Detener la tarea o alcanzar 15 segundos finaliza el proceso, lo que evita que un proveedor UIA bloqueado retenga la sesión de AresDive. La terminación no revierte cambios que la aplicación ya haya aplicado.
 
-El token del WebSocket se pasa por entorno y el servidor escucha en loopback; se rechazan conexiones con `Origin`. El puerto sigue siendo fijo y el token se configura manualmente. La parada se atiende mientras se espera la respuesta del cliente o una confirmación; durante la generación del proveedor, el límite de tiempo acota la espera pero todavía no hay cancelación inmediata por `stop`. La observación UIA está vinculada al protocolo y a la tarea experimental. No hay proveedor real ni gate para APIs/shell/archivos: los carriles futuros deben pasar por este control y volver a verificar acciones, destino y estado antes de habilitar ejecución real.
+La captura rechaza ventanas con protección de visualización, árboles incompletos y controles de contraseña que UIA expone. Estas señales no reconocen todo dato privado visible. El overlay usa `WDA_EXCLUDEFROMCAPTURE` cuando Windows lo permite.
 
+Las pruebas limitan el cerebro a 40 líneas, 60 segundos y 32768 caracteres de salida. Una tercera repetición consecutiva detiene la tarea. El registro JSONL opcional omite el texto de las acciones y el contenido de pantalla. El registro append-only es una protección de aplicación y no impide alteraciones de otros procesos.
 
-## Actualización: control UIA experimental
+## Riesgos y trabajo pendiente
 
-El cliente incorpora un modo background de activación explícita que vincula la tarea a proceso, ventana, observación y aprobación por comando. Únicamente admite escritura y activación por elementos UIA; no permite programas ni acciones por coordenadas. La parada se comprueba antes de la acción, pero una llamada UIA síncrona ya iniciada no se puede cancelar de forma fiable. Aún faltan una prueba integral desde Tauri, detección de intervención humana, aislamiento de llamadas UIA y una revisión de seguridad antes de considerar completa la fase 2.
+La captura todavía usa `PrintWindow`; no hay redacción visual ni transmisión de imágenes al cerebro. El proveedor no resuelve tareas arbitrarias. La confirmación no determina por sí sola si un efecto es reversible o externo. El control real debe mantenerse opt-in.
+
+La suite de FixtureApp cubre las rutas nativas de UIA, captura, confirmaciones y el cerebro determinista. La validación manual completa desde los controles visibles de Tauri todavía debe completarse en una sesión de escritorio activa. La parada del entorno de automatización de escritorio interrumpió esa validación durante esta ejecución.

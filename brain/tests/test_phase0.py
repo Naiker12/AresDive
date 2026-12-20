@@ -19,6 +19,13 @@ def test_incremental_lines_and_invalid_input():
 
 
 def test_end_to_end_and_version_rejection(monkeypatch):
+    import aresdive_brain.server as server
+
+    class ProtocolFixtureProvider:
+        async def stream(self, text, observation):
+            yield 'say "Ensayo local"\ndone "OK"\n'
+
+    monkeypatch.setattr(server, 'provider', ProtocolFixtureProvider())
     monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
     with TestClient(app) as client:
         with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:

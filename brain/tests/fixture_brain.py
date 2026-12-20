@@ -6,7 +6,7 @@ import aresdive_brain.server as server
 
 
 class FixtureProvider:
-    async def stream(self, text, observation):
+    async def stream(self, text, observation, mode='dry-run'):
         if text != 'Escribe Ares en Nombre y guarda la prueba':
             yield 'done "PeticiÃ³n no reconocida"\n'
             return
@@ -20,5 +20,14 @@ class FixtureProvider:
         await asyncio.sleep(0)
 
 
+class FixtureConfiguredProvider(FixtureProvider):
+    def __init__(self, config):
+        self.config = config
+
+    def kwargs(self):
+        return {}
+
+
 server.provider = FixtureProvider()
+server.RealProvider = FixtureConfiguredProvider
 uvicorn.run(server.app, host='127.0.0.1', port=int(sys.argv[1]), log_level='error')

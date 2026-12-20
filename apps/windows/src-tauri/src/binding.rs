@@ -1,7 +1,5 @@
 //! Bind a single approved policy decision to a single isolated UIA action.
-use crate::executor::{self, Action, Target};
-#[cfg(not(test))]
-use crate::executor::WorkerRequest;
+use crate::executor::{self, Action, Target, WorkerRequest};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -43,19 +41,33 @@ pub(crate) fn execute_approved(
         return Err("La aprobaciÃƒÂ³n, el destino o la observaciÃƒÂ³n no coinciden.");
     }
     if drive_mode {
-        if !matches!(line.split_whitespace().next(), Some("click" | "type" | "press")) {
+        if !matches!(
+            line.split_whitespace().next(),
+            Some("click" | "type" | "press")
+        ) {
             return Err("AcciÃƒÂ³n no admitida en Drive.");
         }
         #[cfg(test)]
-        return crate::input::execute(snapshot.target.hwnd, line)
-            .map_err(|_| "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada.");
+        return executor::handle_worker_request(WorkerRequest::Drive {
+            target: snapshot.target,
+            command: line.to_string(),
+        })
+        .map(|_| ())
+        .map_err(|_| {
+            "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada."
+        });
         #[cfg(not(test))]
         return executor::run_worker(
-            WorkerRequest::Drive { target: snapshot.target, command: line.to_string() },
+            WorkerRequest::Drive {
+                target: snapshot.target,
+                command: line.to_string(),
+            },
             cancelled,
         )
         .map(|_| ())
-        .map_err(|_| "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada.");
+        .map_err(|_| {
+            "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada."
+        });
     }
     let (verb, arguments) = line.split_once(' ').ok_or("Comando invÃƒÂ¡lido.")?;
     let (reference, action) = if verb == "type" {
@@ -80,13 +92,23 @@ pub(crate) fn execute_approved(
         return Err("Tarea detenida.");
     }
     let action = match action {
-        Some(text) => Action::SetText { id: id.clone(), text },
+        Some(text) => Action::SetText {
+            id: id.clone(),
+            text,
+        },
         None => Action::Invoke { id: id.clone() },
     };
     #[cfg(test)]
     {
         let _ = cancelled;
-        executor::execute(snapshot.target, action, || false)
+        executor::handle_worker_request(WorkerRequest::Execute {
+            target: snapshot.target,
+            index,
+            expected_id: id.clone(),
+            action,
+        })
+        .map(|_| ())
+        .map_err(|_| "Falló la operación UIA.")
     }
     #[cfg(not(test))]
     {

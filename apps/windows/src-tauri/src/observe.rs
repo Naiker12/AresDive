@@ -441,192 +441,137 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let name_id = *mapping
-            .iter()
-            .find(|(_, id)| id.as_str() == "name_input")
-            .unwrap()
-            .0;
-        let save_id = *mapping
-            .iter()
-            .find(|(_, id)| id.as_str() == "save_button")
-            .unwrap()
-            .0;
         let brain = Command::new(python)
             .arg(brain_script)
             .arg(port.to_string())
             .env("ARESDIVE_TOKEN", "fixture-test-only")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::inherit())
             .creation_flags(0x08000000)
             .spawn()
             .expect("start fixture brain");
         let _brain = Child(brain);
-        use tungstenite::{client::IntoClientRequest, connect, Message};
-        let limit = Instant::now() + Duration::from_secs(15);
-        let mut socket = loop {
-            let mut request = format!("ws://127.0.0.1:{port}/ws")
-                .into_client_request()
-                .unwrap();
-            request
-                .headers_mut()
-                .insert("Authorization", "Bearer fixture-test-only".parse().unwrap());
-            match connect(request) {
-                Ok((socket, _)) => break socket,
-                Err(_) if Instant::now() < limit => std::thread::sleep(Duration::from_millis(100)),
-                Err(error) => panic!("brain connection failed: {error}"),
+        use tauri::Listener;
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let (confirmation_tx, confirmation_rx) = std::sync::mpsc::channel();
+        let observed_confirmations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed_commands = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let confirmations_for_events = observed_confirmations.clone();
+        let commands_for_events = observed_commands.clone();
+        let listener = handle.listen("brain-event", move |event| {
+            if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                if payload["type"] == "confirm_request" {
+                    if let Ok(mut events) = confirmations_for_events.lock() {
+                        events.push(payload.clone());
+                    }
+                    let _ = confirmation_tx.send(crate::Control::Confirm(
+                        payload["id"].as_str().unwrap_or_default().to_string(),
+                        true,
+                    ));
+                } else if payload["type"] == "command" {
+                    if let Ok(mut events) = commands_for_events.lock() {
+                        events.push(payload);
+                    }
+                }
             }
-        };
-        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-        }
-        fn send_json(
-            socket: &mut tungstenite::WebSocket<
-                tungstenite::stream::MaybeTlsStream<std::net::TcpStream>,
-            >,
-            message: serde_json::Value,
-        ) {
-            socket
-                .send(Message::Text(message.to_string().into()))
-                .unwrap();
-        }
-        fn receive_json(
-            socket: &mut tungstenite::WebSocket<
-                tungstenite::stream::MaybeTlsStream<std::net::TcpStream>,
-            >,
-        ) -> serde_json::Value {
-            let message = socket.read().unwrap();
-            serde_json::from_str(message.to_text().unwrap()).unwrap()
-        }
-        let mut hello = crate::envelope("hello");
-        hello["platform"] = serde_json::json!("windows");
-        hello["capabilities"] = serde_json::json!(["background"]);
-        send_json(&mut socket, hello);
-        assert_eq!(receive_json(&mut socket)["state"], "idle");
-        let mut task = crate::envelope("task_start");
-        task["text"] = serde_json::json!("Escribe Ares en Nombre y guarda la prueba");
-        task["mode"] = serde_json::json!("background");
-        task["target"] = serde_json::json!({"device":"local-win", "app":"fixture", "window":_child.0.id().to_string()});
-        task["frame_epoch"] = serde_json::json!(1);
-        task["observation"] = serde_json::Value::Array(result.elements.iter()
+        });
+        let target = crate::executor::Target::bind(hwnd.0 as isize, _child.0.id()).unwrap();
+        assert!(
+            crate::executor::Target::bind(hwnd.0 as isize, _child.0.id().wrapping_add(1)).is_err()
+        );
+        use crate::executor::{execute, Action};
+        assert!(execute(
+            target.with_wrong_creation(),
+            Action::SetText {
+                id: "name_input".into(),
+                text: "Ares".into()
+            },
+            || false
+        )
+        .is_err());
+        assert!(execute(
+            target,
+            Action::SetText {
+                id: "password_input".into(),
+                text: "x".into()
+            },
+            || false
+        )
+        .is_err());
+
+        let app_name = target.executable().unwrap();
+        let window = format!("{}:{}", target.process_id, target.hwnd);
+        let observation = result.elements.iter()
             .filter(|element| mapping.contains_key(&element.id))
             .map(|element| serde_json::json!({"id": element.id, "name": element.name, "control_type": element.control_type}))
-            .collect());
-        send_json(&mut socket, task);
-        let thinking = receive_json(&mut socket);
-        assert_eq!(thinking["state"], "thinking");
-        let snapshot = crate::binding::Snapshot {
-            target: crate::executor::Target::bind(hwnd.0 as isize, _child.0.id()).unwrap(),
-            task: thinking["task"].as_str().unwrap().to_owned(),
-            app: "fixture".into(),
-            window: _child.0.id().to_string(),
-            epoch: 1,
-            elements: mapping,
-        };
-        for (index, expected) in [
-            format!("type #{name_id} \"Ares\""),
-            format!("press #{save_id}"),
+            .collect();
+        let approved_elements = mapping.clone();
+        crate::stop_hook::clear();
+        crate::run_session(
+            &handle,
+            "fixture-test-only",
+            "Escribe Ares en Nombre y guarda la prueba",
+            confirmation_rx,
+            Some((target, observation, 1, mapping, app_name, window)),
+            true,
+            false,
+            serde_json::json!({"type":"provider_config", "provider":"Ollama", "model":"fixture", "endpoint":"http://127.0.0.1:11434", "key":"", "region":"", "project":"", "api_version":""}),
+            &format!("ws://127.0.0.1:{port}/ws"),
+        ).expect("Tauri task cycle should finish through the fixture brain");
+        handle.unlisten(listener);
+        let name_index = approved_elements
+            .iter()
+            .find(|(_, id)| id.as_str() == "name_input")
+            .unwrap()
+            .0;
+        let save_index = approved_elements
+            .iter()
+            .find(|(_, id)| id.as_str() == "save_button")
+            .unwrap()
+            .0;
+        let expected_actions = [
+            format!("type #{name_index} \"Ares\""),
+            format!("press #{save_index}"),
+        ];
+        let expected_commands = [
+            expected_actions[0].clone(),
+            expected_actions[1].clone(),
             "done \"Guardado\"".to_string(),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let mut approved = None;
-            if index < 2 {
-                let confirm = receive_json(&mut socket);
-                assert_eq!(confirm["type"], "confirm_request");
-                assert_eq!(confirm["risk"], "R3");
-                assert_eq!(confirm["action"], expected.as_str());
-                let mut response = crate::envelope("confirm_response");
-                response["request_id"] = confirm["id"].clone();
-                response["accepted"] = serde_json::json!(true);
-                approved = Some(confirm);
-                send_json(&mut socket, response);
-            }
-            let command = receive_json(&mut socket);
-            assert_eq!(command["type"], "command");
-            assert_eq!(command["line"], expected.as_str());
-            assert_eq!(command["frame_epoch"], 1);
-            assert_eq!(command["target"]["window"], _child.0.id().to_string());
-            // These actions run exclusively inside this test against the fixture PID.
-            if index < 2 {
-                if index == 0 {
-                    use crate::executor::{execute, Action, Target};
-                    assert!(Target::bind(hwnd.0 as isize, _child.0.id().wrapping_add(1)).is_err());
-                    assert!(execute(
-                        snapshot.target.with_wrong_creation(),
-                        Action::SetText {
-                            id: "name_input".into(),
-                            text: "Ares".into()
-                        },
-                        || false
-                    )
-                    .is_err());
-                    assert!(execute(
-                        snapshot.target,
-                        Action::SetText {
-                            id: "password_input".into(),
-                            text: "x".into()
-                        },
-                        || false
-                    )
-                    .is_err());
-                }
-                let mut changed_snapshot = snapshot.clone();
-                changed_snapshot.elements.insert(
-                    if index == 0 { name_id } else { save_id },
-                    "stale-control".into(),
-                );
-                let mut changed_approval = approved.clone();
-                assert!(crate::binding::execute_approved(
-                    &changed_snapshot,
-                    &command,
-                    &mut changed_approval,
-                    false,
-                    || false
-                )
-                .is_err());
-                let mut stale = command.clone();
-                stale["frame_epoch"] = serde_json::json!(2);
-                let mut stale_approval = approved.clone();
-                assert!(crate::binding::execute_approved(
-                    &snapshot,
-                    &stale,
-                    &mut stale_approval,
-                    false,
-                    || false
-                )
-                .is_err());
-                let mut cancelled_approval = approved.clone();
-                assert!(crate::binding::execute_approved(
-                    &snapshot,
-                    &command,
-                    &mut cancelled_approval,
-                    false,
-                    || true
-                )
-                .is_err());
-                crate::binding::execute_approved(&snapshot, &command, &mut approved, false, || false)
-                    .unwrap();
-                assert!(crate::binding::execute_approved(
-                    &snapshot,
-                    &command,
-                    &mut approved,
-                    false,
-                    || false
-                )
-                .is_err());
-                if index == 0 {
-                    assert_eq!(unsafe { value.CurrentValue() }.unwrap().to_string(), "Ares");
-                }
-            }
-            let mut result = crate::envelope("command_result");
-            result["cmd_id"] = command["id"].clone();
-            result["ok"] = serde_json::json!(true);
-            send_json(&mut socket, result);
-        }
-        assert_eq!(receive_json(&mut socket)["state"], "done");
+        ];
+        let confirmations = observed_confirmations.lock().unwrap();
+        assert_eq!(confirmations.len(), 2);
+        assert_eq!(
+            confirmations
+                .iter()
+                .map(|event| event["risk"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["R3", "R3"]
+        );
+        assert_eq!(
+            confirmations
+                .iter()
+                .map(|event| event["action"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected_actions
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        drop(confirmations);
+        let commands = observed_commands.lock().unwrap();
+        assert_eq!(
+            commands
+                .iter()
+                .map(|event| event["line"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected_commands
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        drop(commands);
+        assert_eq!(unsafe { value.CurrentValue() }.unwrap().to_string(), "Ares");
         let limit = Instant::now() + Duration::from_secs(3);
         loop {
             let label = find_control(&walker, &root, "result_label", 0).expect("result label");

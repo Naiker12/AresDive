@@ -8,9 +8,7 @@ use windows::Win32::{
         ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
     },
     Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
-    UI::WindowsAndMessaging::{
-        GetWindowDisplayAffinity, GetWindowRect, GetWindowThreadProcessId,
-    },
+    UI::WindowsAndMessaging::{GetWindowDisplayAffinity, GetWindowRect, GetWindowThreadProcessId},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -21,7 +19,11 @@ pub struct Preview {
     pub data_url: String,
 }
 
+#[cfg(test)]
 pub(crate) fn capture_window(hwnd: HWND) -> Result<Preview, String> {
+    capture_protected(hwnd, false, false)
+}
+pub(crate) fn capture_protected(hwnd: HWND, faces: bool, text: bool) -> Result<Preview, String> {
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -46,7 +48,10 @@ pub(crate) fn capture_window(hwnd: HWND) -> Result<Preview, String> {
         return Err("Tamaño de ventana no compatible.".into());
     }
     target.verify().map_err(str::to_string)?;
-    let pixels = unsafe { capture_pixels(hwnd, width, height)? };
+    let mut pixels = unsafe { capture_pixels(hwnd, width, height)? };
+    if faces || text {
+        crate::redact::apply(&mut pixels, width as u32, height as u32, faces, text)?;
+    }
     target.verify().map_err(str::to_string)?;
     // Refuse to return a frame if the selected process or accessibility state changed.
     verify_observation(hwnd, pid)?;
