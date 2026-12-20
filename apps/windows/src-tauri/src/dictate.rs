@@ -94,6 +94,7 @@ pub enum LocalCommand {
     OpenSite(SafeSite),
     PressSafeKey(SafeKey),
     OpenNotepadAndType(String),
+    OpenIncognitoBrowser(Option<String>),
     WebSearch(String),
     WhatTime,
     WhatDate,
@@ -269,6 +270,46 @@ fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
     Ok(label)
 }
 
+fn open_incognito_browser(url: &str) -> Result<&'static str, String> {
+    if !url.starts_with("https://") {
+        return Err("Solo se permiten enlaces HTTPS seguros.".into());
+    }
+    let program_files = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from);
+    let program_files_x86 = std::env::var_os("ProgramFiles(x86)").map(std::path::PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+
+    let candidates: &[(&str, &str, &[&str])] = &[
+        ("Google\\Chrome\\Application\\chrome.exe", "--incognito", &["pf", "pfx86", "local"]),
+        ("Microsoft\\Edge\\Application\\msedge.exe", "--inprivate", &["pfx86", "pf"]),
+        ("BraveSoftware\\Brave-Browser\\Application\\brave.exe", "--incognito", &["pf", "pfx86", "local"]),
+        ("Mozilla Firefox\\firefox.exe", "-private-window", &["pf", "pfx86"]),
+    ];
+
+    for (rel, flag, roots) in candidates {
+        for root_key in *roots {
+            let base = match *root_key {
+                "pf" => program_files.as_ref(),
+                "pfx86" => program_files_x86.as_ref(),
+                "local" => local_app_data.as_ref(),
+                _ => None,
+            };
+            let Some(base_dir) = base else { continue };
+            let exe = base_dir.join(rel);
+            if exe.is_file() {
+                std::process::Command::new(exe)
+                    .arg(*flag)
+                    .arg(url)
+                    .spawn()
+                    .map_err(|_| "No se pudo abrir el navegador en modo incógnito.".to_string())?;
+                return Ok("Abriendo navegador en modo incógnito");
+            }
+        }
+    }
+
+    open_https_url(url)?;
+    Ok("No se detectó Chrome/Edge/Brave/Firefox; abriendo navegador predeterminado")
+}
+
 fn format_local_time() -> String {
     use windows::Win32::System::SystemInformation::GetLocalTime;
     let st = unsafe { GetLocalTime() };
@@ -382,6 +423,17 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         | "abre navegador"
         | "abrir navegador"
         | "open browser" => Some(LocalCommand::OpenApp(SafeApp::Browser)),
+        "abre el navegador en incognito"
+        | "abrir el navegador en incognito"
+        | "abre navegador en incognito"
+        | "abrir navegador en incognito"
+        | "abre modo incognito"
+        | "abrir modo incognito"
+        | "modo incognito"
+        | "navegador incognito"
+        | "open incognito"
+        | "open incognito browser"
+        | "open browser in incognito" => Some(LocalCommand::OpenIncognitoBrowser(None)),
         "abre youtube" | "abrir youtube" | "open youtube" => Some(LocalCommand::OpenSite(SafeSite::YouTube)),
         "abre gmail" | "abrir gmail" | "abre el correo" | "abrir el correo" | "open gmail" => {
             Some(LocalCommand::OpenSite(SafeSite::Gmail))
@@ -454,6 +506,27 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
                         .unwrap_or("");
                     if !message.is_empty() && message.chars().count() <= 512 {
                         return Some(LocalCommand::OpenNotepadAndType(message.to_string()));
+                    }
+                }
+            }
+            for prefix in [
+                "abre el navegador en incognito y busca ",
+                "abre navegador en incognito y busca ",
+                "abrir el navegador en incognito y busca ",
+                "abrir navegador en incognito y busca ",
+                "busca en incognito ",
+                "buscar en incognito ",
+                "search in incognito ",
+            ] {
+                if normalized.starts_with(prefix) && raw_clean.len() > prefix.len() {
+                    let query = raw_clean
+                        .char_indices()
+                        .skip(prefix.chars().count())
+                        .next()
+                        .map(|(idx, _)| raw_clean[idx..].trim())
+                        .unwrap_or("");
+                    if !query.is_empty() && query.chars().count() <= 200 {
+                        return Some(LocalCommand::OpenIncognitoBrowser(Some(query.to_string())));
                     }
                 }
             }
@@ -613,6 +686,16 @@ pub fn handle_dictation(
             LocalCommand::OpenSite(site) => open_safe_site(site)?.to_string(),
             LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key)?.to_string(),
             LocalCommand::OpenNotepadAndType(text) => launch_notepad_and_type(text)?.to_string(),
+            LocalCommand::OpenIncognitoBrowser(query) => {
+                let url = match query {
+                    Some(q) => format!(
+                        "https://www.google.com/search?q={}",
+                        percent_encode_query(&q)
+                    ),
+                    None => "https://www.google.com".to_string(),
+                };
+                open_incognito_browser(&url)?.to_string()
+            }
             LocalCommand::WebSearch(query) => {
                 let url = format!(
                     "https://www.google.com/search?q={}",
@@ -768,6 +851,18 @@ mod tests {
         assert_eq!(
             match_local_command("¿qué fecha es?"),
             Some(LocalCommand::WhatDate)
+        );
+        assert_eq!(
+            match_local_command("abre el navegador en incógnito"),
+            Some(LocalCommand::OpenIncognitoBrowser(None))
+        );
+        assert_eq!(
+            match_local_command("abre el navegador en incógnito y busca naiker code"),
+            Some(LocalCommand::OpenIncognitoBrowser(Some("naiker code".into())))
+        );
+        assert_eq!(
+            match_local_command("busca en incógnito tauri rust"),
+            Some(LocalCommand::OpenIncognitoBrowser(Some("tauri rust".into())))
         );
         assert_eq!(match_local_command("abre cmd y escribe dir"), None);
         assert_eq!(match_local_command("abre cmd"), None);
