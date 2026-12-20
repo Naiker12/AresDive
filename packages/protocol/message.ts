@@ -89,6 +89,7 @@ export interface State {
   "task"?: string | null;
   "timings_ms"?: Record<string, number | null> | null;
   "usage"?: Record<string, number> | null;
+  "outcome"?: TaskOutcome | null;
 }
 
 export interface Stop {
@@ -102,6 +103,15 @@ export interface Target {
   "device": string;
   "app"?: string | null;
   "window"?: string | null;
+}
+
+export interface TaskOutcome {
+  "task": string;
+  "verdict": "executed" | "simulated" | "needs_confirmation" | "blocked" | "no_safe_action" | "incomplete" | "stopped" | "error";
+  "executed"?: number;
+  "simulated"?: number;
+  "blocked"?: number;
+  "reason"?: string | null;
 }
 
 export interface TaskStart {

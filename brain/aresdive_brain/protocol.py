@@ -95,12 +95,43 @@ class ConfirmResponse(Base):
     request_id: str
     accepted: bool
 
+Verdict = Literal[
+    "executed",
+    "simulated",
+    "needs_confirmation",
+    "blocked",
+    "no_safe_action",
+    "incomplete",
+    "stopped",
+    "error",
+]
+
+class TaskOutcome(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    task: str
+    verdict: Verdict
+    executed: int = Field(ge=0, default=0)
+    simulated: int = Field(ge=0, default=0)
+    blocked: int = Field(ge=0, default=0)
+    reason: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if self.verdict == "executed" and self.executed == 0:
+            raise ValueError("executed requiere al menos una acción ejecutada")
+        if self.verdict == "simulated" and (self.simulated == 0 or self.executed):
+            raise ValueError("simulated: solo acciones simuladas")
+        if self.verdict in {"blocked", "no_safe_action", "incomplete", "error"} and not self.reason:
+            raise ValueError("este veredicto exige una razón")
+        return self
+
 class State(Base):
     type: Literal["state"] = "state"
     state: Literal["idle", "thinking", "working", "done", "error"]
     task: str | None = None
     timings_ms: dict[str, float | None] | None = None
     usage: dict[str, int] | None = None
+    outcome: TaskOutcome | None = None
 
 class Error(Base):
     type: Literal["error"] = "error"

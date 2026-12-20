@@ -526,6 +526,17 @@
           ],
           "default": null,
           "title": "Usage"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -606,6 +617,66 @@
         "device"
       ],
       "title": "Target",
+      "type": "object"
+    },
+    "TaskOutcome": {
+      "additionalProperties": false,
+      "properties": {
+        "task": {
+          "title": "Task",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "executed",
+            "simulated",
+            "needs_confirmation",
+            "blocked",
+            "no_safe_action",
+            "incomplete",
+            "stopped",
+            "error"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "executed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Executed",
+          "type": "integer"
+        },
+        "simulated": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Simulated",
+          "type": "integer"
+        },
+        "blocked": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Blocked",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "task",
+        "verdict"
+      ],
+      "title": "TaskOutcome",
       "type": "object"
     },
     "TaskStart": {

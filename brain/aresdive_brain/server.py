@@ -15,7 +15,8 @@ from .budget import BudgetExceeded, TaskBudget, daily_tokens
 from .grammar import InvalidCommand, LineParser
 from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
-                       Hello, State, Stop, TaskStart, adapter, envelope, new_id)
+                       Hello, State, Stop, TaskOutcome, TaskStart, adapter, envelope, new_id)
+from .metrics import append_timing_record
 from .provider import PlannerProvider
 from .real_provider import FallbackProvider, ProviderConfig, ProviderError, RealProvider
 from .speech import MAX_AUDIO_BYTES, speech_kwargs, synthesize, test_audio, transcribe
@@ -232,7 +233,8 @@ async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerPro
         async with asyncio.timeout(budget.max_seconds):
             await _run_task(ws, task, task_id, budget, selected_provider)
     except TaskStopped:
-        await send(ws, State(**envelope(), state='idle', task=task_id))
+        outcome = TaskOutcome(task=task_id, verdict='stopped')
+        await send(ws, State(**envelope(), state='idle', task=task_id, outcome=outcome))
     except ProviderError as exc:
         await error(ws, 'provider_error', str(exc))
     except (TimeoutError, BudgetExceeded) as exc:
@@ -244,6 +246,28 @@ async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerPro
         await error(ws, 'audit_error', 'Audit failed; task stopped.')
 
 
+def _record_timing(task_id: str, mode: str, timings: dict[str, float | None], usage: dict[str, int] | None) -> None:
+    path = os.environ.get('ARESDIVE_TIMINGS_PATH')
+    if not path:
+        return
+    try:
+        append_timing_record(path, {
+            'task': task_id,
+            'lane': 'planner',
+            'mode': mode,
+            'observation_ms': timings.get('observation'),
+            'transport_ms': timings.get('transport'),
+            'inference_ms': timings.get('inference_to_first_command'),
+            'dispatch_ms': timings.get('dispatch'),
+            'app_response_ms': timings.get('app_response'),
+            'feedback_ms': timings.get('feedback'),
+            'total_ms': timings.get('total'),
+            'tokens': usage.get('total_tokens') if isinstance(usage, dict) else None,
+        })
+    except OSError:
+        pass
+
+
 async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBudget,
                     selected_provider: PlannerProvider | None = None) -> None:
     start = time.perf_counter()
@@ -252,6 +276,9 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     inference_ms = None
     dispatch_ms = 0.0
     app_ms = 0.0
+    executed_count = 0
+    simulated_count = 0
+    blocked_count = 0
     blocked = frozenset(a.strip().casefold() for a in os.environ.get('ARESDIVE_BLOCKED_APPS', '').split(',') if a.strip())
     selected = selected_provider or provider
     current_observation = tuple(task.observation)
@@ -280,6 +307,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 verdict = evaluate(action, task.text, blocked)
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'evaluated')
                 if verdict.decision == Decision.DENY:
+                    blocked_count += 1
                     await error(ws, 'policy_denied', verdict.reason)
                     return
                 if verdict.decision == Decision.CONFIRM:
@@ -295,7 +323,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                         return
                     if isinstance(reply, Stop):
                         audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'stopped')
-                        await send(ws, State(**envelope(), state='idle', task=task_id))
+                        await send(ws, State(**envelope(), state='idle', task=task_id, outcome=TaskOutcome(task=task_id, verdict='stopped', executed=executed_count, simulated=simulated_count, blocked=blocked_count)))
                         return
                     accepted = isinstance(reply, ConfirmResponse) and reply.request_id == request.id and reply.accepted
                     audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'accepted' if accepted else 'rejected')
@@ -315,13 +343,17 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     await error(ws, 'client_timeout', 'Timed out waiting for command result.')
                     return
                 if isinstance(reply, Stop):
-                    await send(ws, State(**envelope(), state='idle', task=task_id))
+                    await send(ws, State(**envelope(), state='idle', task=task_id, outcome=TaskOutcome(task=task_id, verdict='stopped', executed=executed_count, simulated=simulated_count, blocked=blocked_count)))
                     return
                 if not isinstance(reply, CommandResult) or reply.cmd_id != cmd.id or not reply.ok:
                     audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'failed')
                     await error(ws, 'command_failed', 'Client rejected command or returned an unexpected result.')
                     return
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
+                if task.mode == 'dry-run':
+                    simulated_count += 1
+                else:
+                    executed_count += 1
                 app_ms += reply.app_response_ms or 0.0
                 if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
                     current_observation = tuple(reply.observation)
@@ -339,8 +371,26 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     timings = {'observation': None, 'transport': None, 'inference_to_first_command': inference_ms,
                                'dispatch': round(dispatch_ms, 2), 'app_response': round(app_ms, 2),
                                'feedback': None, 'total': elapsed(start)}
+                    usage = budget.usage_snapshot(daily_tokens)
+                    _record_timing(task_id, task.mode, timings, usage)
+                    if task.mode == 'dry-run':
+                        outcome = TaskOutcome(
+                            task=task_id,
+                            verdict='simulated' if simulated_count > 0 else 'no_safe_action',
+                            simulated=simulated_count,
+                            blocked=blocked_count,
+                            reason=None if simulated_count > 0 else 'sin acciones seguras planificadas',
+                        )
+                    else:
+                        outcome = TaskOutcome(
+                            task=task_id,
+                            verdict='executed' if executed_count > 0 else 'no_safe_action',
+                            executed=executed_count,
+                            blocked=blocked_count,
+                            reason=None if executed_count > 0 else 'sin acciones ejecutadas',
+                        )
                     await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
-                                         usage=budget.usage_snapshot(daily_tokens)))
+                                         usage=usage, outcome=outcome))
                     return
         parser.finish()
         if not reobserved:

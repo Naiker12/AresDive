@@ -109,6 +109,38 @@ function parseConsentError(raw: string): { provider: string; endpoint: string } 
   const [provider, endpoint = ""] = rest.split("|");
   return provider ? { provider, endpoint } : null;
 }
+function formatOutcomeMessage(
+  outcome?: {
+    verdict: string;
+    executed?: number;
+    simulated?: number;
+    blocked?: number;
+    reason?: string | null;
+  } | null,
+): string | null {
+  if (!outcome) return null;
+  switch (outcome.verdict) {
+    case "executed":
+      return `Hecho: ${outcome.executed ?? 0} acciones ejecutadas`;
+    case "simulated":
+      return "Simulación: no ejecuté nada. Cambia a Segundo plano o Teclado y ratón para actuar";
+    case "needs_confirmation":
+      return "Esperando tu confirmación";
+    case "blocked":
+      return `Bloqueado: ${outcome.reason || "política de seguridad"}`;
+    case "no_safe_action":
+      return "No encontré una acción segura para esto";
+    case "incomplete":
+      return `El modelo no terminó la tarea: ${outcome.reason || "sin comando final"}`;
+    case "stopped":
+      return "Detenido";
+    case "error":
+      return `No se pudo completar: ${outcome.reason || "error"}`;
+    default:
+      return null;
+  }
+}
+
 export function CommandBar() {
   const [open, setOpen] = useState(!isTauri());
   const [bubble, setBubble] = useState(false);
@@ -478,14 +510,15 @@ export function CommandBar() {
             setBusy(false);
             setConfirmation(null);
             const text = replies.current.join(" ");
+            const verdictText = formatOutcomeMessage(e.outcome);
             setActivity("Tarea terminada");
-            setNotice(text || "Tarea terminada.");
+            setNotice(text || verdictText || "Tarea terminada.");
             setLastProviderError(null);
-            if (text) {
-              void invoke("show_notice", { text, kind: "success", key: "task-done" }).catch(() => undefined);
-            } else {
-              void invoke("show_notice", { text: "Tarea terminada", kind: "success", key: "task-done" }).catch(() => undefined);
-            }
+            void invoke("show_notice", {
+              text: text || verdictText || "Tarea terminada",
+              kind: e.outcome?.verdict === "simulated" ? "info" : "success",
+              key: "task-done",
+            }).catch(() => undefined);
             try {
               const comp =
                 typeof e.usage?.completion_tokens === "number"
