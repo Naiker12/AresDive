@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from aresdive_brain import real_provider as rp
 from aresdive_brain.protocol import CommandResult, Hello, TaskStart, Target, envelope
 from aresdive_brain.server import app
+from auth_helper import TEST_TOKEN, handshake
 
 
 def config(**kw):
@@ -26,6 +27,10 @@ def test_routes_and_secret_validation():
             c.key = rp.SecretStr('{"aws_access_key_id":"id","aws_secret_access_key":"secret"}')
         if provider == 'Google Vertex AI':
             c.key = rp.SecretStr('')
+        if not rp.PROVIDER_CATALOG[provider].get('supports_text', True):
+            with pytest.raises(rp.ProviderError, match='voz/audio'):
+                rp.RealProvider(c).kwargs()
+            continue
         args = rp.RealProvider(c).kwargs()
         assert args['model'] == rp.ROUTES[provider] + '/owner/model'
         assert 'secret' not in repr(c)
@@ -47,12 +52,17 @@ def test_sdk_errors_are_redacted(monkeypatch):
 
 
 def test_provider_test_requires_auth_and_rejects_browser(monkeypatch):
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        for headers in [{}, {'authorization':'Bearer wrong'}, {'authorization':'Bearer test-token', 'origin':'http://localhost'}]:
-            with pytest.raises(Exception):
-                with client.websocket_connect('/provider-test', headers=headers):
-                    pass
+        with pytest.raises(Exception):
+            with client.websocket_connect('/provider-test', headers={'origin': 'http://localhost'}):
+                pass
+        with pytest.raises(Exception):
+            with client.websocket_connect('/provider-test') as ws:
+                ws.send_json({'type': 'client_hello', 'v': 1, 'nonce_c': '00' * 16})
+                challenge = ws.receive_json()
+                ws.send_json({'type': 'client_proof', 'v': 1, 'proof': '00' * 32})
+                ws.receive_json()
 
 
 @pytest.fixture
@@ -96,17 +106,18 @@ def compatible_server():
 
 def test_real_sdk_test_and_stream_through_authenticated_brain(monkeypatch, compatible_server):
     endpoint, requests = compatible_server
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     profile = {'type':'provider_config','provider':'API compatible personalizada','model':'fixture',
                'endpoint':endpoint, 'key':'fixture-secret'}
-    headers = {'Authorization':'Bearer test-token'}
     with TestClient(app) as client:
-        with client.websocket_connect('/provider-test', headers=headers) as ws:
+        with client.websocket_connect('/provider-test') as ws:
+            handshake(ws)
             ws.send_json(profile)
             reply = ws.receive_json()
             assert reply['ok'] is True, (reply, requests)
             assert 'fixture-secret' not in json.dumps(reply)
-        with client.websocket_connect('/ws', headers=headers) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(profile)
             ws.send_json(Hello(**envelope()).model_dump())
             assert ws.receive_json()['state'] == 'idle'
@@ -122,7 +133,8 @@ def test_real_sdk_test_and_stream_through_authenticated_brain(monkeypatch, compa
                     assert message['type'] == 'state' and message['state'] == 'done', json.dumps(message)
                     break
             assert lines == ['say "Modelo real"', 'done "OK"']
-        with client.websocket_connect('/provider-test', headers=headers) as ws:
+        with client.websocket_connect('/provider-test') as ws:
+            handshake(ws)
             ws.send_json({**profile, 'model':'unauthorized'})
             reply = ws.receive_json()
             assert reply['ok'] is False
@@ -144,9 +156,10 @@ def test_stop_cancels_waiting_model(monkeypatch):
             finally:
                 closed.set()
     monkeypatch.setattr(server, 'provider', Slow())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'authorization':'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope()).model_dump())
             ws.receive_json()
             ws.send_json(TaskStart(**envelope(), text='hola', target=Target(device='local-win')).model_dump())

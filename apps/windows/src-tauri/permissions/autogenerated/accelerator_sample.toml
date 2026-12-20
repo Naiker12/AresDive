@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-accelerator-sample"
+description = "Enables the accelerator_sample command without any pre-configured scope."
+commands.allow = ["accelerator_sample"]
+
+[[permission]]
+identifier = "deny-accelerator-sample"
+description = "Denies the accelerator_sample command without any pre-configured scope."
+commands.deny = ["accelerator_sample"]

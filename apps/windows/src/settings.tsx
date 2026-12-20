@@ -1,5 +1,7 @@
 import { useModelCatalog } from "./model-picker";
 import { useEffect, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import "./i18n";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -17,6 +19,10 @@ import {
   ChevronRight,
   Activity,
   Info,
+  Play,
+  Square,
+  Check,
+  Volume2,
   type LucideIcon,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -31,7 +37,9 @@ import { Separator } from "@/components/ui/separator";
 import { defaults, type Preferences } from "./preferences";
 import { ProviderCredentials } from "./provider-credentials";
 import { VoiceSettings } from "./voice-settings";
-import { ProviderPicker } from "./provider-picker";
+import { ProviderPicker, providerCatalog, ttsProviders } from "./provider-picker";
+import { computeAutofill } from "./provider-autofill";
+import { playCloudTts, stopCloudTts } from "./tts-player";
 import icon from "@/assets/brand/aresdive-app-icon.svg";
 
 function Section({
@@ -128,17 +136,24 @@ function InputMeter({
       void ctx?.close();
     };
   }, [testing, profile.microphone, profile.noise]);
+  const pct = Math.round((testing ? level : 0) * 100);
   return (
-    <Row label="Nivel de entrada">
-      <div className="actions">
-        <meter
+    <Row label="Nivel de entrada:">
+      <div className="voice-meter-row">
+        <div
+          className="voice-meter-track"
+          role="meter"
           aria-label="Nivel de entrada"
-          min={0}
-          max={1}
-          value={testing ? level : 0}
-        />
-        <Button variant="outline" onClick={() => test(!testing)}>
-          {testing ? "Detener" : "Probar micrófono"}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+        >
+          <div className="voice-meter-fill" style={{ width: `${pct}%` }} />
+          {testing && <i className="voice-meter-thumb" style={{ left: `${pct}%` }} />}
+        </div>
+        <small className="meter-state">{testing ? "(Activo)" : "(En espera)"}</small>
+        <Button variant="outline" size="sm" onClick={() => test(!testing)}>
+          {testing ? "Detener" : "Probar"}
         </Button>
       </div>
     </Row>
@@ -157,7 +172,7 @@ function ShortcutEditor({
   useEffect(() => {
     if (!capture || !isTauri()) return;
     const sub = listen<number>("shortcut:existing", (e) => {
-      update([saved.talk_key, saved.bar_key, saved.settings_key,saved.confirm_key,saved.mode_key][e.payload]);
+      update([saved.talk_key, saved.bar_key, saved.settings_key, saved.confirm_key, saved.mode_key, saved.clipboard_key, saved.pause_key, saved.capture_area_key][e.payload]);
       setCapture(false);
     });
     void invoke("edit_shortcut", { active: true });
@@ -222,6 +237,10 @@ function Keys({ keys }: { keys: string }) {
   );
 }
 const modes = {
+  dictate: [
+    "Dictado",
+    "Transcribe y escribe donde estaba el cursor (o copia) y ejecuta comandos locales rápidos, sin LLM ni coste.",
+  ],
   "dry-run": ["Ensayo", "Prepara un plan sin controlar ventanas."],
   background: [
     "Segundo plano",
@@ -234,6 +253,7 @@ const modes = {
 };
 
 export function Settings() {
+  const { t, i18n } = useTranslation();
   const [pointer, setPointer] = useState(0);
   useEffect(() => {
     if (!isTauri()) return;
@@ -263,6 +283,22 @@ export function Settings() {
   const [saved, setSaved] = useState(defaults);
   const [draft, updateDraft] = useState(defaults);
   const models = useModelCatalog(draft);
+  useEffect(() => {
+    if (!draft.provider || !models.models.length) return;
+    const { patch, summary } = computeAutofill(
+      draft,
+      draft.provider,
+      draft.endpoint,
+      models.models,
+      providerCatalog[draft.provider],
+    );
+    if (Object.keys(patch).length > 0) {
+      updateDraft((prev) => ({ ...prev, ...patch }));
+      setMessage(
+        `Se completó automáticamente: ${summary.join(" · ")}. Puedes cambiarlo cuando quieras.`,
+      );
+    }
+  }, [models.models, draft.provider, draft.endpoint]);
   function setDraft(next: Parameters<typeof updateDraft>[0]) {
     setMessage("");
     updateDraft(next);
@@ -270,6 +306,49 @@ export function Settings() {
   const [ready, setReady] = useState(!isTauri());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [updateInfo, setUpdateInfo] = useState("");
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const runUpdateCheck = async () => {
+    setCheckingUpdates(true);
+    setUpdateInfo("");
+    try {
+      const res = await invoke<{ message: string }>("check_updates");
+      setUpdateInfo(res.message);
+    } catch (e) {
+      setUpdateInfo(String(e));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+  const openLink = (kind: "docs" | "feedback") => {
+    void invoke("open_app_link", { kind }).catch((e) => setMessage(String(e)));
+  };
+  type PrivacySummary = {
+    active_provider: string;
+    active_endpoint: string;
+    is_local: boolean;
+    voice_provider: string;
+    voice_is_local: boolean;
+    categories: string[];
+    consents: Array<{ provider: string; endpoint: string }>;
+    counters: {
+      tasks_sent: number;
+      audio_clips_sent: number;
+      controls_sent: number;
+      last_provider: string;
+      last_is_local: boolean;
+    };
+  };
+  const [privacy, setPrivacy] = useState<PrivacySummary | null>(null);
+  const refreshPrivacy = () => {
+    if (!isTauri()) return;
+    void invoke<PrivacySummary>("privacy_summary")
+      .then(setPrivacy)
+      .catch(() => setPrivacy(null));
+  };
+  useEffect(() => {
+    if (tab === "privacy") refreshPrivacy();
+  }, [tab, saved]);
   useEffect(() => {
     if (isTauri())
       void invoke<Preferences>("load_preferences")
@@ -294,6 +373,17 @@ export function Settings() {
   const [outputs,setOutputs]=useState<[string,string][]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [newExcluded, setNewExcluded] = useState("");
+  const addExcludedApp = () => {
+    const clean = newExcluded.trim();
+    if (!clean) return;
+    if (draft.excluded_apps.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+      setNewExcluded("");
+      return;
+    }
+    change("excluded_apps", [...draft.excluded_apps, clean]);
+    setNewExcluded("");
+  };
   useEffect(() => {
     if (tab !== "voice" || !isTauri()) return;
     let active = true;
@@ -331,18 +421,24 @@ export function Settings() {
   }, [tab]);
   async function preview() {
     if (speaking) {
+      stopCloudTts();
       await invoke("stop_speech");
       return;
     }
     setSpeaking(true);
     try {
-      await invoke("speak", {
-        text: "La salida de voz de AresDive está activa.",
-        voice: draft.tts_voice,
-        output: draft.tts_output,
-        rate: draft.rate,
-        volume: draft.volume,
-      });
+      const sample = "La salida de voz de AresDive está activa.";
+      if (draft.tts_provider) {
+        await playCloudTts(sample, draft.volume);
+      } else {
+        await invoke("speak", {
+          text: sample,
+          voice: draft.tts_voice,
+          output: draft.tts_output,
+          rate: draft.rate,
+          volume: draft.volume,
+        });
+      }
     } catch (e) {
       setMessage(String(e));
     } finally {
@@ -378,8 +474,6 @@ export function Settings() {
     setMessage("");
     try {
       await invoke("save_preferences", { preferences: draft });
-      if (!draft.history_enabled)
-        localStorage.removeItem("aresdive.command-history");
       setSaved(draft);
       setMessage("Cambios guardados");
     } catch (e) {
@@ -395,12 +489,12 @@ export function Settings() {
         <header className="settings-heading" data-tauri-drag-region>
           <img src={icon} alt="" />
           <strong>
-            AresDive <span>· Configuración</span>
+            AresDive <span>· {t("title_settings")}</span>
           </strong>
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Cerrar configuración"
+            aria-label={t("close_settings")}
             onClick={() => void invoke("hide_settings")}
           >
             <X />
@@ -409,12 +503,12 @@ export function Settings() {
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList variant="line" className="settings-tabs">
             {[
-              ["models", "Modelos"],
-              ["voice", "Voz y audio"],
-              ["shortcuts", "Atajos"],
-              ["privacy", "Privacidad"],
-              ["general", "General"],
-              ["performance", "Rendimiento"],
+              ["models", t("tab_models")],
+              ["voice", t("tab_voice")],
+              ["shortcuts", t("tab_shortcuts")],
+              ["privacy", t("tab_privacy")],
+              ["general", t("tab_general")],
+              ["performance", t("tab_performance")],
             ].map(([value, label]) => (
               <TabsTrigger key={value} value={value}>
                 {label}
@@ -514,10 +608,10 @@ export function Settings() {
               </Section>
             </TabsContent>
             <TabsContent value="voice">
-              <p className="settings-intro">Configura el micrófono, el reconocimiento y las respuestas de voz.</p>
-              <Section title="Entrada (micrófono)" icon={Mic}>
+              <Section title={t("sec_mic_input")} icon={Mic}>
                 <Row label="Dispositivo de entrada">
                   <select
+                    className="voice-control-full"
                     aria-label="Micrófono"
                     value={draft.microphone}
                     onChange={(e) => change("microphone", e.target.value)}
@@ -537,102 +631,243 @@ export function Settings() {
                   </select>
                 </Row>
                 <InputMeter profile={draft} report={setMessage} />
-                <Row label={"Sensibilidad · " + draft.sensitivity + "%"}>
-                  <Slider
-                    aria-label="Sensibilidad"
-                    min={0}
-                    max={100}
-                    value={[draft.sensitivity]}
-                    onValueChange={(v) => change("sensitivity", v[0])}
+                <Row label="Sensibilidad del micrófono">
+                  <div className="voice-slider-row">
+                    <Slider
+                      aria-label="Sensibilidad del micrófono"
+                      min={0}
+                      max={100}
+                      value={[draft.sensitivity]}
+                      onValueChange={(v) => change("sensitivity", v[0])}
+                    />
+                    <span className="voice-slider-val">{draft.sensitivity}%</span>
+                  </div>
+                </Row>
+                <Row label="Detección de voz (VAD)">
+                  <Switch
+                    disabled={draft.hold}
+                    aria-label="Detección de voz (VAD)"
+                    checked={draft.vad && !draft.hold}
+                    onCheckedChange={(v) => change("vad", v)}
                   />
                 </Row>
-                <div className="pair">
-                  <Row label="Supresión de ruido">
-                    <Switch
-                      aria-label="Supresión de ruido"
-                      checked={draft.noise}
-                      onCheckedChange={(v) => change("noise", v)}
-                    />
-                  </Row>
-                  <Row label="Enviar tras 1,2 s de silencio">
-                    <Switch
-                      disabled={draft.hold}
-                      aria-label="Detección de silencio"
-                      checked={draft.vad && !draft.hold}
-                      onCheckedChange={(v) => change("vad", v)}
-                    />
-                  </Row>
-                </div>
-                <Row label="Mantener pulsado para hablar"><Switch aria-label="Mantener pulsado para hablar" checked={draft.hold} onCheckedChange={v=>change("hold",v)}/></Row>
-                <Row label="Grabar y enviar">
-                  <Keys
-                    keys={draft.shortcuts ? draft.talk_key : "Desactivado"}
+                <Row label="Cancelación de ruido por IA">
+                  <Switch
+                    aria-label="Cancelación de ruido"
+                    checked={draft.noise}
+                    onCheckedChange={(v) => change("noise", v)}
                   />
                 </Row>
-                <FieldDescription>
-                  {draft.hold
-                    ? "Mantén pulsado el atajo y suéltalo para enviar."
-                    : "Pulsa una vez para hablar y otra para enviar."}{" "}
-                  La grabación termina a los 20 segundos. Si activas la transcripción durante la escucha, un motor remoto recibe audio varias veces y puede consumir cuota.
-                </FieldDescription>
+                <Row label="Micrófono solo al hablar (Push-to-Talk)">
+                  <Switch
+                    aria-label="Micrófono solo al hablar (Push-to-Talk)"
+                    checked={draft.hold}
+                    onCheckedChange={(v) => change("hold", v)}
+                  />
+                </Row>
               </Section>
-              <Section title="Reconocimiento de voz" icon={AudioLines}>
-                <Row label="Idioma de reconocimiento"><select aria-label="Idioma de reconocimiento" value={draft.language} onChange={e=>change("language",e.target.value)}><option value="auto">Detectar automáticamente</option><option value="es">Español</option><option value="en">Inglés</option></select></Row>
-                <Row label="Transcripción durante la escucha"><Switch aria-label="Transcripción durante la escucha" checked={draft.realtime} onCheckedChange={v=>change("realtime",v)}/></Row>
-                <details>
+              <Section title={t("sec_stt")} icon={AudioLines}>
+                <Row label="Motor de transcripción">
+                  <ToggleGroup.Root
+                    className="segments voice-engine-segments"
+                    type="single"
+                    aria-label="Tipo de motor de transcripción"
+                    value={draft.voice_provider === "Whisper local" ? "local" : "cloud"}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      if (v === "local") {
+                        setDraft((p) => ({
+                          ...p,
+                          voice_provider: "Whisper local",
+                          voice_model: ["tiny", "base", "small", "medium"].includes(p.voice_model) ? p.voice_model : "base",
+                          voice_endpoint: "",
+                        }));
+                      } else if (draft.voice_provider === "Whisper local") {
+                        setDraft((p) => ({
+                          ...p,
+                          voice_provider: "",
+                          voice_model: "",
+                          voice_endpoint: "",
+                        }));
+                      }
+                    }}
+                  >
+                    <ToggleGroup.Item value="local">Local (On-Device Whisper)</ToggleGroup.Item>
+                    <ToggleGroup.Item value="cloud">Nube (Whisper API)</ToggleGroup.Item>
+                  </ToggleGroup.Root>
+                </Row>
+                <Row label="Modelo / Idioma">
+                  <div className="voice-dual-select">
+                    {draft.voice_provider === "Whisper local" ? (
+                      <select
+                        aria-label="Modelo de Whisper"
+                        value={["tiny", "base", "small", "medium"].includes(draft.voice_model) ? draft.voice_model : "base"}
+                        onChange={(e) => change("voice_model", e.target.value)}
+                      >
+                        {["tiny", "base", "small", "medium"].map((m) => (
+                          <option key={m} value={m}>Whisper {m} (Local)</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="voice-model-pill truncate">
+                        {draft.voice_provider
+                          ? `${draft.voice_provider}${draft.voice_model ? ` · ${draft.voice_model}` : ""}`
+                          : "Sin motor de nube"}
+                      </span>
+                    )}
+                    <select aria-label="Idioma de reconocimiento" value={draft.language} onChange={e=>change("language",e.target.value)}>
+                      <option value="auto">Autodetectar</option>
+                      <option value="es">Español</option>
+                      <option value="en">Inglés</option>
+                    </select>
+                  </div>
+                </Row>
+                <Row label="Puntuación automática">
+                  <Switch
+                    aria-label="Puntuación automática"
+                    checked={draft.auto_punctuation}
+                    onCheckedChange={(v) => change("auto_punctuation", v)}
+                  />
+                </Row>
+                <Row label="Transcripción en tiempo real">
+                  <Switch
+                    aria-label="Transcripción en tiempo real"
+                    checked={draft.realtime}
+                    onCheckedChange={(v) => change("realtime", v)}
+                  />
+                </Row>
+                <details open={draft.voice_provider !== "Whisper local" && !draft.voice_model}>
                   <summary>
-                    {draft.voice_provider} ·{" "}
-                    {draft.voice_model || "Seleccionar modelo"} · Configurar
-                    reconocimiento
+                    Configurar motor, API y claves
+                    {draft.voice_provider ? ` · ${draft.voice_provider}` : ""}
                   </summary>
-                  <VoiceSettings value={draft} onChange={setDraft} />
+                  <div className="details-body">
+                    <VoiceSettings value={draft} onChange={setDraft} />
+                  </div>
                 </details>
               </Section>
-              <Section title="Salida de audio" icon={Monitor}>
-                <Row label="Respuestas habladas">
+              <Section title={t("sec_tts")} icon={Volume2}>
+                <Row label="Respuestas de voz habilitadas">
                   <Switch
-                    aria-label="Respuestas habladas"
+                    aria-label="Respuestas de voz habilitadas"
                     checked={draft.spoken}
                     onCheckedChange={(v) => change("spoken", v)}
                   />
                 </Row>
-                <Row label="Dispositivo de salida"><select aria-label="Dispositivo de salida" value={draft.tts_output} onChange={e=>change("tts_output",e.target.value)}><option value="">Predeterminado de Windows</option>{outputs.map(([id,name])=><option key={id} value={id}>{name}</option>)}{draft.tts_output&&!outputs.some(([id])=>id===draft.tts_output)&&<option value={draft.tts_output}>Dispositivo no disponible</option>}</select></Row>
-                <Row label="Voz de Windows">
-                  <div className="actions">
-                    <select
-                      aria-label="Voz de Windows"
-                      value={draft.tts_voice}
-                      onChange={(e) => change("tts_voice", e.target.value)}
-                    >
-                      <option value="">Predeterminada</option>
-                      {voices.map(([id, name]) => (
-                        <option key={id} value={id}>
-                          {name}
-                        </option>
-                      ))}
-                      {draft.tts_voice &&
-                        !voices.some(([id]) => id === draft.tts_voice) && (
-                          <option value={draft.tts_voice}>
-                            Voz no disponible
-                          </option>
-                        )}
-                    </select>
-                    <Button variant="outline" onClick={() => void preview()}>
-                      {speaking ? "Detener" : "Probar voz"}
-                    </Button>
-                  </div>
+                <Row label="Motor de salida (TTS)">
+                  <select
+                    className="voice-control-full"
+                    aria-label="Motor de salida TTS"
+                    value={draft.tts_provider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setDraft((prev) => ({
+                        ...prev,
+                        tts_provider: next,
+                        tts_model: "",
+                        tts_endpoint: "",
+                        tts_voice: next === prev.tts_provider ? prev.tts_voice : "",
+                      }));
+                    }}
+                  >
+                    <option value="">Windows local (SAPI)</option>
+                    {ttsProviders.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
                 </Row>
-                <div className="pair">
-                  <Row label={"Velocidad · " + draft.rate}>
+                {draft.tts_provider ? (
+                  <>
+                    <Row label="Modelo TTS">
+                      <input
+                        className="voice-control-full"
+                        aria-label="Modelo TTS"
+                        placeholder={
+                          draft.tts_provider === "ElevenLabs"
+                            ? "ej. eleven_flash_v2_5"
+                            : "ej. gpt-4o-mini-tts / tts-1"
+                        }
+                        value={draft.tts_model}
+                        onChange={(e) => change("tts_model", e.target.value)}
+                      />
+                    </Row>
+                    <Row label="Voz / ID de voz">
+                      <div className="actions voice-tts-row">
+                        <input
+                          aria-label="ID de voz TTS"
+                          placeholder={
+                            draft.tts_provider === "ElevenLabs"
+                              ? "ID de voz de ElevenLabs"
+                              : "ej. alloy"
+                          }
+                          value={draft.tts_voice}
+                          onChange={(e) => change("tts_voice", e.target.value)}
+                        />
+                        <Button variant="outline" onClick={() => void preview()}>
+                          {speaking ? <Square size={12} /> : <Play size={12} />}
+                          {speaking ? "Detener" : "Probar voz"}
+                        </Button>
+                      </div>
+                    </Row>
+                    <FieldDescription>
+                      Usa la misma clave API guardada para {draft.tts_provider}. El audio se reproduce en memoria sin guardarse en disco.
+                    </FieldDescription>
+                  </>
+                ) : (
+                  <>
+                    <Row label="Dispositivo de salida">
+                      <select className="voice-control-full" aria-label="Dispositivo de salida" value={draft.tts_output} onChange={e=>change("tts_output",e.target.value)}>
+                        <option value="">Predeterminado de Windows</option>
+                        {outputs.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+                        {draft.tts_output&&!outputs.some(([id])=>id===draft.tts_output)&&<option value={draft.tts_output}>Dispositivo no disponible</option>}
+                      </select>
+                    </Row>
+                    <Row label="Voz del asistente">
+                      <div className="actions voice-tts-row">
+                        <select
+                          aria-label="Voz del asistente"
+                          value={draft.tts_voice}
+                          onChange={(e) => change("tts_voice", e.target.value)}
+                        >
+                          <option value="">Predeterminada</option>
+                          {voices.map(([id, name]) => (
+                            <option key={id} value={id}>
+                              {name}
+                            </option>
+                          ))}
+                          {draft.tts_voice &&
+                            !voices.some(([id]) => id === draft.tts_voice) && (
+                              <option value={draft.tts_voice}>
+                                Voz no disponible
+                              </option>
+                            )}
+                        </select>
+                        <Button variant="outline" onClick={() => void preview()}>
+                          {speaking ? <Square size={12} /> : <Play size={12} />}
+                          {speaking ? "Detener" : "Probar voz"}
+                        </Button>
+                      </div>
+                    </Row>
+                  </>
+                )}
+                <Row label="Velocidad de habla">
+                  <div className="voice-slider-row">
                     <Slider
-                      aria-label="Velocidad"
+                      aria-label="Velocidad de habla"
                       min={-10}
                       max={10}
                       value={[draft.rate]}
                       onValueChange={(v) => change("rate", v[0])}
                     />
-                  </Row>
-                  <Row label={"Volumen · " + draft.volume + "%"}>
+                    <span className="voice-slider-val">
+                      {(1 + draft.rate * 0.05).toFixed(1)}x{draft.rate === 0 ? " (Normal)" : ""}
+                    </span>
+                  </div>
+                </Row>
+                <Row label="Volumen">
+                  <div className="voice-slider-row">
                     <Slider
                       aria-label="Volumen"
                       min={0}
@@ -640,18 +875,26 @@ export function Settings() {
                       value={[draft.volume]}
                       onValueChange={(v) => change("volume", v[0])}
                     />
-                  </Row>
-                </div>
+                    <span className="voice-slider-val">{draft.volume}%</span>
+                  </div>
+                </Row>
               </Section>
-              <Section title="Sonidos" icon={AudioLines}>
-                <Row label="Activar y detener el micrófono">
+              <Section title={t("sec_audio_sounds")} icon={AudioLines}>
+                <Row label="Atenuar audio del sistema al escuchar (Ducking)">
+                  <Switch
+                    aria-label="Atenuar audio del sistema al escuchar"
+                    checked={draft.ducking}
+                    onCheckedChange={(v) => change("ducking", v)}
+                  />
+                </Row>
+                <Row label="Sonido de activación al iniciar / detener">
                   <Switch
                     aria-label="Activar y detener el micrófono"
                     checked={draft.sounds}
                     onCheckedChange={(v) => change("sounds", v)}
                   />
                 </Row>
-                <Row label="Avisar de errores">
+                <Row label="Sonido de error / advertencia">
                   <Switch
                     aria-label="Avisar de errores"
                     checked={draft.alerts}
@@ -691,13 +934,30 @@ export function Settings() {
                     update={(v) => change("settings_key", v)}
                   />
                 </Row>
+                <Row label="Pausar / Reanudar ejecución"><ShortcutEditor saved={saved} value={draft.pause_key} update={v=>change("pause_key",v)}/></Row>
                 <Row label="Alternar modo temporal"><ShortcutEditor saved={saved} value={draft.mode_key} update={v=>change("mode_key",v)}/></Row>
                 <Row label="Confirmar acción propuesta"><ShortcutEditor saved={saved} value={draft.confirm_key} update={v=>change("confirm_key",v)}/></Row>
+                <Row label="Capturar área específica de pantalla"><ShortcutEditor saved={saved} value={draft.capture_area_key} update={v=>change("capture_area_key",v)}/></Row>
+                <Row label="Analizar texto del portapapeles"><ShortcutEditor saved={saved} value={draft.clipboard_key} update={v=>change("clipboard_key",v)}/></Row>
                 <Row label="Mantener pulsado para hablar">
                   <Switch
                     aria-label="Mantener pulsado"
                     checked={draft.hold}
                     onCheckedChange={(v) => change("hold", v)}
+                  />
+                </Row>
+                <Row label="Sonido de confirmación al presionar atajo">
+                  <Switch
+                    aria-label="Sonido al presionar atajo"
+                    checked={draft.shortcut_sound}
+                    onCheckedChange={(v) => change("shortcut_sound", v)}
+                  />
+                </Row>
+                <Row label="Bloquear atajos en pantalla completa">
+                  <Switch
+                    aria-label="Bloquear atajos en pantalla completa"
+                    checked={draft.block_fullscreen_shortcuts}
+                    onCheckedChange={(v) => change("block_fullscreen_shortcuts", v)}
                   />
                 </Row>
                 <FieldDescription>
@@ -713,8 +973,13 @@ export function Settings() {
                         talk_key: defaults.talk_key,
                         bar_key: defaults.bar_key,
                         settings_key: defaults.settings_key,
-                      confirm_key: defaults.confirm_key,
-                      mode_key: defaults.mode_key,
+                        confirm_key: defaults.confirm_key,
+                        mode_key: defaults.mode_key,
+                        clipboard_key: defaults.clipboard_key,
+                        pause_key: defaults.pause_key,
+                        capture_area_key: defaults.capture_area_key,
+                        shortcut_sound: defaults.shortcut_sound,
+                        block_fullscreen_shortcuts: defaults.block_fullscreen_shortcuts,
                         hold: false,
                         shortcuts: true,
                       })
@@ -752,34 +1017,151 @@ export function Settings() {
             </TabsContent>
             <TabsContent value="privacy">
               <p className="settings-intro">Consulta las opciones de captura, audio y datos locales.</p>
+              <Section title="Qué sale de tu equipo" icon={ShieldCheck}>
+                <Row label="Proveedor activo">
+                  <span>
+                    {privacy
+                      ? privacy.active_provider
+                        ? `${privacy.active_provider} (${privacy.is_local ? "local" : "remoto"})`
+                        : "No seleccionado"
+                      : "No disponible"}
+                  </span>
+                </Row>
+                <Row label="Categorías configuradas">
+                  <span>
+                    {privacy && privacy.categories.length > 0
+                      ? privacy.categories.join(" · ")
+                      : "Ninguna"}
+                  </span>
+                </Row>
+                <Row label="Envíos en esta sesión">
+                  <span>
+                    {privacy
+                      ? `${privacy.counters.tasks_sent} tareas · ${privacy.counters.controls_sent} controles · ${privacy.counters.audio_clips_sent} audios`
+                      : "—"}
+                  </span>
+                </Row>
+                {privacy && privacy.consents.length > 0 ? (
+                  privacy.consents.map((entry) => (
+                    <Row
+                      key={`${entry.provider}|${entry.endpoint}`}
+                      label={`${entry.provider}${entry.endpoint ? ` · ${entry.endpoint}` : ""}`}
+                    >
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          void invoke("revoke_provider_consent", {
+                            provider: entry.provider,
+                            endpoint: entry.endpoint,
+                          })
+                            .then(() => {
+                              refreshPrivacy();
+                              setMessage("Consentimiento revocado");
+                            })
+                            .catch((e) => setMessage(String(e)));
+                        }}
+                      >
+                        Revocar
+                      </Button>
+                    </Row>
+                  ))
+                ) : (
+                  <FieldDescription>
+                    No hay consentimientos externos guardados. Se pedirá permiso antes del primer envío a un proveedor remoto.
+                  </FieldDescription>
+                )}
+              </Section>
               <Section title="Captura de pantalla" icon={Monitor}>
-                <Row label="Aplicaciones excluidas"><span>{draft.excluded_apps.length} seleccionadas</span></Row>
-                <label htmlFor="excluded-apps">Nombres de ejecutables separados por comas</label><input id="excluded-apps" value={draft.excluded_apps.join(", ")} onChange={e=>change("excluded_apps",e.target.value.split(",").map(v=>v.trimStart()))} onBlur={()=>change("excluded_apps",draft.excluded_apps.map(v=>v.trim()).filter(Boolean))}/><FieldDescription>Se bloquean la captura y la observación de las aplicaciones de la lista.</FieldDescription>
+                <Row label="Aplicaciones excluidas"><span>{draft.excluded_apps.length} activas</span></Row>
+                <div className="excluded-manager">
+                  <div className="actions">
+                    <input
+                      id="excluded-apps"
+                      aria-label="Añadir ejecutable excluido"
+                      placeholder="nombre.exe"
+                      value={newExcluded}
+                      onChange={(e) => setNewExcluded(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addExcludedApp();
+                        }
+                      }}
+                    />
+                    <Button variant="outline" onClick={addExcludedApp}>
+                      Añadir
+                    </Button>
+                  </div>
+                  {draft.excluded_apps.length > 0 && (
+                    <div className="excluded-chips">
+                      {draft.excluded_apps.map((appName) => (
+                        <span key={appName} className="excluded-chip">
+                          {appName}
+                          <button
+                            type="button"
+                            aria-label={`Quitar ${appName}`}
+                            onClick={() =>
+                              change(
+                                "excluded_apps",
+                                draft.excluded_apps.filter((item) => item !== appName),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <FieldDescription>Se bloquean la captura y la observación de las aplicaciones de la lista (solo nombres .exe).</FieldDescription>
+                <Row label="Indicador visual al capturar pantalla"><Switch aria-label="Indicador visual al capturar pantalla" checked={draft.capture_indicator} onCheckedChange={v=>change("capture_indicator",v)}/></Row>
                 <Row label="Ocultar rostros detectados"><Switch aria-label="Ocultar rostros detectados" checked={draft.redact_faces} onCheckedChange={v=>change("redact_faces",v)}/></Row>
                 <Row label="Ocultar texto detectado"><Switch aria-label="Ocultar texto detectado" checked={draft.redact_text} onCheckedChange={v=>change("redact_text",v)}/></Row>
                 <FieldDescription>Windows oculta las zonas detectadas en la vista previa local. La detección puede omitir contenido. Si el análisis no está disponible, se cancela la captura.</FieldDescription>
-                <Row label="Captura manual">
-                  <span>Solo a petición</span>
+                <Row label="Captura solo a petición (bajo demanda)">
+                  <Switch aria-label="Captura solo a petición" checked disabled />
                 </Row>
                 <FieldDescription>
                   La vista previa permanece en el equipo. Los campos de
                   contraseña detectados bloquean la captura.
                 </FieldDescription>
               </Section>
-              <Section title="Audio y micrófono" icon={Mic}>
+              <Section title={t("sec_audio_privacy")} icon={Mic}>
                 <Row label="Micrófono solo al mantener pulsado"><Switch aria-label="Micrófono solo al mantener pulsado" checked={draft.hold} onCheckedChange={v=>change("hold",v)}/></Row>
-                <Row label="Activación del micrófono">
-                  <span>Botón o atajo</span>
+                <Row label="Respaldo local con Whisper si falla la nube">
+                  <Switch
+                    aria-label="Respaldo local con Whisper si falla la nube"
+                    checked={draft.fallback_local}
+                    onCheckedChange={(v) => change("fallback_local", v)}
+                  />
                 </Row>
-                <Row label="Grabaciones">
-                  <span>Solo en memoria</span>
+                <Row label="Procesamiento de voz local (On-Device)">
+                  <Switch
+                    aria-label="Procesamiento de voz local"
+                    checked={draft.voice_provider === "Whisper local"}
+                    onCheckedChange={(v) =>
+                      setDraft((p) => ({
+                        ...p,
+                        voice_provider: v ? "Whisper local" : "",
+                        voice_model: v ? (["tiny", "base", "small", "medium"].includes(p.voice_model) ? p.voice_model : "base") : "",
+                        voice_endpoint: "",
+                      }))
+                    }
+                  />
+                </Row>
+                <Row label="No almacenar grabaciones de voz">
+                  <Switch aria-label="No almacenar grabaciones" checked disabled />
                 </Row>
                 <FieldDescription>
-                  El motor de transcripción recibe el audio. El modelo de tareas
-                  recibe la petición transcrita.
+                  El audio se procesa en memoria y se elimina al terminar. El motor de transcripción recibe el audio; el modelo de tareas recibe solo el texto.
                 </FieldDescription>
               </Section>
-              <Section title="Historial y datos locales" icon={History}>
+              <Section title={t("sec_history_privacy")} icon={History}>
+                <Row label="No permitir entrenamiento con mis datos (política local)">
+                  <Switch aria-label="No permitir entrenamiento" checked disabled />
+                </Row>
                 <Row label="Guardar historial local">
                   <Switch
                     aria-label="Guardar historial"
@@ -789,12 +1171,19 @@ export function Settings() {
                 </Row>
                 <Row label="Borrar historial automáticamente"><select aria-label="Borrar historial automáticamente" value={draft.history_days} onChange={e=>change("history_days",Number(e.target.value))}><option value={0}>Nunca</option><option value={1}>Después de 1 día</option><option value={7}>Después de 7 días</option><option value={30}>Después de 30 días</option></select></Row>
                 <FieldDescription>Las entradas caducadas se eliminan al iniciar, guardar ajustes o iniciar una tarea.</FieldDescription>
-                <Row label="Hasta seis tareas recientes en este equipo">
+                <Row label="Hasta seis tareas recientes (cifrado con DPAPI)">
                   <Button
                     variant="outline"
                     onClick={() => {
-                      localStorage.removeItem("aresdive.command-history");
-                      setMessage("Historial eliminado");
+                      void invoke<boolean>("clear_history")
+                        .then((removed) =>
+                          setMessage(
+                            removed
+                              ? "Historial eliminado"
+                              : "No se pudo confirmar la eliminación",
+                          ),
+                        )
+                        .catch((e) => setMessage(String(e)));
                     }}
                   >
                     Borrar historial
@@ -816,9 +1205,20 @@ export function Settings() {
             </TabsContent>
             <TabsContent value="general">
               <p className="settings-intro">Ajusta la apariencia y el comportamiento de la aplicación.</p>
-              <Section title="Aplicación y sistema" icon={Settings2}>
-                <Row label="Idioma de la interfaz">
-                  <span>Español</span>
+              <Section title={t("sec_app_system")} icon={Settings2}>
+                <Row label={t("ui_language")}>
+                  <select
+                    aria-label={t("ui_language")}
+                    value={draft.ui_language}
+                    onChange={(e) => {
+                      const lang = e.target.value;
+                      change("ui_language", lang);
+                      void i18n.changeLanguage(lang);
+                    }}
+                  >
+                    <option value="es">Español (España)</option>
+                    <option value="en">English</option>
+                  </select>
                 </Row>
                 <Row label="Tema de apariencia">
                   <ToggleGroup.Root
@@ -871,6 +1271,16 @@ export function Settings() {
                     <ToggleGroup.Item value="560">Ampliado</ToggleGroup.Item>
                   </ToggleGroup.Root>
                 </Row>
+                <Row label={draft.pointer_speed === 0 ? "Velocidad del puntero (Drive) · Instantáneo" : `Velocidad del puntero (Drive) · ${draft.pointer_speed}%`}>
+                  <Slider
+                    aria-label="Velocidad del puntero en Drive"
+                    min={0}
+                    max={200}
+                    step={10}
+                    value={[draft.pointer_speed]}
+                    onValueChange={(v) => change("pointer_speed", v[0])}
+                  />
+                </Row>
                 <Row label="Barra translúcida">
                   <Switch
                     aria-label="Transparencia"
@@ -892,17 +1302,31 @@ export function Settings() {
               <Section title="Notificaciones" icon={AudioLines}>
                 <Row label="Mostrar notificaciones de Windows"><Switch aria-label="Mostrar notificaciones de Windows" checked={draft.notifications} onCheckedChange={v=>change("notifications",v)}/></Row>
                 <Row label="Avisar al completar una tarea"><Switch aria-label="Avisar al completar una tarea" disabled={!draft.notifications} checked={draft.notify_completion} onCheckedChange={v=>change("notify_completion",v)}/></Row>
+                <Row label="Efectos visuales y destellos al actuar"><Switch aria-label="Efectos visuales al actuar" checked={draft.visual_effects} onCheckedChange={v=>change("visual_effects",v)}/></Row>
                 <FieldDescription>Windows puede silenciar o agrupar los avisos según sus ajustes.</FieldDescription>
               </Section>
-              <Section title="Acerca de AresDive" icon={Info}>
-                <Row label="Aplicación de escritorio">
-                  <span>Windows · v{version}</span>
+              <Section title={t("sec_updates")} icon={Info}>
+                <Row label="Versión actual">
+                  <span>AresDive v{version} (Windows · 64-bit)</span>
                 </Row>
-                <Row label="Mostrar u ocultar la barra">
-                  <Keys
-                    keys={draft.shortcuts ? draft.bar_key : "Desactivado"}
-                  />
+                <Row label="Estado">
+                  <span>{updateInfo || "Canal local"}</span>
                 </Row>
+                <div className="actions" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  <Button
+                    variant="outline"
+                    disabled={checkingUpdates}
+                    onClick={() => void runUpdateCheck()}
+                  >
+                    {checkingUpdates ? "Comprobando…" : t("check_updates")}
+                  </Button>
+                  <Button variant="outline" onClick={() => openLink("docs")}>
+                    {t("documentation")}
+                  </Button>
+                  <Button variant="outline" onClick={() => openLink("feedback")}>
+                    {t("feedback")}
+                  </Button>
+                </div>
                 <FieldDescription>
                   Las preferencias se guardan en este equipo.
                 </FieldDescription>
@@ -910,12 +1334,47 @@ export function Settings() {
             </TabsContent>
             <TabsContent value="performance">
               <p className="settings-intro">Consulta las mediciones disponibles de este equipo.</p>
-              <Section title="Rendimiento del sistema" icon={Activity}>
-                <Performance />
+              <Section title={t("sec_perf_live")} icon={Activity}>
+                <Performance
+                  lowPowerMode={saved.low_power_mode}
+                  providerName={saved.provider}
+                  hwAcceleration={saved.hw_acceleration}
+                />
               </Section>
-              <Section title="Control de recursos" icon={SlidersHorizontal}>
+              <Section title={t("sec_perf_resources")} icon={SlidersHorizontal}>
+                <Row label="Aceleración por hardware (GPU / NPU)">
+                  <Switch
+                    aria-label="Aceleración por hardware"
+                    checked={draft.hw_acceleration}
+                    onCheckedChange={(v) => change("hw_acceleration", v)}
+                  />
+                </Row>
+                <Row label={`Límite de uso de CPU · ${draft.cpu_limit}%`}>
+                  <Slider
+                    aria-label="Límite de uso de CPU"
+                    min={10}
+                    max={100}
+                    step={10}
+                    value={[draft.cpu_limit]}
+                    onValueChange={(v) => change("cpu_limit", v[0])}
+                  />
+                </Row>
                 <Row label="Prioridad de AresDive en Windows"><select aria-label="Prioridad del proceso" value={draft.process_priority} onChange={e=>change("process_priority",e.target.value)}><option value="low">Por debajo de lo normal</option><option value="normal">Normal</option><option value="above">Por encima de lo normal</option></select></Row>
-                <FieldDescription>Se aplica al proceso de AresDive. Los motores externos conservan su propia prioridad.</FieldDescription>
+                <Row label="Modo de bajo consumo (ahorro de batería)">
+                  <Switch
+                    aria-label="Modo de bajo consumo"
+                    checked={draft.low_power_mode}
+                    onCheckedChange={(v) => change("low_power_mode", v)}
+                  />
+                </Row>
+                <Row label="Mostrar mini-gráfica en la bandeja del sistema">
+                  <Switch
+                    aria-label="Mostrar mini-gráfica en bandeja"
+                    checked={draft.tray_monitor}
+                    onCheckedChange={(v) => change("tray_monitor", v)}
+                  />
+                </Row>
+                <FieldDescription>Se aplica al proceso de AresDive mediante Windows Job Object y EcoQoS. Los motores externos conservan su propia configuración.</FieldDescription>
               </Section>
               <Section title="Modelos configurados" icon={Cpu}>
                 <Row label="Razonamiento y acción">
@@ -934,25 +1393,67 @@ export function Settings() {
         </Tabs>
         <Separator />
         <footer className="settings-footer">
-          <Lock size={13} />
+          {tab === "shortcuts" ? (
+            <Button
+              variant="outline"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  talk_key: defaults.talk_key,
+                  bar_key: defaults.bar_key,
+                  settings_key: defaults.settings_key,
+                  confirm_key: defaults.confirm_key,
+                  mode_key: defaults.mode_key,
+                  clipboard_key: defaults.clipboard_key,
+                  pause_key: defaults.pause_key,
+                  capture_area_key: defaults.capture_area_key,
+                  shortcut_sound: defaults.shortcut_sound,
+                  block_fullscreen_shortcuts: defaults.block_fullscreen_shortcuts,
+                  hold: false,
+                  shortcuts: true,
+                })
+              }
+            >
+              {t("restore_defaults")}
+            </Button>
+          ) : tab === "voice" && !message && !dirty ? (
+            <Check
+              size={14}
+              className={
+                devices.length > 0 && outputs.length > 0 ? "voice-footer-ok" : undefined
+              }
+            />
+          ) : (
+            <Lock size={13} />
+          )}
           <span role="status">
             {message ||
-              (dirty ? "Tienes cambios sin guardar" : "Ajustes locales")}
+              (dirty
+                ? t("dirty")
+                : tab === "voice"
+                  ? devices.length > 0 && outputs.length > 0
+                    ? "Micrófono y altavoces conectados"
+                    : devices.length > 0
+                      ? "Solo micrófono detectado"
+                      : outputs.length > 0
+                        ? "Solo altavoces detectados"
+                        : "Sin dispositivos de audio detectados"
+                  : t("local_settings"))}
           </span>
           <Button
             variant="outline"
             onClick={() => {
               setDraft(saved);
-              setMessage("Cambios descartados");
+              setMessage(t("discarded"));
             }}
           >
-            Cancelar
+            {t("cancel")}
           </Button>
           <Button
             disabled={!dirty || !ready || busy}
             onClick={() => void save()}
           >
-            {busy ? "Guardando…" : "Guardar cambios"}
+            {busy ? t("saving") : t("save")}
           </Button>
         </footer>
       </div>

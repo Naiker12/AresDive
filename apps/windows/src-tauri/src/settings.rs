@@ -9,6 +9,20 @@ pub struct Preferences {
     pub notifications: bool,
     pub notify_completion: bool,
     pub process_priority: String,
+    pub cpu_limit: u8,
+    pub hw_acceleration: bool,
+    pub auto_punctuation: bool,
+    pub ui_language: String,
+    pub pause_key: String,
+    pub capture_area_key: String,
+    pub low_power_mode: bool,
+    pub tray_monitor: bool,
+    pub visual_effects: bool,
+    pub capture_indicator: bool,
+    pub ducking: bool,
+    pub shortcut_sound: bool,
+    pub block_fullscreen_shortcuts: bool,
+    pub clipboard_key: String,
     pub excluded_apps: Vec<String>,
     pub history_days: u16,
     pub autostart: bool,
@@ -22,6 +36,9 @@ pub struct Preferences {
     pub sounds: bool,
     pub alerts: bool,
     pub spoken: bool,
+    pub tts_provider: String,
+    pub tts_model: String,
+    pub tts_endpoint: String,
     pub tts_voice: String,
     pub tts_output: String,
     pub rate: i32,
@@ -50,6 +67,8 @@ pub struct Preferences {
     pub voice_model: String,
     pub voice_endpoint: String,
     pub execution_mode: String,
+    pub pointer_speed: u16,
+    pub fallback_local: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -59,11 +78,25 @@ impl Default for Preferences {
             notifications: false,
             notify_completion: true,
             process_priority: "normal".into(),
+            cpu_limit: 100,
+            hw_acceleration: false,
+            auto_punctuation: true,
+            ui_language: "es".into(),
+            pause_key: "Ctrl+Alt+KeyP".into(),
+            capture_area_key: "Ctrl+Shift+KeyA".into(),
+            low_power_mode: false,
+            tray_monitor: false,
+            visual_effects: true,
+            capture_indicator: true,
+            ducking: false,
+            shortcut_sound: false,
+            block_fullscreen_shortcuts: false,
+            clipboard_key: "Ctrl+Alt+KeyV".into(),
             excluded_apps: Vec::new(),
             history_days: 0,
             autostart: false,
             language: "es".into(),
-            realtime: true,
+            realtime: false,
             mode_key: "Ctrl+Alt+KeyM".into(),
             confirm_key: "Ctrl+Enter".into(),
             tray_start: false,
@@ -72,6 +105,9 @@ impl Default for Preferences {
             sounds: false,
             alerts: false,
             spoken: false,
+            tts_provider: String::new(),
+            tts_model: String::new(),
+            tts_endpoint: String::new(),
             tts_voice: "".into(),
             tts_output: "".into(),
             rate: 0,
@@ -90,16 +126,18 @@ impl Default for Preferences {
             transparency: true,
             opacity: 94,
             always_on_top: true,
-            provider: "OpenAI".into(),
-            model: "gpt-4o-mini".into(),
+            provider: String::new(),
+            model: String::new(),
             endpoint: String::new(),
             region: String::new(),
             project: String::new(),
             api_version: String::new(),
-            voice_provider: "OpenAI".into(),
-            voice_model: "whisper-1".into(),
+            voice_provider: String::new(),
+            voice_model: String::new(),
             voice_endpoint: String::new(),
             execution_mode: "dry-run".into(),
+            pointer_speed: 100,
+            fallback_local: false,
         }
     }
 }
@@ -116,10 +154,10 @@ pub fn load_preferences<R: tauri::Runtime>(
         Ok(bytes) => {
             let mut preferences: Preferences =
                 serde_json::from_slice(&bytes).map_err(|_| "Configuración no válida")?;
-            // Migrate the previous simulated default to an explicit real model.
+            // Clear legacy simulated placeholder; user chooses a real model from catalog.
             if preferences.provider == "Simulación" {
-                preferences.provider = "OpenAI".into();
-                preferences.model = "gpt-4o-mini".into();
+                preferences.provider.clear();
+                preferences.model.clear();
                 preferences.endpoint.clear();
             }
             Ok(preferences)
@@ -133,6 +171,12 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
     crate::providers::validate_voice_profile(&preferences)?;
     if !["low", "normal", "above"].contains(&preferences.process_priority.as_str()) {
         return Err("Prioridad no válida".into());
+    }
+    if !["es", "en"].contains(&preferences.ui_language.as_str()) {
+        return Err("Idioma de interfaz no válido".into());
+    }
+    if !(10..=100).contains(&preferences.cpu_limit) {
+        return Err("El límite de CPU debe estar entre 10% y 100%".into());
     }
     if preferences.excluded_apps.len() > 50
         || preferences
@@ -150,7 +194,8 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         || !(0..=100).contains(&preferences.sensitivity)
         || !["dark", "light", "system"].contains(&preferences.theme.as_str())
         || !(70..=100).contains(&preferences.opacity)
-        || !["dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
+        || !["dictate", "dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
+        || preferences.pointer_speed > 300
     {
         return Err("Preferencias fuera de rango".into());
     }
@@ -194,7 +239,30 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         }
         return Err(error);
     }
+    if preferences.cpu_limit != previous.cpu_limit {
+        if let Err(error) = set_cpu_limit(preferences.cpu_limit) {
+            let _ = set_process_priority(&previous.process_priority);
+            let _ = crate::bind_keys(&app, &previous);
+            if preferences.autostart != previous.autostart {
+                let _ = set_autostart(previous.autostart);
+            }
+            return Err(error);
+        }
+    }
+    if preferences.low_power_mode != previous.low_power_mode {
+        if let Err(error) = set_low_power_mode(preferences.low_power_mode) {
+            let _ = set_cpu_limit(previous.cpu_limit);
+            let _ = set_process_priority(&previous.process_priority);
+            let _ = crate::bind_keys(&app, &previous);
+            if preferences.autostart != previous.autostart {
+                let _ = set_autostart(previous.autostart);
+            }
+            return Err(error);
+        }
+    }
     if std::fs::rename(temp, dir.join("preferences.json")).is_err() {
+        let _ = set_low_power_mode(previous.low_power_mode);
+        let _ = set_cpu_limit(previous.cpu_limit);
         let _ = set_process_priority(&previous.process_priority);
         let _ = crate::bind_keys(&app, &previous);
         if preferences.autostart != previous.autostart {
@@ -205,6 +273,15 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
     if !preferences.spoken {
         crate::desktop::stop_speech();
     }
+    if !preferences.ducking {
+        crate::desktop::restore_audio_ducking();
+    }
+    crate::set_tray_monitor(app.clone(), preferences.tray_monitor);
+    let _ = crate::history::purge_for_preferences(
+        &app,
+        preferences.history_enabled,
+        preferences.history_days,
+    );
     if let Some(bar) = app.get_webview_window("command-bar") {
         bar.set_always_on_top(preferences.always_on_top)
             .map_err(|_| "No se pudo actualizar la ventana")?;
@@ -413,8 +490,149 @@ fn desktop_process_priority() {
     assert!(set_process_priority("unknown").is_err());
 }
 
+static CPU_JOB: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_cpu_limit(percent: u8) -> Result<(), String> {
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectCpuRateControlInformation,
+                SetInformationJobObject, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+                JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+                JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
+            },
+            Threading::GetCurrentProcess,
+        },
+    };
+    if !(10..=100).contains(&percent) {
+        return Err("El límite de CPU debe estar entre 10% y 100%".into());
+    }
+    let mut guard = CPU_JOB.lock().map_err(|_| "Control de CPU bloqueado")?;
+    if percent == 100 && guard.is_none() {
+        return Ok(());
+    }
+    let job = match *guard {
+        Some(raw) => HANDLE(raw as *mut std::ffi::c_void),
+        None => {
+            let created = unsafe { CreateJobObjectW(None, None) }
+                .map_err(|_| "No se pudo crear el control de CPU")?;
+            if let Err(_) = unsafe { AssignProcessToJobObject(created, GetCurrentProcess()) } {
+                unsafe {
+                    let _ = windows::Win32::Foundation::CloseHandle(created);
+                }
+                return Err("No se pudo aplicar el límite de CPU en este proceso".into());
+            }
+            *guard = Some(created.0 as isize);
+            created
+        }
+    };
+    let info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+        ControlFlags: if percent >= 100 {
+            Default::default()
+        } else {
+            JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP
+        },
+        Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 {
+            CpuRate: u32::from(percent) * 100,
+        },
+    };
+    unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectCpuRateControlInformation,
+            std::ptr::addr_of!(info).cast(),
+            std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+        )
+    }
+    .map_err(|_| "No se pudo actualizar el límite de CPU".into())
+}
+
+pub(crate) fn set_low_power_mode(enabled: bool) -> Result<(), String> {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE,
+    };
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if enabled {
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        } else {
+            0
+        },
+    };
+    unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            std::ptr::addr_of!(state).cast(),
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    }
+    .map_err(|_| "No se pudo actualizar el modo de bajo consumo".into())
+}
+
+fn current_thread_count() -> u64 {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                TH32CS_SNAPPROCESS,
+            },
+            Threading::GetCurrentProcessId,
+        },
+    };
+    unsafe {
+        let pid = GetCurrentProcessId();
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return 0;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut threads = 0u64;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32ProcessID == pid {
+                    threads = u64::from(entry.cntThreads);
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        threads
+    }
+}
+
 #[tauri::command]
-pub fn process_sample() -> Result<[u64; 3], String> {
+pub fn system_info() -> Result<serde_json::Value, String> {
+    use winreg::{enums::*, RegKey};
+    let cpu_mhz = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+        .ok()
+        .and_then(|k| k.get_value::<u32, _>("~MHz").ok())
+        .unwrap_or(0);
+    let cpu_name = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("ProcessorNameString").ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "cpu_ghz": if cpu_mhz > 0 { Some((cpu_mhz as f64) / 1000.0) } else { None },
+        "cpu_name": cpu_name,
+    }))
+}
+
+#[tauri::command]
+pub fn process_sample() -> Result<[u64; 4], String> {
     use windows::Win32::{
         Foundation::FILETIME,
         System::{
@@ -438,10 +656,17 @@ pub fn process_sample() -> Result<[u64; 3], String> {
         ticks(kernel) + ticks(user),
         mem.WorkingSetSize as u64,
         mem.PrivateUsage as u64,
+        current_thread_count(),
     ])
 }
 #[test]
 fn desktop_process_metrics() {
-    let [ticks, working, private] = process_sample().unwrap();
-    assert!(ticks > 0 && working > 0 && private > 0);
+    let [ticks, working, private, threads] = process_sample().unwrap();
+    assert!(ticks > 0 && working > 0 && private > 0 && threads > 0);
+}
+#[test]
+fn desktop_power_mode_and_cpu_limit() {
+    assert!(set_cpu_limit(5).is_err());
+    assert!(set_low_power_mode(true).is_ok());
+    assert!(set_low_power_mode(false).is_ok());
 }

@@ -29,7 +29,7 @@ fn python(base: &Path) -> PathBuf {
 fn installed(base: &Path, name: &str) -> bool {
     let model = base.join(name);
     python(base).is_file()
-        && [".ready", "config.json", "model.bin", "tokenizer.json"]
+        && [".ready", "checksums.sha256", "config.json", "model.bin", "tokenizer.json"]
             .iter()
             .all(|f| model.join(f).is_file())
 }
@@ -134,12 +134,16 @@ pub fn transcribe(
     app: &tauri::AppHandle,
     name: &str,
     language: &str,
+    auto_punctuation: bool,
+    hw_acceleration: bool,
     audio: Vec<u8>,
 ) -> Result<String, String> {
     ready(app, name)?;
     let mut child = worker(&root(app)?, name, "transcribe")
         .env("HF_HUB_OFFLINE", "1")
         .env("ARESDIVE_SPEECH_LANGUAGE", language)
+        .env("ARESDIVE_AUTO_PUNCTUATION", if auto_punctuation { "1" } else { "0" })
+        .env("ARESDIVE_WHISPER_HW", if hw_acceleration { "1" } else { "0" })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

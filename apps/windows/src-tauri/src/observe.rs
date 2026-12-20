@@ -9,6 +9,14 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ElementRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Element {
     pub id: u32,
@@ -17,6 +25,62 @@ pub struct Element {
     pub control_type: i32,
     pub password: bool,
     pub automation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<ElementRect>,
+}
+
+/// Mask obvious sensitive patterns (emails, long digit runs, API tokens) before sending
+/// control names to a model provider. Reduces exposure without replacing the policy gate.
+pub fn sanitize_element_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "[protegido]" {
+        return "[protegido]".into();
+    }
+    let mut out = String::with_capacity(trimmed.len().min(120));
+    for word in trimmed.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let cleaned = mask_token(word);
+        out.push_str(&cleaned);
+        if out.chars().count() >= 120 {
+            break;
+        }
+    }
+    out.chars().take(120).collect()
+}
+
+fn mask_token(word: &str) -> String {
+    let core = word.trim_matches(|c: char| matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\''));
+    // Email pattern: local@domain.tld
+    if let Some((local, domain)) = core.split_once('@') {
+        if !local.is_empty() && domain.contains('.') && !domain.contains('@') {
+            return "[correo]".into();
+        }
+    }
+    // Common secret prefixes
+    let lower = core.to_ascii_lowercase();
+    if lower.starts_with("sk-")
+        || lower.starts_with("pk_")
+        || lower.starts_with("ghp_")
+        || lower.starts_with("aiza")
+        || lower.starts_with("xox")
+        || (core.len() >= 24
+            && core.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            && core.bytes().any(|b| b.is_ascii_digit())
+            && core.bytes().any(|b| b.is_ascii_alphabetic()))
+    {
+        return "[token]".into();
+    }
+    // Long digit sequences (phones, cards, IDs)
+    let digit_count = core.bytes().filter(|b| b.is_ascii_digit()).count();
+    let only_num_punct = core
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b' ' | b'+' | b'.'));
+    if digit_count >= 6 && only_num_punct {
+        return "[número]".into();
+    }
+    word.to_string()
 }
 #[derive(Deserialize, Serialize)]
 pub struct Observation {
@@ -44,7 +108,7 @@ pub(crate) fn inspect_window(hwnd: HWND) -> Result<Observation, String> {
         GetWindowThreadProcessId(hwnd, Some(&mut process_id));
     }
     if process_id == 0 {
-        return Err("La ventana ya no estÃƒÂ¡ disponible.".into());
+        return Err("La ventana ya no está disponible.".into());
     }
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
@@ -52,7 +116,7 @@ pub(crate) fn inspect_window(hwnd: HWND) -> Result<Observation, String> {
     let root = unsafe { automation.ElementFromHandle(hwnd) }
         .map_err(|_| "No se pudo observar la ventana.")?;
     let walker = unsafe { automation.ControlViewWalker() }
-        .map_err(|_| "No se pudo leer el ÃƒÂ¡rbol de accesibilidad.")?;
+        .map_err(|_| "No se pudo leer el árbol de accesibilidad.")?;
     let mut elements = Vec::new();
     let mut truncated = false;
     walk(&walker, &root, 0, &mut elements, &mut truncated)?;
@@ -61,7 +125,7 @@ pub(crate) fn inspect_window(hwnd: HWND) -> Result<Observation, String> {
         GetWindowThreadProcessId(hwnd, Some(&mut current_pid));
     }
     if current_pid != process_id {
-        return Err("La ventana cambiÃƒÂ³ durante la observaciÃƒÂ³n.".into());
+        return Err("La ventana cambió durante la observación.".into());
     }
     Ok(Observation {
         process_id,
@@ -78,7 +142,7 @@ pub(crate) fn optional_element(
         // windows-rs represents S_OK with a null interface as an Error with S_OK.
         Err(error) if error.code() == windows::core::HRESULT(0) => Ok(None),
         Err(error) => Err(format!(
-            "No se pudo completar la inspecciÃƒÂ³n de accesibilidad: {:?}",
+            "No se pudo completar la inspección de accesibilidad: {:?}",
             error.code()
         )),
     }
@@ -97,7 +161,7 @@ pub(crate) fn bind_observation(
 > {
     let observation = inspect_window(hwnd)?;
     if observation.truncated {
-        return Err("La observaciÃƒÂ³n estÃƒÂ¡ incompleta.".into());
+        return Err("La observación está incompleta.".into());
     }
     let target = crate::executor::Target::bind(hwnd.0 as isize, observation.process_id)
         .map_err(str::to_string)?;
@@ -157,6 +221,24 @@ fn walk(
             .map(|id| id.to_string())
             .filter(|id| !id.is_empty() && id.len() <= 256)
     };
+    let rect = if password {
+        None
+    } else {
+        unsafe { element.CurrentBoundingRectangle() }.ok().and_then(|r| {
+            let w = r.right - r.left;
+            let h = r.bottom - r.top;
+            if w > 0 && h > 0 && w <= 16_384 && h <= 16_384 {
+                Some(ElementRect {
+                    x: r.left,
+                    y: r.top,
+                    w,
+                    h,
+                })
+            } else {
+                None
+            }
+        })
+    };
     output.push(Element {
         id: output.len() as u32 + 1,
         depth,
@@ -164,6 +246,7 @@ fn walk(
         control_type,
         password,
         automation_id,
+        rect,
     });
     let mut child = optional_element(unsafe { walker.GetFirstChildElement(element) })?;
     if depth >= MAX_DEPTH {
@@ -312,6 +395,25 @@ mod tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    #[test]
+    fn sanitize_masks_emails_numbers_and_tokens() {
+        assert_eq!(sanitize_element_name("[protegido]"), "[protegido]");
+        assert_eq!(
+            sanitize_element_name("Enviar a user@example.com ahora"),
+            "Enviar a [correo] ahora"
+        );
+        assert_eq!(
+            sanitize_element_name("Tarjeta 4111-1111-1111-1111"),
+            "Tarjeta [número]"
+        );
+        assert_eq!(
+            sanitize_element_name("Clave sk-proj1234567890abcdef"),
+            "Clave [token]"
+        );
+        assert!(sanitize_element_name(&"a".repeat(200)).chars().count() <= 120);
+        assert_eq!(sanitize_element_name("Guardar cambios"), "Guardar cambios");
     }
 
     #[test]
@@ -468,6 +570,7 @@ mod tests {
                     let _ = confirmation_tx.send(crate::Control::Confirm(
                         payload["id"].as_str().unwrap_or_default().to_string(),
                         true,
+                        false,
                     ));
                 } else if payload["type"] == "command" {
                     if let Ok(mut events) = commands_for_events.lock() {
@@ -513,9 +616,10 @@ mod tests {
             "fixture-test-only",
             "Escribe Ares en Nombre y guarda la prueba",
             confirmation_rx,
-            Some((target, observation, 1, mapping, app_name, window)),
+            Some((target, observation, 1, mapping, app_name, window, std::collections::HashMap::new())),
             true,
             false,
+            0,
             serde_json::json!({"type":"provider_config", "provider":"Ollama", "model":"fixture", "endpoint":"http://127.0.0.1:11434", "key":"", "region":"", "project":"", "api_version":""}),
             &format!("ws://127.0.0.1:{port}/ws"),
         ).expect("Tauri task cycle should finish through the fixture brain");

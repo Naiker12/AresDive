@@ -1,6 +1,7 @@
 import type { Preferences } from "./preferences";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { bandEdges, bandLevels, smooth, VOICE_BANDS } from "./voice-meter";
 
 export type VoicePhase = "idle" | "requesting" | "recording" | "transcribing";
 type Session = {
@@ -10,7 +11,22 @@ type Session = {
   frame: number;
   timer: number;
   cancelled: boolean;
+  ducked: boolean;
 };
+
+/** Send raw audio bytes over Tauri IPC without JSON number-array serialization. */
+function invokeTranscribeRaw(
+  bytes: ArrayBuffer,
+  profile: Preferences,
+): Promise<string> {
+  return invoke<string>("transcribe_audio", new Uint8Array(bytes), {
+    headers: {
+      "x-aresdive-voice-provider": encodeURIComponent(profile.voice_provider),
+      "x-aresdive-voice-model": encodeURIComponent(profile.voice_model),
+      "x-aresdive-voice-endpoint": encodeURIComponent(profile.voice_endpoint),
+    },
+  });
+}
 
 export function useVoice({
   meter,
@@ -42,9 +58,13 @@ export function useVoice({
     s.stream.getTracks().forEach((track) => track.stop());
     void s.context.close().catch(() => undefined);
     meter.current?.querySelectorAll<HTMLElement>("i").forEach((bar) => {
-      bar.style.height = "";
       bar.style.transform = "";
     });
+    void invoke("report_mic_level", { level: 0 }).catch(() => undefined);
+    if (s.ducked) {
+      s.ducked = false;
+      void invoke("set_audio_ducking", { active: false }).catch(() => undefined);
+    }
   }
 
   function cancel() {
@@ -113,6 +133,11 @@ export function useVoice({
       source.connect(analyser);
       const data = new Uint8Array(analyser.fftSize);
       const spectrum = new Uint8Array(analyser.frequencyBinCount);
+      const edges = bandEdges(analyser.frequencyBinCount, VOICE_BANDS);
+      const smoothed = new Float32Array(VOICE_BANDS);
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
       const recorder = new MediaRecorder(stream, {
         mimeType,
         audioBitsPerSecond: 64000,
@@ -124,25 +149,48 @@ export function useVoice({
         frame: 0,
         timer: 0,
         cancelled: false,
+        ducked: false,
       };
       session.current = s;
       const chunks: Blob[] = [];
       let size = 0;
       let partialPending = false;
       let lastPartialAt = performance.now();
-      let speechFrames = 0,
-        lastSpeech = 0;
+      let lastFrameAt = performance.now();
+      let lastLevelEmitAt = 0;
+      let speechFrames = 0;
+      let lastSpeech = 0;
       recorder.ondataavailable = (e) => {
         if (e.data.size) {
           chunks.push(e.data);
           size += e.data.size;
         }
-        if (profile.realtime && speechFrames >= 5 && size >= 1024 && !partialPending && performance.now() - lastPartialAt >= 3500 && recorder.state === "recording") {
-          partialPending = true; lastPartialAt = performance.now();
-          const snapshot = new Blob(chunks.slice(), {type:mimeType});
-          void snapshot.arrayBuffer().then(buffer => invoke<string>("transcribe_audio", {audio:Array.from(new Uint8Array(buffer)),voiceProvider:profile.voice_provider,voiceModel:profile.voice_model,voiceEndpoint:profile.voice_endpoint})).then(text=>{
-            if(id === generation.current && phaseRef.current === "recording" && text.trim()) callbacks.current.onPartial(text.trim());
-          }).catch(()=>{}).finally(()=>{partialPending=false});
+        if (
+          profile.realtime &&
+          speechFrames >= 5 &&
+          size >= 1024 &&
+          !partialPending &&
+          performance.now() - lastPartialAt >= 3500 &&
+          recorder.state === "recording"
+        ) {
+          partialPending = true;
+          lastPartialAt = performance.now();
+          const snapshot = new Blob(chunks.slice(), { type: mimeType });
+          void snapshot
+            .arrayBuffer()
+            .then((buffer) => invokeTranscribeRaw(buffer, profile))
+            .then((text) => {
+              if (
+                id === generation.current &&
+                phaseRef.current === "recording" &&
+                text.trim()
+              )
+                callbacks.current.onPartial(text.trim());
+            })
+            .catch(() => {})
+            .finally(() => {
+              partialPending = false;
+            });
         }
         if (size > 2 * 1024 * 1024) {
           s.cancelled = true;
@@ -153,46 +201,55 @@ export function useVoice({
         }
       };
       const frame = () => {
+        const now = performance.now();
+        const dtMs = now - lastFrameAt;
+        lastFrameAt = now;
+
         analyser.getByteTimeDomainData(data);
         let sum = 0;
         for (const sample of data) sum += ((sample - 128) / 128) ** 2;
         const rms = Math.sqrt(sum / data.length);
-        if (rms > 0.008 * 2 ** ((50 - profile.sensitivity) / 20)) {
+        const gate = 0.008 * 2 ** ((50 - profile.sensitivity) / 20);
+        const speechDetected = rms > gate;
+        if (speechDetected) {
           speechFrames++;
-          lastSpeech = performance.now();
+          lastSpeech = now;
         }
         if (
           profile.vad &&
           !profile.hold &&
           speechFrames >= 5 &&
-          performance.now() - lastSpeech > 1200 &&
+          now - lastSpeech > 1200 &&
           recorder.state === "recording"
         ) {
           recorder.stop();
           return;
         }
         analyser.getByteFrequencyData(spectrum);
-        meter.current
-          ?.querySelectorAll<HTMLElement>("i")
-          .forEach((bar, index) => {
-            const start = Math.floor(
-              (index * spectrum.length) /
-                (meter.current?.childElementCount || 1),
+        const levels = bandLevels(spectrum, edges);
+        smooth(smoothed, levels, dtMs, 60, 180);
+
+        const bars = meter.current?.querySelectorAll<HTMLElement>("i");
+        if (bars && bars.length > 0) {
+          const avgLevel = Math.min(1, rms / Math.max(gate * 4, 0.05));
+          bars.forEach((bar, index) => {
+            const bandIdx = Math.min(
+              smoothed.length - 1,
+              Math.floor((index * smoothed.length) / bars.length),
             );
-            const end = Math.max(
-              start + 1,
-              Math.floor(
-                ((index + 1) * spectrum.length) /
-                  (meter.current?.childElementCount || 1),
-              ),
-            );
-            let energy = 0;
-            for (let bin = start; bin < end; bin++) energy += spectrum[bin];
-            const weight =
-              Number(bar.style.getPropertyValue("--bar-weight")) || 0.5;
-            bar.style.height = `${Math.min(28, 3 + weight * 12 + (energy / (end - start) / 255) * weight * 18)}px`;
-            bar.style.transform = "none";
+            const val = reducedMotion ? avgLevel : smoothed[bandIdx];
+            const scale = Math.max(0.12, Math.min(1, 0.14 + val * 0.95));
+            bar.style.transform = `scaleY(${scale.toFixed(3)})`;
           });
+        }
+
+        // Emit mic-level at ~30 Hz for the overlay orb.
+        if (now - lastLevelEmitAt >= 33) {
+          lastLevelEmitAt = now;
+          const level = Math.min(1, rms / Math.max(gate * 4, 0.05));
+          void invoke("report_mic_level", { level }).catch(() => undefined);
+        }
+
         s.frame = requestAnimationFrame(frame);
       };
       recorder.onstop = async () => {
@@ -212,20 +269,8 @@ export function useVoice({
         update("transcribing");
         try {
           const blob = new Blob(chunks, { type: mimeType });
-          const audio = Array.from(new Uint8Array(await blob.arrayBuffer()));
-          const before = performance.now();
-          const text = await invoke<string>("transcribe_audio", {
-            audio,
-            voiceProvider: profile.voice_provider,
-            voiceModel: profile.voice_model,
-            voiceEndpoint: profile.voice_endpoint,
-          });
-          try {
-            localStorage.setItem(
-              "aresdive.transcriptionMs",
-              String(Math.round(performance.now() - before)),
-            );
-          } catch {}
+          const buffer = await blob.arrayBuffer();
+          const text = await invokeTranscribeRaw(buffer, profile);
           if (id !== generation.current) return;
           update("idle");
           callbacks.current.onText(text);
@@ -245,6 +290,10 @@ export function useVoice({
         }
       };
       recorder.start(250);
+      if (profile.ducking) {
+        s.ducked = true;
+        void invoke("set_audio_ducking", { active: true }).catch(() => undefined);
+      }
       update("recording");
       frame();
       s.timer = window.setTimeout(() => {

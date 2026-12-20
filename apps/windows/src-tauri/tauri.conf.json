@@ -54,6 +54,23 @@
         "shadow": false
       },
       {
+        "label": "pointer-layer",
+        "title": "AresDive · Guía",
+        "url": "index.html?surface=pointer-layer",
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 720,
+        "visible": false,
+        "transparent": true,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "shadow": false
+      },
+      {
         "label": "settings",
         "title": "AresDive · Configuración",
         "url": "index.html?surface=settings",
@@ -72,7 +89,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

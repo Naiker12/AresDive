@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Button } from "@/components/ui/button";
-import { ApiAddress } from "./provider-picker";
+import { ApiAddress, voiceProviders } from "./provider-picker";
+import { classifyModels } from "./provider-autofill";
 import {
   Combobox,
   ComboboxContent,
@@ -17,7 +18,7 @@ import { ProviderCredentials } from "./provider-credentials";
 import type { Preferences } from "./preferences";
 
 const local = "Whisper local";
-const engines = [local, "OpenAI", "Groq", "API compatible personalizada"];
+const engines = [local, ...voiceProviders];
 
 function WhisperPanel({
   model,
@@ -114,6 +115,17 @@ export function VoiceSettings({
     endpoint: value.voice_endpoint,
   };
   const models = useModelCatalog(profile);
+  // Autofill voice model from live provider STT catalog when empty (always editable afterwards).
+  useEffect(() => {
+    if (value.voice_provider === local || value.voice_model.trim() || !models.models.length) {
+      return;
+    }
+    const { stt } = classifyModels(models.models);
+    const chosen = stt[0] ?? models.models[0];
+    if (chosen) {
+      onChange({ ...value, voice_model: chosen });
+    }
+  }, [models.models, value.voice_provider, value.voice_model]);
   return (
     <>
       <Field>
@@ -128,12 +140,7 @@ export function VoiceSettings({
               onChange({
                 ...value,
                 voice_provider: provider,
-                voice_model:
-                  provider === local
-                    ? "base"
-                    : provider === "Groq"
-                      ? "whisper-large-v3-turbo"
-                      : "whisper-1",
+                voice_model: provider === local ? "base" : "",
                 voice_endpoint: "",
               });
           }}
@@ -155,6 +162,9 @@ export function VoiceSettings({
         </Combobox>
         <FieldDescription>
           Puede ser distinto del modelo que ejecuta las tareas.
+          {value.voice_provider === "ElevenLabs"
+            ? " Para transcripción con ElevenLabs usa el ID manual scribe_v1 si no aparece en la lista."
+            : ""}
         </FieldDescription>
       </Field>
       {value.voice_provider === local ? (

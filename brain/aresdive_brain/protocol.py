@@ -60,6 +60,8 @@ class CommandResult(Base):
     ok: bool
     error: str | None = None
     app_response_ms: float | None = None
+    frame_epoch: int | None = Field(default=None, ge=0)
+    observation: list[ObservedElement] | None = Field(default=None, max_length=100)
 
 class ConfirmRequest(Base):
     type: Literal["confirm_request"] = "confirm_request"
@@ -80,6 +82,7 @@ class State(Base):
     state: Literal["idle", "thinking", "working", "done", "error"]
     task: str | None = None
     timings_ms: dict[str, float | None] | None = None
+    usage: dict[str, int] | None = None
 
 class Error(Base):
     type: Literal["error"] = "error"

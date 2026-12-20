@@ -1,16 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod accelerators;
+mod app_context;
 mod binding;
+mod brain_ipc;
 mod capture;
 mod desktop;
+mod dictate;
 mod executor;
+mod history;
 mod input;
 mod notifications;
 mod observe;
+mod privacy;
 mod providers;
 mod redact;
 mod settings;
 mod stop_hook;
+mod telemetry;
 mod whisper;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,18 +29,19 @@ use tauri::{
     Emitter, Manager, Runtime, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use tungstenite::{client::IntoClientRequest, connect, Message};
+use tungstenite::Message;
 
 #[derive(Debug)]
 enum Control {
     Stop,
-    Confirm(String, bool),
+    Confirm(String, bool, bool),
 }
 #[derive(Default)]
 struct Session(Mutex<Option<mpsc::Sender<Control>>>);
 static START: OnceLock<Instant> = OnceLock::new();
 static IDS: AtomicU64 = AtomicU64::new(1);
 static CANCELLED: AtomicBool = AtomicBool::new(false);
+static PAUSED: AtomicBool = AtomicBool::new(false);
 static INSPECTING: AtomicBool = AtomicBool::new(false);
 static INSPECT_CANCELLED: AtomicBool = AtomicBool::new(false);
 
@@ -101,6 +108,69 @@ fn send(
         .send(Message::Text(value.to_string().into()))
         .map_err(|e| e.to_string())
 }
+fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, detail: Option<&str>) {
+    let payload = json!({
+        "phase": phase,
+        "detail": detail,
+        "ts": START.get_or_init(Instant::now).elapsed().as_millis() as u64,
+    });
+    let _ = app.emit("agent-phase", &payload);
+    let active = matches!(
+        phase,
+        "listening"
+            | "transcribing"
+            | "interpreting"
+            | "proposing"
+            | "awaiting_confirmation"
+            | "acting"
+            | "verifying"
+    );
+    let terminal = matches!(phase, "idle" | "done" | "error" | "stopped");
+    if active {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            if overlay.is_visible().ok() == Some(false) {
+                let _ = overlay.show();
+            }
+        }
+    } else if terminal {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.hide();
+        }
+    }
+}
+
+fn phase_for_event(event: &Value) -> Option<(&'static str, Option<String>)> {
+    let kind = event["type"].as_str().unwrap_or_default();
+    match kind {
+        "select-window" => {
+            let secs = event["seconds"].as_u64().unwrap_or(0);
+            Some(("proposing", Some(format!("Selecciona una ventana ({secs} s)"))))
+        }
+        "confirm_request" => Some(("awaiting_confirmation", None)),
+        "command" => Some(("proposing", None)),
+        "action-start" => Some(("acting", None)),
+        "action-result" => {
+            let ok = event["ok"].as_bool().unwrap_or(false);
+            Some(("verifying", Some(if ok { "OK".into() } else { "Falló".into() })))
+        }
+        "state" => match event["state"].as_str() {
+            Some("thinking") => Some(("interpreting", None)),
+            Some("listening") => Some(("listening", None)),
+            Some("working") => Some(("acting", None)),
+            Some("paused") => Some(("awaiting_confirmation", None)),
+            Some("done") => Some(("done", None)),
+            Some("idle") => Some(("idle", None)),
+            _ => None,
+        },
+        "stopped" => Some(("stopped", None)),
+        "error" | "client_error" => Some((
+            "error",
+            event["message"].as_str().map(|s| s.to_string()),
+        )),
+        _ => None,
+    }
+}
+
 fn notify<R: Runtime>(app: &tauri::AppHandle<R>, event: Value) {
     let _ = app.emit("brain-event", &event);
     let kind = event["type"].as_str().unwrap_or_default();
@@ -118,41 +188,316 @@ fn notify<R: Runtime>(app: &tauri::AppHandle<R>, event: Value) {
             );
         }
     }
-    let active = kind == "select-window"
-        || kind == "confirm_request"
-        || (kind == "state" && event["state"] == "thinking");
-    let terminal = kind == "stopped"
-        || kind == "client_error"
-        || kind == "error"
-        || (kind == "state" && event["state"] == "done");
-    if active {
-        if let Some(overlay) = app.get_webview_window("overlay") {
-            if overlay.is_visible().ok() == Some(false) {
-                let _ = overlay.show();
-            }
-        }
-    } else if terminal {
-        if let Some(overlay) = app.get_webview_window("overlay") {
-            let _ = overlay.hide();
-        }
+    if let Some((phase, detail)) = phase_for_event(&event) {
+        emit_phase(app, phase, detail.as_deref());
     }
 }
 
-fn tray_icon_rgba() -> Vec<u8> {
+#[tauri::command]
+fn report_phase(
+    app: tauri::AppHandle,
+    phase: String,
+    detail: Option<String>,
+) -> Result<(), String> {
+    if !matches!(
+        phase.as_str(),
+        "idle" | "listening" | "transcribing" | "error"
+    ) {
+        return Err("Fase de interfaz no permitida.".into());
+    }
+    emit_phase(&app, &phase, detail.as_deref());
+    Ok(())
+}
+
+#[tauri::command]
+fn report_mic_level(app: tauri::AppHandle, level: f32) {
+    let clamped = if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let _ = app.emit("mic-level", clamped);
+}
+
+fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+    unsafe {
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        (x, y, w.max(1), h.max(1))
+    }
+}
+
+fn emit_agent_target<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    cmd_id: &str,
+    phase: &str,
+    line: &str,
+    rects: Option<&std::collections::HashMap<u32, (observe::ElementRect, Option<String>)>>,
+    hwnd: Option<isize>,
+) {
+    if !settings::load_preferences(app.clone())
+        .map(|p| p.visual_effects)
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let (rect, kind, label) = if let Some(ref_idx) = extract_element_index(line) {
+        if let Some((r, lbl)) = rects.and_then(|m| m.get(&ref_idx)) {
+            (*r, "element", lbl.clone())
+        } else {
+            return;
+        }
+    } else if let Some((x, y)) = extract_click_point(line) {
+        (
+            observe::ElementRect {
+                x: x - 12,
+                y: y - 12,
+                w: 24,
+                h: 24,
+            },
+            "point",
+            None,
+        )
+    } else {
+        return;
+    };
+    if let Some(target_hwnd) = hwnd {
+        let mut win_rect = windows::Win32::Foundation::RECT::default();
+        let ok = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowRect(
+                windows::Win32::Foundation::HWND(target_hwnd as *mut std::ffi::c_void),
+                &mut win_rect,
+            )
+            .is_ok()
+        };
+        if ok
+            && (rect.x + rect.w < win_rect.left
+                || rect.x > win_rect.right
+                || rect.y + rect.h < win_rect.top
+                || rect.y > win_rect.bottom)
+        {
+            return;
+        }
+    }
+    let (origin_x, origin_y, _, _) = virtual_screen_bounds();
+    let scale = app
+        .get_webview_window("pointer-layer")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let payload = json!({
+        "type": "agent-target",
+        "cmd_id": cmd_id,
+        "phase": phase,
+        "kind": kind,
+        "monitor": 0,
+        "origin_x": origin_x,
+        "origin_y": origin_y,
+        "scale": scale,
+        "rect": rect,
+        "label": label,
+    });
+    if let Some(layer) = app.get_webview_window("pointer-layer") {
+        if matches!(phase, "proposed" | "approved" | "acting") {
+            if layer.is_visible().ok() == Some(false) {
+                let _ = layer.show();
+            }
+        }
+    }
+    let _ = app.emit("agent-target", &payload);
+}
+
+fn extract_element_index(line: &str) -> Option<u32> {
+    for part in line.split_whitespace().skip(1) {
+        if let Some(digits) = part.strip_prefix('#') {
+            return digits.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+fn extract_click_point(line: &str) -> Option<(i32, i32)> {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "click" {
+        return None;
+    }
+    let x = parts.next()?.parse::<i32>().ok()?;
+    let y = parts.next()?.parse::<i32>().ok()?;
+    Some((x, y))
+}
+
+fn emit_capture_indicator<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if !settings::load_preferences(app.clone())
+        .map(|p| p.capture_indicator)
+        .unwrap_or(true)
+    {
+        return;
+    }
+    if let Some(layer) = app.get_webview_window("pointer-layer") {
+        if layer.is_visible().ok() == Some(false) {
+            let _ = layer.show();
+        }
+    }
+    let _ = app.emit("capture-indicator", json!({ "duration_ms": 750 }));
+}
+
+static TRAY_MONITOR_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TRAY_MONITOR_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn tray_graph_rgba(history: &[f64]) -> Vec<u8> {
     let mut rgba = vec![0u8; 16 * 16 * 4];
+    // Dark rounded frame
     for y in 0..16usize {
         for x in 0..16usize {
-            let inset = y < 2 || y > 13 || x < 2 || x > 13;
-            let blue = !inset;
-            let pixel = (y * 16 + x) * 4;
-            rgba[pixel..pixel + 4].copy_from_slice(if blue {
-                &[31, 98, 220, 255]
+            let corner = (x == 0 || x == 15) && (y == 0 || y == 15);
+            if corner {
+                continue;
+            }
+            let p = (y * 16 + x) * 4;
+            let border = x == 0 || x == 15 || y == 0 || y == 15;
+            if border {
+                rgba[p..p + 4].copy_from_slice(&[82, 90, 112, 255]);
             } else {
-                &[0, 0, 0, 0]
-            });
+                rgba[p..p + 4].copy_from_slice(&[22, 26, 36, 245]);
+            }
+        }
+    }
+    // Draw up to 12 vertical bars inside x=2..14, y=2..14
+    let slice = if history.len() > 12 {
+        &history[history.len() - 12..]
+    } else {
+        history
+    };
+    let offset = 12 - slice.len();
+    for (i, &cpu) in slice.iter().enumerate() {
+        let clamped = cpu.clamp(0.0, 100.0);
+        let h = ((clamped / 100.0) * 11.0).round() as usize;
+        let h = h.max(if clamped > 1.0 { 1 } else { 0 });
+        let color: [u8; 4] = if clamped >= 80.0 {
+            [237, 35, 72, 255]
+        } else if clamped >= 50.0 {
+            [245, 165, 36, 255]
+        } else {
+            [52, 211, 153, 255]
+        };
+        let x = 2 + offset + i;
+        for dy in 0..h {
+            let y = 13 - dy;
+            let p = (y * 16 + x) * 4;
+            rgba[p..p + 4].copy_from_slice(&color);
         }
     }
     rgba
+}
+
+pub(crate) fn set_tray_monitor(app: tauri::AppHandle, enabled: bool) {
+    TRAY_MONITOR_ACTIVE.store(enabled, Ordering::SeqCst);
+    if !enabled {
+        if let Some(tray) = app.tray_by_id("aresdive-tray") {
+            let _ = tray.set_icon(Some(app_icon_image()));
+            let _ = tray.set_tooltip(Some("AresDive"));
+        }
+        return;
+    }
+    if TRAY_MONITOR_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut prev: Option<[u64; 2]> = None;
+        let mut history: Vec<f64> = Vec::with_capacity(12);
+        while TRAY_MONITOR_ACTIVE.load(Ordering::SeqCst) {
+            if let Ok([idle, total_t, used_mem, total_mem]) = settings::system_sample() {
+                if let Some([p_idle, p_total]) = prev {
+                    if total_t > p_total {
+                        let cpu = (100.0
+                            * (1.0
+                                - (idle.saturating_sub(p_idle) as f64)
+                                    / (total_t.saturating_sub(p_total) as f64)))
+                            .clamp(0.0, 100.0);
+                        let ram = if total_mem > 0 {
+                            (100.0 * used_mem as f64 / total_mem as f64).clamp(0.0, 100.0)
+                        } else {
+                            0.0
+                        };
+                        history.push(cpu);
+                        if history.len() > 12 {
+                            history.remove(0);
+                        }
+                        if let Some(tray) = app.tray_by_id("aresdive-tray") {
+                            let _ = tray.set_icon(Some(Image::new_owned(
+                                tray_graph_rgba(&history),
+                                16,
+                                16,
+                            )));
+                            let _ = tray.set_tooltip(Some(format!(
+                                "AresDive · CPU {:.0}% · RAM {:.0}%",
+                                cpu, ram
+                            )));
+                        }
+                    }
+                }
+                prev = Some([idle, total_t]);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if let Some(tray) = app.tray_by_id("aresdive-tray") {
+            let _ = tray.set_icon(Some(app_icon_image()));
+            let _ = tray.set_tooltip(Some("AresDive"));
+        }
+        TRAY_MONITOR_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+fn app_icon_rgba() -> (Vec<u8>, u32, u32) {
+    const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+    let decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG));
+    if let Ok(mut reader) = decoder.read_info() {
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+        if let Ok(info) = reader.next_frame(&mut buf) {
+            let bytes = &buf[..info.buffer_size()];
+            let rgba = match info.color_type {
+                png::ColorType::Rgba => bytes.to_vec(),
+                png::ColorType::Rgb => {
+                    let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+                    for px in bytes.chunks_exact(3) {
+                        out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                    }
+                    out
+                }
+                _ => Vec::new(),
+            };
+            if !rgba.is_empty() {
+                return (rgba, info.width, info.height);
+            }
+        }
+    }
+    // Fallback matching AresDive brand color (#c8102e on #202020) if PNG decoding ever failed.
+    let mut rgba = vec![0u8; 16 * 16 * 4];
+    for y in 0..16usize {
+        for x in 0..16usize {
+            let pixel = (y * 16 + x) * 4;
+            let border = y < 2 || y > 13 || x < 2 || x > 13;
+            rgba[pixel..pixel + 4].copy_from_slice(if border {
+                &[32, 32, 32, 255]
+            } else {
+                &[200, 16, 46, 255]
+            });
+        }
+    }
+    (rgba, 16, 16)
+}
+
+fn app_icon_image() -> Image<'static> {
+    let (rgba, width, height) = app_icon_rgba();
+    Image::new_owned(rgba, width, height)
 }
 
 fn show_window<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
@@ -193,19 +538,21 @@ fn start_task(
     if real_mode && (!observe_window.unwrap_or(false) || !stop_hook::available()) {
         return Err("El modo real requiere una ventana y parada global disponible.".into());
     }
-    let token = std::env::var("ARESDIVE_TOKEN")
-        .map_err(|_| "Configura ARESDIVE_TOKEN antes de abrir AresDive.".to_string())?;
-    if token.is_empty() {
-        return Err("ARESDIVE_TOKEN está vacío.".into());
-    }
     let profile = settings::load_preferences(app.clone())?;
+    privacy::ensure_consent(&app, &profile.provider, &profile.endpoint)?;
+    let (endpoint, token) = app.state::<brain_ipc::BrainProcess>().endpoint_and_token("ws")?;
     let provider_config = providers::configuration(&profile)?;
+    let provider_name = profile.provider.clone();
+    let provider_is_local = privacy::is_local_provider(&profile.provider, &profile.endpoint);
+    let pointer_speed = profile.pointer_speed;
+    let _ = history::append_entry(&app, &text, profile.history_enabled, profile.history_days);
     let (tx, rx) = mpsc::channel();
     let mut slot = state.0.lock().map_err(|_| "Error de sesión")?;
     if slot.is_some() {
         return Err("Ya hay una tarea activa.".into());
     }
     stop_hook::clear();
+    PAUSED.store(false, Ordering::SeqCst);
     CANCELLED.store(false, Ordering::SeqCst);
     *slot = Some(tx);
     drop(slot);
@@ -231,6 +578,7 @@ fn start_task(
                 }
                 return;
             }
+            emit_capture_indicator(&app);
             match executor::run_worker(
                 executor::WorkerRequest::Observe {
                     hwnd: hwnd.0 as isize,
@@ -290,10 +638,28 @@ fn start_task(
                         .elements
                         .iter()
                         .filter(|e| mapping.contains_key(&e.id))
-                        .map(
-                            |e| json!({"id": e.id, "name": e.name, "control_type": e.control_type}),
-                        )
+                        .map(|e| {
+                            json!({
+                                "id": e.id,
+                                "name": observe::sanitize_element_name(&e.name),
+                                "control_type": e.control_type
+                            })
+                        })
                         .collect();
+                    let rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
+                        observation
+                            .elements
+                            .iter()
+                            .filter_map(|e| {
+                                let r = e.rect?;
+                                let label = if e.password {
+                                    None
+                                } else {
+                                    Some(observe::sanitize_element_name(&e.name))
+                                };
+                                Some((e.id, (r, label)))
+                            })
+                            .collect();
                     let application = data["application"].as_str().unwrap_or_default().to_string();
                     let window = format!("{}:{}", target.process_id, target.hwnd);
                     stop_hook::watch_process(target.process_id);
@@ -304,6 +670,7 @@ fn start_task(
                         mapping,
                         application,
                         window,
+                        rects,
                     ))
                 }
                 Err(reason) => {
@@ -334,6 +701,11 @@ fn start_task(
         } else {
             None
         };
+        let control_count = observation
+            .as_ref()
+            .map_or(0, |(_, elements, _, _, _, _, _)| elements.len());
+        app.state::<privacy::SessionEgress>()
+            .record_task(&provider_name, provider_is_local, control_count);
         if let Err(reason) = run_session(
             &app,
             &token,
@@ -342,8 +714,9 @@ fn start_task(
             observation,
             real_mode,
             drive_mode,
+            pointer_speed,
             provider_config,
-            "ws://127.0.0.1:8765/ws",
+            &endpoint,
         ) {
             notify(&app, json!({"type":"client_error", "message":reason}));
         }
@@ -367,30 +740,17 @@ fn run_session<R: Runtime>(
         std::collections::HashMap<u32, String>,
         String,
         String,
+        std::collections::HashMap<u32, (observe::ElementRect, Option<String>)>,
     )>,
     real_mode: bool,
     drive_mode: bool,
+    pointer_speed: u16,
     provider_config: Value,
     endpoint: &str,
 ) -> Result<(), String> {
-    let mut request = endpoint
-        .into_client_request()
-        .map_err(|e| format!("Conexión: {e}"))?;
-    request.headers_mut().insert(
-        "Authorization",
-        format!("Bearer {token}")
-            .parse()
-            .map_err(|_| "Token inválido")?,
-    );
-    let (mut socket, _) = connect(request).map_err(|_| "No se pudo conectar al cerebro local. Comprueba que esté iniciado y que el token coincida.".to_string())?;
-    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
-        stream
-            .set_read_timeout(Some(Duration::from_millis(200)))
-            .map_err(|e| e.to_string())?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .map_err(|e| e.to_string())?;
-    }
+    let mut observation = observation;
+    let mut task_auto_approve = false;
+    let mut socket = brain_ipc::connect_and_auth(endpoint, token, Duration::from_millis(200))?;
     send(&mut socket, &provider_config)?;
     let mut hello = envelope("hello");
     hello["platform"] = json!("windows");
@@ -411,7 +771,7 @@ fn run_session<R: Runtime>(
     let mut approval_deadline: Option<Instant> = None;
     let mut snapshot: Option<binding::Snapshot> = None;
     let expected_target = if real_mode {
-        let (_, _, _, _, application, window) = observation.as_ref().ok_or("Falta observación.")?;
+        let (_, _, _, _, application, window, _) = observation.as_ref().ok_or("Falta observación.")?;
         json!({"device":"local-win", "app":application, "window":window})
     } else {
         json!({"device":"local-win", "app":null, "window":null})
@@ -427,10 +787,26 @@ fn run_session<R: Runtime>(
             return Ok(());
         }
         if stop_hook::take_stop() {
+            PAUSED.store(false, Ordering::SeqCst);
+            let _ = app.emit("task:paused", false);
             let _ = send(&mut socket, &envelope("stop"));
             let _ = socket.close(None);
             notify(app, json!({"type":"stopped"}));
             return Ok(());
+        }
+        if PAUSED.load(Ordering::SeqCst) {
+            while let Ok(control) = rx.try_recv() {
+                if matches!(control, Control::Stop) {
+                    PAUSED.store(false, Ordering::SeqCst);
+                    let _ = app.emit("task:paused", false);
+                    let _ = send(&mut socket, &envelope("stop"));
+                    let _ = socket.close(None);
+                    notify(app, json!({"type":"stopped"}));
+                    return Ok(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            continue;
         }
         while let Ok(control) = rx.try_recv() {
             match control {
@@ -440,11 +816,14 @@ fn run_session<R: Runtime>(
                     notify(app, json!({"type":"stopped"}));
                     return Ok(());
                 }
-                Control::Confirm(request_id, accepted) => {
+                Control::Confirm(request_id, accepted, remember_for_task) => {
                     let valid = accepted
                         && approval_deadline.is_some_and(|deadline| Instant::now() < deadline);
+                    if valid && remember_for_task {
+                        task_auto_approve = true;
+                    }
                     if valid && drive_mode {
-                        if let Some((target, _, _, _, _, _)) = observation.as_ref() {
+                        if let Some((target, _, _, _, _, _, _)) = observation.as_ref() {
                             unsafe {
                                 let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(target.process_id);
                             }
@@ -501,7 +880,7 @@ fn run_session<R: Runtime>(
                     json!("dry-run")
                 };
                 task["target"] = expected_target.clone();
-                if let Some((target, elements, epoch, _, _, _)) = &observation {
+                if let Some((target, elements, epoch, _, _, _, _)) = &observation {
                     target.verify().map_err(str::to_string)?;
                     task["frame_epoch"] = json!(epoch);
                     task["observation"] = json!(elements);
@@ -511,7 +890,7 @@ fn run_session<R: Runtime>(
             Some("command") => {
                 let epoch = observation
                     .as_ref()
-                    .map_or(0, |(_, _, epoch, _, _, _)| *epoch);
+                    .map_or(0, |(_, _, epoch, _, _, _, _)| *epoch);
                 if value["target"] != expected_target
                     || value["frame_epoch"].as_u64() != Some(epoch)
                 {
@@ -550,25 +929,105 @@ fn run_session<R: Runtime>(
                 }
                 notify(app, value.clone());
                 let id = value["id"].as_str().ok_or("Comando sin identificador")?;
+                let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
+                let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
+                emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd);
                 let started = Instant::now();
                 if real_mode && !is_informational(line) {
+                    emit_agent_target(app, id, "acting", line, target_rects, target_hwnd);
                     notify(app, json!({"type":"action-start", "line":line}));
                 }
                 let execution = if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
-                    binding::execute_approved(binding, &value, &mut approval, drive_mode, || {
-                        CANCELLED.load(Ordering::SeqCst)
-                            || stop_hook::is_stopped()
-                            || stop_hook::take_human_input()
-                    })
+                    binding::execute_approved(
+                        binding,
+                        &value,
+                        &mut approval,
+                        drive_mode,
+                        pointer_speed,
+                        || {
+                            CANCELLED.load(Ordering::SeqCst)
+                                || stop_hook::is_stopped()
+                                || stop_hook::take_human_input()
+                        },
+                    )
                 } else {
                     approval.take();
                     Ok(())
                 };
+                emit_agent_target(
+                    app,
+                    id,
+                    if execution.is_ok() { "done" } else { "rejected" },
+                    line,
+                    target_rects,
+                    target_hwnd,
+                );
                 let mut result = envelope("command_result");
                 result["cmd_id"] = json!(id);
                 result["ok"] = json!(execution.is_ok());
                 result["app_response_ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+                // Re-observe target window after a real action succeeds so the brain can
+                // run a true multi-step observe -> think -> act -> re-observe loop.
+                if execution.is_ok() && real_mode && !is_informational(line) {
+                    if let Some(hwnd_val) = target_hwnd {
+                        if let Ok(Some(data)) = executor::run_worker(
+                            executor::WorkerRequest::Observe { hwnd: hwnd_val },
+                            || CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped(),
+                        ) {
+                            if let (Ok(new_target), Ok(new_obs), Ok(new_map)) = (
+                                serde_json::from_value::<executor::Target>(data["target"].clone()),
+                                serde_json::from_value::<observe::Observation>(data["observation"].clone()),
+                                serde_json::from_value::<std::collections::HashMap<u32, String>>(data["mapping"].clone()),
+                            ) {
+                                let new_elements: Vec<Value> = new_obs
+                                    .elements
+                                    .iter()
+                                    .filter(|e| new_map.contains_key(&e.id))
+                                    .map(|e| {
+                                        json!({
+                                            "id": e.id,
+                                            "name": observe::sanitize_element_name(&e.name),
+                                            "control_type": e.control_type
+                                        })
+                                    })
+                                    .collect();
+                                let new_rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
+                                    new_obs
+                                        .elements
+                                        .iter()
+                                        .filter_map(|e| {
+                                            let r = e.rect?;
+                                            let label = if e.password {
+                                                None
+                                            } else {
+                                                Some(observe::sanitize_element_name(&e.name))
+                                            };
+                                            Some((e.id, (r, label)))
+                                        })
+                                        .collect();
+                                let new_epoch = IDS.fetch_add(1, Ordering::Relaxed);
+                                result["frame_epoch"] = json!(new_epoch);
+                                result["observation"] = json!(new_elements);
+                                if let Some(snap) = snapshot.as_mut() {
+                                    snap.epoch = new_epoch;
+                                    snap.elements = new_map.clone();
+                                }
+                                let app_name = data["application"].as_str().unwrap_or_default().to_string();
+                                let window = format!("{}:{}", new_target.process_id, new_target.hwnd);
+                                observation = Some((
+                                    new_target,
+                                    new_elements,
+                                    new_epoch,
+                                    new_map,
+                                    app_name,
+                                    window,
+                                    new_rects,
+                                ));
+                            }
+                        }
+                    }
+                }
                 if let Err(reason) = execution {
                     result["error"] = json!(reason);
                 }
@@ -593,12 +1052,27 @@ fn run_session<R: Runtime>(
                     .ok_or("Plazo de confirmación inválido")?;
                 approval_deadline = Some(Instant::now() + Duration::from_secs(seconds));
                 pending_details = Some(value.clone());
-                pending = Some(
-                    value["id"]
-                        .as_str()
-                        .ok_or("Confirmación inválida")?
-                        .to_string(),
-                );
+                let req_id = value["id"]
+                    .as_str()
+                    .ok_or("Confirmación inválida")?
+                    .to_string();
+                if let Some(action_line) = value["action"].as_str() {
+                    let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
+                    let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
+                    emit_agent_target(app, &req_id, "proposed", action_line, target_rects, target_hwnd);
+                }
+                // If user explicitly opted in to approve safe actions for the remainder of this
+                // exact (task, app, window), consume the confirmation immediately.
+                if task_auto_approve && !CANCELLED.load(Ordering::SeqCst) && !stop_hook::is_stopped() {
+                    if let Some(mut reply) = confirmation_reply(&mut Some(req_id.clone()), &req_id, true) {
+                        approval = Some(value.clone());
+                        approval_deadline = Some(Instant::now() + Duration::from_secs(seconds));
+                        reply["ts"] = json!(START.get_or_init(Instant::now).elapsed().as_millis() as u64);
+                        send(&mut socket, &reply)?;
+                        continue;
+                    }
+                }
+                pending = Some(req_id);
                 notify(app, value);
             }
             Some("state") if value["state"] == "thinking" && real_mode => {
@@ -608,7 +1082,7 @@ fn run_session<R: Runtime>(
                 let task_id = value["task"]
                     .as_str()
                     .ok_or("Falta identificador de tarea")?;
-                let (target, _, epoch, elements, app_name, window) =
+                let (target, _, epoch, elements, app_name, window, _) =
                     observation.as_ref().ok_or("Falta observación")?;
                 snapshot = Some(binding::Snapshot {
                     target: *target,
@@ -621,6 +1095,13 @@ fn run_session<R: Runtime>(
                 notify(app, value);
             }
             Some("state") if value["state"] == "done" => {
+                if let Some(state) = app.try_state::<telemetry::TelemetryState>() {
+                    state.record_task_metrics(
+                        app,
+                        value.get("timings_ms").cloned(),
+                        value.get("usage").cloned(),
+                    );
+                }
                 notify(app, value);
                 return Ok(());
             }
@@ -648,11 +1129,16 @@ fn confirm_action(
     state: tauri::State<'_, Session>,
     request_id: String,
     accepted: bool,
+    remember_for_task: Option<bool>,
 ) -> Result<(), String> {
     let guard = state.0.lock().map_err(|_| "Error de sesión")?;
     let sender = guard.as_ref().ok_or("No hay una tarea activa")?;
     sender
-        .send(Control::Confirm(request_id, accepted))
+        .send(Control::Confirm(
+            request_id,
+            accepted,
+            remember_for_task.unwrap_or(false),
+        ))
         .map_err(|_| "La sesión terminó".into())
 }
 #[tauri::command]
@@ -711,6 +1197,7 @@ async fn capture_foreground(app: tauri::AppHandle) -> Result<capture::Preview, S
             INSPECTING.store(false, Ordering::SeqCst);
             return Err(reason);
         }
+        emit_capture_indicator(&app);
         let prefs = match settings::load_preferences(app.clone()) {
             Ok(p) => p,
             Err(e) => {
@@ -769,6 +1256,7 @@ fn show_dashboard(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn show_command_bar(app: tauri::AppHandle) -> Result<(), String> {
+    dictate::remember_foreground();
     let window = app
         .get_webview_window("command-bar")
         .ok_or_else(|| "No se encontró la barra de comandos.".to_string())?;
@@ -854,9 +1342,23 @@ fn main() {
                             return;
                         }
                     }
-                    match keys.0.iter().position(|k| k == shortcut) {
+                    let prefs = settings::load_preferences(app.clone()).unwrap_or_default();
+                    if pressed
+                        && prefs.block_fullscreen_shortcuts
+                        && desktop::is_fullscreen_active()
+                    {
+                        return;
+                    }
+                    let index = keys.0.iter().position(|k| k == shortcut);
+                    if pressed && prefs.shortcut_sound && index.is_some() {
+                        if let Some(bar) = app.get_webview_window("command-bar") {
+                            let _ = bar.emit("shortcut:sound", ());
+                        }
+                    }
+                    match index {
                         Some(0) => {
                             if pressed {
+                                dictate::remember_foreground();
                                 let _ = show_command_bar(app.clone());
                             }
                             if let Some(bar) = app.get_webview_window("command-bar") {
@@ -885,6 +1387,45 @@ fn main() {
                             }
                             return;
                         }
+                        Some(5) if pressed => {
+                            let text = desktop::read_clipboard_text();
+                            let _ = show_command_bar(app.clone());
+                            if let Some(bar) = app.get_webview_window("command-bar") {
+                                let _ = bar.emit("task:clipboard", text);
+                            }
+                            return;
+                        }
+                        Some(6) if pressed => {
+                            toggle_pause_inner(app);
+                            return;
+                        }
+                        Some(7) if pressed => {
+                            let handle = app.clone();
+                            std::thread::spawn(move || {
+                                let hwnd = unsafe {
+                                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+                                };
+                                if let Err(reason) = settings::verify_excluded(&handle, hwnd) {
+                                    let _ = handle.emit("region-capture-error", reason);
+                                    show_window(&handle, "main");
+                                    return;
+                                }
+                                let p = settings::load_preferences(handle.clone()).unwrap_or_default();
+                                emit_capture_indicator(&handle);
+                                match capture::capture_region_interactive(p.redact_faces, p.redact_text) {
+                                    Ok(Some(preview)) => {
+                                        let _ = handle.emit("region-captured", preview);
+                                        show_window(&handle, "main");
+                                    }
+                                    Ok(None) => {}
+                                    Err(err) => {
+                                        let _ = handle.emit("region-capture-error", err);
+                                        show_window(&handle, "main");
+                                    }
+                                }
+                            });
+                            return;
+                        }
                         Some(1) if pressed => {}
                         _ => return,
                     }
@@ -892,6 +1433,7 @@ fn main() {
                         if window.is_visible().unwrap_or(false) {
                             let _ = window.emit("command-bar:hide", ());
                         } else if window.show().is_ok() {
+                            dictate::remember_foreground();
                             let _ = window.set_focus();
                             let _ = window.emit("command-bar:show", ());
                         }
@@ -901,7 +1443,18 @@ fn main() {
         )
         .setup(move |app| {
             if let Ok(prefs) = settings::load_preferences(app.handle().clone()) {
+                let _ = history::purge_for_preferences(
+                    app.handle(),
+                    prefs.history_enabled,
+                    prefs.history_days,
+                );
                 if let Err(e) = settings::set_process_priority(&prefs.process_priority) {
+                    eprintln!("{e}");
+                }
+                if let Err(e) = settings::set_cpu_limit(prefs.cpu_limit) {
+                    eprintln!("{e}");
+                }
+                if let Err(e) = settings::set_low_power_mode(prefs.low_power_mode) {
                     eprintln!("{e}");
                 }
                 if let Some(bar) = app.get_webview_window("command-bar") {
@@ -923,13 +1476,33 @@ fn main() {
                     };
                 }
             }
+            if let Some(layer) = app.get_webview_window("pointer-layer") {
+                let _ = layer.set_ignore_cursor_events(true);
+                let (vx, vy, vw, vh) = virtual_screen_bounds();
+                let _ = layer.set_position(tauri::PhysicalPosition::new(vx, vy));
+                let _ = layer.set_size(tauri::PhysicalSize::new(vw as u32, vh as u32));
+                if let Ok(hwnd) = layer.hwnd() {
+                    let _ = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
+                            hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE,
+                        )
+                    };
+                }
+            }
             let show = MenuItem::with_id(app, "show", "Abrir AresDive", true, None::<&str>)?;
             let command = MenuItem::with_id(app, "command", "Nueva tarea", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &command, &separator, &quit])?;
+            let brand_icon = app_icon_image();
+            for label in ["main", "command-bar", "settings"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    let _ = win.set_icon(brand_icon.clone());
+                }
+            }
             TrayIconBuilder::with_id("aresdive-tray")
-                .icon(Image::new_owned(tray_icon_rgba(), 16, 16))
+                .icon(brand_icon)
                 .tooltip("AresDive")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -955,6 +1528,12 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            if settings::load_preferences(app.handle().clone())
+                .map(|p| p.tray_monitor)
+                .unwrap_or(false)
+            {
+                set_tray_monitor(app.handle().clone(), true);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -977,10 +1556,14 @@ fn main() {
             }
         })
         .manage(Session::default())
+        .manage(brain_ipc::BrainProcess::default())
+        .manage(privacy::SessionEgress::default())
+        .manage(telemetry::TelemetryState::default())
         .invoke_handler(tauri::generate_handler![
             whisper::install_whisper,
             whisper::whisper_status,
             providers::open_provider_portal,
+            providers::list_providers,
             providers::voice_ready,
             providers::transcribe_audio,
             providers::test_speech_connection,
@@ -989,21 +1572,38 @@ fn main() {
             providers::delete_provider_key,
             providers::list_provider_models,
             providers::test_provider_connection,
+            providers::synthesize_speech,
+            privacy::privacy_summary,
+            privacy::grant_provider_consent,
+            privacy::revoke_provider_consent,
+            history::load_history,
+            history::clear_history,
+            dictate::handle_dictation,
+            app_context::active_app_context,
             desktop::install_ollama,
             edit_shortcut,
             shortcut_status,
             accelerators::accelerator_sample,
             desktop::audio_outputs,
             desktop::installed_voices,
+            desktop::set_audio_ducking,
+            desktop::open_app_link,
+            desktop::check_updates,
             desktop::speak,
             desktop::stop_speech,
             settings::system_sample,
+            settings::system_info,
             settings::process_sample,
+            telemetry::telemetry_snapshot,
+            telemetry::set_perf_streaming,
             settings::load_preferences,
             settings::save_preferences,
             settings::show_settings,
             settings::toggle_settings,
             settings::hide_settings,
+            toggle_pause,
+            report_phase,
+            report_mic_level,
             start_task,
             stop_task,
             confirm_action,
@@ -1017,8 +1617,15 @@ fn main() {
             command_bar_ready,
             resize_command_bar
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar AresDive");
+        .build(tauri::generate_context!())
+        .expect("error al iniciar AresDive")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                TRAY_MONITOR_ACTIVE.store(false, Ordering::SeqCst);
+                desktop::restore_audio_ducking();
+                app.state::<brain_ipc::BrainProcess>().shutdown();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1030,6 +1637,17 @@ mod tests {
         assert_eq!(tray_window_label("show"), Some("main"));
         assert_eq!(tray_window_label("command"), Some("command-bar"));
         assert_eq!(tray_window_label("unknown"), None);
+    }
+
+    #[test]
+    fn app_icon_uses_real_bundled_brand_png() {
+        let (rgba, width, height) = app_icon_rgba();
+        assert_eq!(width, 128);
+        assert_eq!(height, 128);
+        assert_eq!(rgba.len(), 128 * 128 * 4);
+        // Must contain the AresDive red emblem, not the old blue placeholder square.
+        assert!(rgba.chunks_exact(4).any(|px| px[0] > 160 && px[1] < 80 && px[2] < 80 && px[3] > 200));
+        assert!(!rgba.chunks_exact(4).any(|px| px == [31, 98, 220, 255]));
     }
 
     #[test]
@@ -1079,6 +1697,64 @@ mod tests {
         assert_eq!(first["v"], 1);
         assert_ne!(first["id"], second["id"]);
     }
+
+    #[test]
+    fn overlay_capability_has_no_command_permissions() {
+        for raw in [
+            include_str!("../capabilities/overlay.json"),
+            include_str!("../capabilities/pointer-layer.json"),
+        ] {
+            let parsed: Value = serde_json::from_str(raw).expect("capability JSON válido");
+            let perms = parsed["permissions"].as_array().expect("lista permissions");
+            for perm in perms {
+                let s = perm.as_str().unwrap_or_default();
+                assert!(
+                    !s.starts_with("allow-"),
+                    "la capa visual no debe tener comandos de la app: {s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn phase_hub_maps_all_lifecycle_events() {
+        assert_eq!(
+            phase_for_event(&json!({"type":"state","state":"thinking"})).map(|v| v.0),
+            Some("interpreting")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"state","state":"listening"})).map(|v| v.0),
+            Some("listening")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"command","line":"say \"hola\""})).map(|v| v.0),
+            Some("proposing")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"confirm_request"})).map(|v| v.0),
+            Some("awaiting_confirmation")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"action-start"})).map(|v| v.0),
+            Some("acting")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"action-result","ok":true})).map(|v| v.0),
+            Some("verifying")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"state","state":"done"})).map(|v| v.0),
+            Some("done")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"stopped"})).map(|v| v.0),
+            Some("stopped")
+        );
+        assert_eq!(
+            phase_for_event(&json!({"type":"client_error","message":"x"})).map(|v| v.0),
+            Some("error")
+        );
+    }
 }
 
 static EDITING_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1086,12 +1762,39 @@ static EDITING_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 fn edit_shortcut(active: bool) {
     EDITING_KEY.store(active, Ordering::Relaxed);
 }
+fn toggle_pause_inner<R: Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let active = app
+        .state::<Session>()
+        .0
+        .lock()
+        .is_ok_and(|g| g.is_some());
+    if !active {
+        PAUSED.store(false, Ordering::SeqCst);
+        let _ = app.emit("task:paused", false);
+        return false;
+    }
+    let next = !PAUSED.load(Ordering::SeqCst);
+    PAUSED.store(next, Ordering::SeqCst);
+    let _ = app.emit("task:paused", next);
+    if next {
+        emit_phase(app, "awaiting_confirmation", Some("En pausa · pulsa el atajo para reanudar"));
+    } else {
+        emit_phase(app, "interpreting", None);
+    }
+    next
+}
+
+#[tauri::command]
+fn toggle_pause(app: tauri::AppHandle) -> bool {
+    toggle_pause_inner(&app)
+}
+
 #[tauri::command]
 fn shortcut_status(app: tauri::AppHandle) -> bool {
     app.state::<KeyBindings>()
         .0
         .lock()
-        .is_ok_and(|v| v.0.len() == 5)
+        .is_ok_and(|v| v.0.len() == 8)
 }
 #[derive(Default)]
 struct KeyBindings(std::sync::Mutex<(Vec<Shortcut>, bool)>);
@@ -1103,6 +1806,9 @@ fn parse_keys(p: &settings::Preferences) -> Result<Vec<Shortcut>, String> {
         &p.settings_key,
         &p.confirm_key,
         &p.mode_key,
+        &p.clipboard_key,
+        &p.pause_key,
+        &p.capture_area_key,
     ] {
         let key: Shortcut = raw.parse().map_err(|_| format!("Atajo no válido: {raw}"))?;
         if key.mods.is_empty() || keys.contains(&key) {
@@ -1139,7 +1845,12 @@ fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<(), St
 #[test]
 fn desktop_keys() {
     let mut p = settings::Preferences::default();
-    assert_eq!(parse_keys(&p).unwrap().len(), 5);
+    assert_eq!(parse_keys(&p).unwrap().len(), 8);
     p.bar_key = p.talk_key.clone();
     assert!(parse_keys(&p).is_err());
+}
+#[test]
+fn desktop_tray_graph_dimensions() {
+    let rgba = tray_graph_rgba(&[10.0, 45.0, 75.0, 95.0]);
+    assert_eq!(rgba.len(), 16 * 16 * 4);
 }

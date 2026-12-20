@@ -177,6 +177,678 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the accelerator_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-accelerator-sample",
+          "markdownDescription": "Enables the accelerator_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the active_app_context command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-active-app-context",
+          "markdownDescription": "Enables the active_app_context command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the audio_outputs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-audio-outputs",
+          "markdownDescription": "Enables the audio_outputs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the cancel_inspection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-inspection",
+          "markdownDescription": "Enables the cancel_inspection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the capture_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-foreground",
+          "markdownDescription": "Enables the capture_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the check_updates command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-updates",
+          "markdownDescription": "Enables the check_updates command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-history",
+          "markdownDescription": "Enables the clear_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the command_bar_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-command-bar-ready",
+          "markdownDescription": "Enables the command_bar_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the confirm_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-confirm-action",
+          "markdownDescription": "Enables the confirm_action command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-provider-key",
+          "markdownDescription": "Enables the delete_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the edit_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-edit-shortcut",
+          "markdownDescription": "Enables the edit_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the grant_provider_consent command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-grant-provider-consent",
+          "markdownDescription": "Enables the grant_provider_consent command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the handle_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-handle-dictation",
+          "markdownDescription": "Enables the handle_dictation command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the has_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-has-provider-key",
+          "markdownDescription": "Enables the has_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-command-bar",
+          "markdownDescription": "Enables the hide_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-settings",
+          "markdownDescription": "Enables the hide_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the inspect_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-inspect-foreground",
+          "markdownDescription": "Enables the inspect_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_ollama command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-ollama",
+          "markdownDescription": "Enables the install_ollama command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_whisper command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-whisper",
+          "markdownDescription": "Enables the install_whisper command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the installed_voices command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-installed-voices",
+          "markdownDescription": "Enables the installed_voices command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_provider_models command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-provider-models",
+          "markdownDescription": "Enables the list_provider_models command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_providers command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-providers",
+          "markdownDescription": "Enables the list_providers command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the load_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-history",
+          "markdownDescription": "Enables the load_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the load_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-preferences",
+          "markdownDescription": "Enables the load_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_app_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-app-link",
+          "markdownDescription": "Enables the open_app_link command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_provider_portal command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-provider-portal",
+          "markdownDescription": "Enables the open_provider_portal command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the privacy_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-privacy-summary",
+          "markdownDescription": "Enables the privacy_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the process_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-process-sample",
+          "markdownDescription": "Enables the process_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_mic_level command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-mic-level",
+          "markdownDescription": "Enables the report_mic_level command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_phase command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-phase",
+          "markdownDescription": "Enables the report_phase command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the resize_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resize-command-bar",
+          "markdownDescription": "Enables the resize_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the revoke_provider_consent command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-revoke-provider-consent",
+          "markdownDescription": "Enables the revoke_provider_consent command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-preferences",
+          "markdownDescription": "Enables the save_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-provider-key",
+          "markdownDescription": "Enables the save_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_audio_ducking command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-audio-ducking",
+          "markdownDescription": "Enables the set_audio_ducking command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_perf_streaming command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-perf-streaming",
+          "markdownDescription": "Enables the set_perf_streaming command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shortcut_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcut-status",
+          "markdownDescription": "Enables the shortcut_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-command-bar",
+          "markdownDescription": "Enables the show_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_dashboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-dashboard",
+          "markdownDescription": "Enables the show_dashboard command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-settings",
+          "markdownDescription": "Enables the show_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the speak command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-speak",
+          "markdownDescription": "Enables the speak command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the start_task command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-task",
+          "markdownDescription": "Enables the start_task command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_shortcut_available command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-shortcut-available",
+          "markdownDescription": "Enables the stop_shortcut_available command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_speech command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-speech",
+          "markdownDescription": "Enables the stop_speech command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_task command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-task",
+          "markdownDescription": "Enables the stop_task command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the synthesize_speech command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-synthesize-speech",
+          "markdownDescription": "Enables the synthesize_speech command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the system_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-system-info",
+          "markdownDescription": "Enables the system_info command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the system_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-system-sample",
+          "markdownDescription": "Enables the system_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the telemetry_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-telemetry-snapshot",
+          "markdownDescription": "Enables the telemetry_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the test_provider_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-test-provider-connection",
+          "markdownDescription": "Enables the test_provider_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the test_speech_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-test-speech-connection",
+          "markdownDescription": "Enables the test_speech_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_pause command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-pause",
+          "markdownDescription": "Enables the toggle_pause command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the toggle_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-toggle-settings",
+          "markdownDescription": "Enables the toggle_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the transcribe_audio command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-transcribe-audio",
+          "markdownDescription": "Enables the transcribe_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the voice_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-ready",
+          "markdownDescription": "Enables the voice_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the whisper_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-whisper-status",
+          "markdownDescription": "Enables the whisper_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the accelerator_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-accelerator-sample",
+          "markdownDescription": "Denies the accelerator_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the active_app_context command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-active-app-context",
+          "markdownDescription": "Denies the active_app_context command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the audio_outputs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-audio-outputs",
+          "markdownDescription": "Denies the audio_outputs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the cancel_inspection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-inspection",
+          "markdownDescription": "Denies the cancel_inspection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-foreground",
+          "markdownDescription": "Denies the capture_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check_updates command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-updates",
+          "markdownDescription": "Denies the check_updates command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-history",
+          "markdownDescription": "Denies the clear_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the command_bar_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-command-bar-ready",
+          "markdownDescription": "Denies the command_bar_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the confirm_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-confirm-action",
+          "markdownDescription": "Denies the confirm_action command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-provider-key",
+          "markdownDescription": "Denies the delete_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the edit_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-edit-shortcut",
+          "markdownDescription": "Denies the edit_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the grant_provider_consent command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-grant-provider-consent",
+          "markdownDescription": "Denies the grant_provider_consent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the handle_dictation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-handle-dictation",
+          "markdownDescription": "Denies the handle_dictation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the has_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-has-provider-key",
+          "markdownDescription": "Denies the has_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-command-bar",
+          "markdownDescription": "Denies the hide_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-settings",
+          "markdownDescription": "Denies the hide_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the inspect_foreground command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-inspect-foreground",
+          "markdownDescription": "Denies the inspect_foreground command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_ollama command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-ollama",
+          "markdownDescription": "Denies the install_ollama command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_whisper command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-whisper",
+          "markdownDescription": "Denies the install_whisper command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the installed_voices command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-installed-voices",
+          "markdownDescription": "Denies the installed_voices command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_provider_models command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-provider-models",
+          "markdownDescription": "Denies the list_provider_models command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_providers command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-providers",
+          "markdownDescription": "Denies the list_providers command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-history",
+          "markdownDescription": "Denies the load_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-preferences",
+          "markdownDescription": "Denies the load_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_app_link command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-app-link",
+          "markdownDescription": "Denies the open_app_link command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_provider_portal command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-provider-portal",
+          "markdownDescription": "Denies the open_provider_portal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the privacy_summary command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-privacy-summary",
+          "markdownDescription": "Denies the privacy_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the process_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-process-sample",
+          "markdownDescription": "Denies the process_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_mic_level command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-mic-level",
+          "markdownDescription": "Denies the report_mic_level command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_phase command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-phase",
+          "markdownDescription": "Denies the report_phase command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resize_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resize-command-bar",
+          "markdownDescription": "Denies the resize_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the revoke_provider_consent command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-revoke-provider-consent",
+          "markdownDescription": "Denies the revoke_provider_consent command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_preferences command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-preferences",
+          "markdownDescription": "Denies the save_preferences command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_provider_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-provider-key",
+          "markdownDescription": "Denies the save_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_audio_ducking command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-audio-ducking",
+          "markdownDescription": "Denies the set_audio_ducking command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_perf_streaming command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-perf-streaming",
+          "markdownDescription": "Denies the set_perf_streaming command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcut_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcut-status",
+          "markdownDescription": "Denies the shortcut_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_command_bar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-command-bar",
+          "markdownDescription": "Denies the show_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_dashboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-dashboard",
+          "markdownDescription": "Denies the show_dashboard command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-settings",
+          "markdownDescription": "Denies the show_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the speak command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-speak",
+          "markdownDescription": "Denies the speak command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_task command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-task",
+          "markdownDescription": "Denies the start_task command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_shortcut_available command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-shortcut-available",
+          "markdownDescription": "Denies the stop_shortcut_available command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_speech command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-speech",
+          "markdownDescription": "Denies the stop_speech command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_task command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-task",
+          "markdownDescription": "Denies the stop_task command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the synthesize_speech command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-synthesize-speech",
+          "markdownDescription": "Denies the synthesize_speech command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the system_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-system-info",
+          "markdownDescription": "Denies the system_info command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the system_sample command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-system-sample",
+          "markdownDescription": "Denies the system_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the telemetry_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-telemetry-snapshot",
+          "markdownDescription": "Denies the telemetry_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the test_provider_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-test-provider-connection",
+          "markdownDescription": "Denies the test_provider_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the test_speech_connection command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-test-speech-connection",
+          "markdownDescription": "Denies the test_speech_connection command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_pause command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-pause",
+          "markdownDescription": "Denies the toggle_pause command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the toggle_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-toggle-settings",
+          "markdownDescription": "Denies the toggle_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the transcribe_audio command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-transcribe-audio",
+          "markdownDescription": "Denies the transcribe_audio command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the voice_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-ready",
+          "markdownDescription": "Denies the voice_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the whisper_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-whisper-status",
+          "markdownDescription": "Denies the whisper_status command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

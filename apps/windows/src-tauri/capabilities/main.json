@@ -1,0 +1,20 @@
+{
+  "identifier": "main",
+  "description": "Comandos de inspección, captura y control de tareas para la ventana principal",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "allow-cancel-inspection",
+    "allow-capture-foreground",
+    "allow-confirm-action",
+    "allow-inspect-foreground",
+    "allow-load-preferences",
+    "allow-show-command-bar",
+    "allow-show-dashboard",
+    "allow-show-settings",
+    "allow-start-task",
+    "allow-stop-shortcut-available",
+    "allow-stop-task"
+  ]
+}

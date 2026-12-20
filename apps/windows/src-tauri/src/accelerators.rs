@@ -115,9 +115,54 @@ fn engines() -> Option<std::collections::HashMap<String, f64>> {
 
 #[derive(Debug, serde::Serialize)]
 pub struct Sample {
-    gpu: Option<f64>,
-    npu: Option<f64>,
-    detected: Option<bool>,
+    pub gpu: Option<f64>,
+    pub npu: Option<f64>,
+    pub detected: Option<bool>,
+    pub gpu_name: Option<String>,
+    pub npu_name: Option<String>,
+}
+fn adapter_name(adapter: &IDXCoreAdapter) -> Option<String> {
+    unsafe {
+        let size = adapter.GetPropertySize(DriverDescription).ok()?;
+        if size == 0 || size > 512 {
+            return None;
+        }
+        let mut buf = vec![0u8; size];
+        adapter
+            .GetProperty(DriverDescription, size, buf.as_mut_ptr().cast())
+            .ok()?;
+        let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let name = String::from_utf8_lossy(&buf[..nul]).trim().to_string();
+        (!name.is_empty()).then_some(name)
+    }
+}
+fn primary_gpu_name() -> Option<String> {
+    unsafe {
+        let factory: IDXCoreAdapterFactory = DXCoreCreateAdapterFactory().ok()?;
+        let list: IDXCoreAdapterList = factory
+            .CreateAdapterList(&[DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS])
+            .ok()?;
+        let mut fallback = None;
+        for i in 0..list.GetAdapterCount() {
+            let Ok(adapter) = list.GetAdapter::<IDXCoreAdapter>(i) else {
+                continue;
+            };
+            let mut is_hardware = 0u8;
+            let _ = adapter.GetProperty(
+                IsHardware,
+                size_of::<u8>(),
+                std::ptr::addr_of_mut!(is_hardware).cast(),
+            );
+            let name = adapter_name(&adapter);
+            if is_hardware != 0 && name.is_some() {
+                return name;
+            }
+            if fallback.is_none() {
+                fallback = name;
+            }
+        }
+        fallback
+    }
 }
 fn utilization(start: u64, end: u64, elapsed: u128) -> Option<f64> {
     if elapsed == 0 {
@@ -125,14 +170,18 @@ fn utilization(start: u64, end: u64, elapsed: u128) -> Option<f64> {
     }
     Some((100. * end.checked_sub(start)? as f64 / elapsed as f64).min(100.))
 }
-fn sample() -> Sample {
+pub(crate) fn sample() -> Sample {
     let devices = neural();
     let detected = devices.as_ref().map(|d| !d.is_empty());
     let devices = devices.unwrap_or_default();
+    let npu_name = devices.first().and_then(|d| adapter_name(&d.adapter));
+    let gpu_name = primary_gpu_name();
     let mut result = Sample {
         gpu: None,
         npu: None,
         detected,
+        gpu_name,
+        npu_name,
     };
     let counters = engines().unwrap_or_default();
     for (engine, value) in counters {

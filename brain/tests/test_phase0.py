@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from aresdive_brain.grammar import InvalidCommand, LineParser, parse_line
 from aresdive_brain.protocol import Hello, TaskStart, Target, CommandResult, ConfirmResponse, envelope
 from aresdive_brain.server import app
+from auth_helper import TEST_TOKEN, handshake
 
 
 def test_incremental_lines_and_invalid_input():
@@ -26,9 +27,10 @@ def test_end_to_end_and_version_rejection(monkeypatch):
             yield 'say "Ensayo local"\ndone "OK"\n'
 
     monkeypatch.setattr(server, 'provider', ProtocolFixtureProvider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope()).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             invalid = TaskStart(**envelope(), text='hola', target=Target(device='local-win')).model_dump()
@@ -52,11 +54,11 @@ def test_end_to_end_and_version_rejection(monkeypatch):
 
 
 def test_rejects_bad_token(monkeypatch):
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         with pytest.raises(Exception):
-            with client.websocket_connect('/ws', headers={'Authorization': 'Bearer wrong'}):
-                pass
+            with client.websocket_connect('/ws') as ws:
+                handshake(ws, token='b' * 64)
 
 
 def test_generated_schema_matches_protocol():
@@ -104,7 +106,11 @@ def test_generated_types_are_up_to_date():
     import sys
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
-    outputs = [root / 'packages/protocol/message.schema.json', root / 'packages/protocol/message.ts']
+    outputs = [
+        root / 'packages/protocol/message.schema.json',
+        root / 'packages/protocol/message.ts',
+        root / 'packages/protocol/providers.json',
+    ]
     before = [path.read_bytes() for path in outputs]
     subprocess.run([sys.executable, str(root / 'tools/generate_protocol.py')], cwd=root, check=True)
     assert [path.read_bytes() for path in outputs] == before
@@ -119,9 +125,10 @@ def test_client_receives_simulated_windows_command(monkeypatch):
             yield '20 left\ndone "listo"\n'
 
     monkeypatch.setattr(server, 'provider', FakeWindowsProvider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope()).model_dump())
             ws.receive_json()
             ws.send_json(TaskStart(**envelope(), text='hola', target=Target(device='local-win')).model_dump())

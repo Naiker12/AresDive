@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 from aresdive_brain.protocol import adapter
+from aresdive_brain.real_provider import PROVIDER_CATALOG
 
 root = Path(__file__).resolve().parents[1]
 schema = adapter.json_schema()
 schema['$schema'] = 'https://json-schema.org/draft/2020-12/schema'
 out = root / 'packages/protocol'
 (out / 'message.schema.json').write_text(json.dumps(schema, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+(out / 'providers.json').write_text(json.dumps(PROVIDER_CATALOG, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
 def ts_type(node: dict) -> str:

@@ -1,13 +1,28 @@
 import { useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-export type ExecutionMode = "dry-run" | "background" | "drive";
+import i18n from "./i18n";
+export type ExecutionMode = "dictate" | "dry-run" | "background" | "drive";
 export type Preferences = {
   redact_faces: boolean;
   redact_text: boolean;
   notifications: boolean;
   notify_completion: boolean;
   process_priority: string;
+  cpu_limit: number;
+  hw_acceleration: boolean;
+  auto_punctuation: boolean;
+  ui_language: string;
+  pause_key: string;
+  capture_area_key: string;
+  low_power_mode: boolean;
+  tray_monitor: boolean;
+  visual_effects: boolean;
+  capture_indicator: boolean;
+  ducking: boolean;
+  shortcut_sound: boolean;
+  block_fullscreen_shortcuts: boolean;
+  clipboard_key: string;
   excluded_apps: string[];
   history_days: number;
   autostart: boolean;
@@ -21,6 +36,9 @@ export type Preferences = {
   sounds: boolean;
   alerts: boolean;
   spoken: boolean;
+  tts_provider: string;
+  tts_model: string;
+  tts_endpoint: string;
   tts_voice: string;
   tts_output: string;
   rate: number;
@@ -49,6 +67,8 @@ export type Preferences = {
   voice_model: string;
   voice_endpoint: string;
   execution_mode: ExecutionMode;
+  pointer_speed: number;
+  fallback_local: boolean;
 };
 export const defaults: Preferences = {
   redact_faces: false,
@@ -56,11 +76,25 @@ export const defaults: Preferences = {
   notifications: false,
   notify_completion: true,
   process_priority: "normal",
+  cpu_limit: 100,
+  hw_acceleration: false,
+  auto_punctuation: true,
+  ui_language: "es",
+  pause_key: "Ctrl+Alt+KeyP",
+  capture_area_key: "Ctrl+Shift+KeyA",
+  low_power_mode: false,
+  tray_monitor: false,
+  visual_effects: true,
+  capture_indicator: true,
+  ducking: false,
+  shortcut_sound: false,
+  block_fullscreen_shortcuts: false,
+  clipboard_key: "Ctrl+Alt+KeyV",
   excluded_apps: [],
   history_days: 0,
   autostart: false,
   language: "es",
-  realtime: true,
+  realtime: false,
   mode_key: "Ctrl+Alt+KeyM",
   confirm_key: "Ctrl+Enter",
   tray_start: false,
@@ -69,6 +103,9 @@ export const defaults: Preferences = {
   sounds: false,
   alerts: false,
   spoken: false,
+  tts_provider: "",
+  tts_model: "",
+  tts_endpoint: "",
   tts_voice: "",
   tts_output: "",
   rate: 0,
@@ -87,16 +124,18 @@ export const defaults: Preferences = {
   transparency: true,
   opacity: 94,
   always_on_top: true,
-  provider: "OpenAI",
-  model: "gpt-4o-mini",
+  provider: "",
+  model: "",
   endpoint: "",
   region: "",
   project: "",
   api_version: "",
-  voice_provider: "OpenAI",
-  voice_model: "whisper-1",
+  voice_provider: "",
+  voice_model: "",
   voice_endpoint: "",
   execution_mode: "dry-run",
+  pointer_speed: 100,
+  fallback_local: false,
 };
 export function applyPreferences(p: Preferences) {
   document.documentElement.dataset.theme = p.theme;
@@ -111,6 +150,9 @@ export function applyPreferences(p: Preferences) {
     "--ad-surface-opacity",
     String(p.opacity / 100),
   );
+  if (p.ui_language && i18n.language !== p.ui_language) {
+    void i18n.changeLanguage(p.ui_language);
+  }
 }
 export function usePreferences() {
   useEffect(() => {

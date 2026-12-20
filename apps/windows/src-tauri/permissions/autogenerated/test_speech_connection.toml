@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-speech-connection"
+description = "Enables the test_speech_connection command without any pre-configured scope."
+commands.allow = ["test_speech_connection"]
+
+[[permission]]
+identifier = "deny-test-speech-connection"
+description = "Denies the test_speech_connection command without any pre-configured scope."
+commands.deny = ["test_speech_connection"]

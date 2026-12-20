@@ -1,8 +1,23 @@
+use crate::brain_ipc::{connect_and_auth, BrainProcess};
+use crate::privacy::{ensure_consent, is_local_provider, SessionEgress};
 use crate::settings::Preferences;
 use keyring::Entry;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tungstenite::{client::IntoClientRequest, connect, Message};
+use tauri::Manager;
+use tungstenite::Message;
+use zeroize::Zeroize;
+
+const PROVIDERS_JSON: &str = include_str!("../../../../packages/protocol/providers.json");
+
+fn catalog() -> Result<Value, String> {
+    serde_json::from_str(PROVIDERS_JSON).map_err(|_| "Catálogo de proveedores no disponible.".into())
+}
+
+#[tauri::command]
+pub fn list_providers() -> Result<Value, String> {
+    catalog()
+}
 
 fn validate(profile: &Preferences) -> Result<(), String> {
     if profile.provider.is_empty()
@@ -82,53 +97,25 @@ pub fn delete_provider_key(profile: Preferences) -> Result<(), String> {
 
 pub fn configuration(profile: &Preferences) -> Result<Value, String> {
     validate(profile)?;
+    if profile.provider.trim().is_empty() {
+        return Err("NO_PROVIDER:No hay un proveedor de IA configurado. Elígelo en Configuración → Modelos.".into());
+    }
     if profile.model.trim().is_empty() {
-        return Err("Selecciona un modelo en Configuración → Modelos.".into());
+        return Err("NO_MODEL:Selecciona un modelo en Configuración → Modelos.".into());
     }
-    if !matches!(
-        profile.provider.as_str(),
-        "OpenAI"
-            | "Anthropic"
-            | "Google Gemini"
-            | "OpenRouter"
-            | "Azure OpenAI"
-            | "Amazon Bedrock"
-            | "Google Vertex AI"
-            | "DeepSeek"
-            | "Mistral"
-            | "Cohere"
-            | "Groq"
-            | "Together AI"
-            | "Fireworks AI"
-            | "Perplexity"
-            | "xAI"
-            | "Cerebras"
-            | "SambaNova"
-            | "Hugging Face"
-            | "Replicate"
-            | "NVIDIA NIM"
-            | "Cloudflare Workers AI"
-            | "Ollama"
-            | "LM Studio"
-            | "vLLM"
-            | "llama.cpp"
-            | "API compatible personalizada"
-    ) {
-        return Err("Selecciona un proveedor de IA compatible en Configuración → Modelos.".into());
-    }
+    let providers = catalog()?;
+    let meta = providers
+        .get(&profile.provider)
+        .filter(|v| v.is_object())
+        .ok_or("NO_PROVIDER:Selecciona un proveedor de IA compatible en Configuración → Modelos.")?;
     let key = read_key(profile)?;
-    let local_or_external_auth = matches!(
-        profile.provider.as_str(),
-        "Amazon Bedrock"
-            | "Google Vertex AI"
-            | "Ollama"
-            | "LM Studio"
-            | "vLLM"
-            | "llama.cpp"
-            | "API compatible personalizada"
-    );
+    let local_or_external_auth = meta["local"].as_bool().unwrap_or(false)
+        || meta["external_auth"].as_bool().unwrap_or(false);
     if !local_or_external_auth && key.as_deref().unwrap_or_default().is_empty() {
-        return Err("Guarda la clave API del proveedor en Configuración → Modelos.".into());
+        return Err(format!(
+            "NO_API_KEY:No tienes una API key guardada para {}. Añádela en Configuración → Modelos.",
+            profile.provider
+        ));
     }
     Ok(
         json!({"type":"provider_config", "provider":profile.provider, "model":profile.model,
@@ -138,19 +125,15 @@ pub fn configuration(profile: &Preferences) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub async fn test_provider_connection(profile: Preferences) -> Result<Value, String> {
+pub async fn test_provider_connection(
+    app: tauri::AppHandle,
+    profile: Preferences,
+) -> Result<Value, String> {
     // Read the credential in native code and send it only to the authenticated local brain.
     let configuration = configuration(&profile)?;
+    let (url, token) = app.state::<BrainProcess>().endpoint_and_token("provider-test")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let token = std::env::var("ARESDIVE_TOKEN").map_err(|_| "Configura ARESDIVE_TOKEN e inicia el brain.")?;
-        if token.is_empty() { return Err("ARESDIVE_TOKEN está vacío.".into()); }
-        let mut request = "ws://127.0.0.1:8765/provider-test".into_client_request().map_err(|_| "Solicitud no válida")?;
-        request.headers_mut().insert("Authorization", format!("Bearer {token}").parse().map_err(|_| "Token local no válido")?);
-        let (mut socket, _) = connect(request).map_err(|_| "No se pudo conectar al brain. Inícialo y comprueba el token.")?;
-        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
-            stream.set_read_timeout(Some(Duration::from_secs(40))).map_err(|_| "No se pudo configurar el plazo")?;
-            stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "No se pudo configurar el plazo")?;
-        }
+        let mut socket = connect_and_auth(&url, &token, Duration::from_secs(40))?;
         socket.send(Message::Text(configuration.to_string().into())).map_err(|_| "No se pudo iniciar la prueba")?;
         let reply = socket.read().map_err(|_| "El brain no respondió. Revisa que esté actualizado y vuelve a probar.")?;
         let result: Value = serde_json::from_str(reply.to_text().map_err(|_| "Respuesta no válida")?).map_err(|_| "Respuesta no válida")?;
@@ -174,15 +157,19 @@ fn voice_profile(profile: &Preferences) -> Preferences {
 
 pub fn validate_voice_profile(profile: &Preferences) -> Result<(), String> {
     let voice = voice_profile(profile);
+    if voice.provider.is_empty() {
+        return Ok(());
+    }
     if voice.provider == crate::whisper::LOCAL {
         return crate::whisper::validate(&voice.model);
     }
     validate(&voice)?;
-    if !matches!(
-        voice.provider.as_str(),
-        "OpenAI" | "Groq" | "API compatible personalizada"
-    ) || voice.model.trim().is_empty()
-    {
+    let providers = catalog()?;
+    let supports_voice = providers
+        .get(&voice.provider)
+        .and_then(|meta| meta["supports_voice"].as_bool())
+        .unwrap_or(false);
+    if !supports_voice || voice.model.trim().is_empty() {
         return Err("Configura un proveedor de transcripción compatible y su modelo.".into());
     }
     if voice.provider == "API compatible personalizada" && voice.endpoint.is_empty() {
@@ -192,69 +179,88 @@ pub fn validate_voice_profile(profile: &Preferences) -> Result<(), String> {
 }
 
 fn voice_configuration(profile: &Preferences) -> Result<Value, String> {
-    validate_voice_profile(profile)?;
     let voice = voice_profile(profile);
-    let config = configuration(&voice)?;
-    if voice.provider != "API compatible personalizada"
-        && config["key"].as_str().unwrap_or("").is_empty()
-    {
-        return Err("Guarda la clave de transcripción en Configuración → Voz y audio.".into());
+    if voice.provider.trim().is_empty() {
+        return Err(
+            "NO_PROVIDER:No hay un motor de voz configurado. Elige un proveedor en Configuración → Voz y audio."
+                .into(),
+        );
     }
-    Ok(config)
+    if voice.model.trim().is_empty() {
+        return Err(
+            "NO_MODEL:Falta seleccionar un modelo de voz en Configuración → Voz y audio.".into(),
+        );
+    }
+    validate_voice_profile(profile)?;
+    let providers = catalog()?;
+    let meta = providers
+        .get(&voice.provider)
+        .filter(|v| v.is_object())
+        .ok_or("NO_PROVIDER:Elige un motor de voz compatible en Configuración → Voz y audio.")?;
+    let key = read_key(&voice)?;
+    let local_or_external_auth = meta["local"].as_bool().unwrap_or(false)
+        || meta["external_auth"].as_bool().unwrap_or(false);
+    if !local_or_external_auth && key.as_deref().unwrap_or_default().is_empty() {
+        return Err(format!(
+            "NO_API_KEY:No tienes una API key guardada para {}. Añádela en Configuración → Voz y audio.",
+            voice.provider
+        ));
+    }
+    Ok(json!({
+        "type": "provider_config",
+        "provider": voice.provider,
+        "model": voice.model,
+        "endpoint": voice.endpoint,
+        "key": key.unwrap_or_default(),
+        "region": voice.region,
+        "project": voice.project,
+        "api_version": voice.api_version
+    }))
 }
 
 #[tauri::command]
 pub fn voice_ready(app: tauri::AppHandle) -> Result<(), String> {
     let p = crate::settings::load_preferences(app.clone())?;
-    if p.voice_provider == crate::whisper::LOCAL {
-        return crate::whisper::ready(&app, &p.voice_model);
+    let result = if p.voice_provider == crate::whisper::LOCAL {
+        crate::whisper::ready(&app, &p.voice_model)
+    } else {
+        voice_configuration(&p).map(|_| ())
+    };
+    if let Err(ref err) = result {
+        if let Some(msg) = err
+            .strip_prefix("NO_API_KEY:")
+            .or_else(|| err.strip_prefix("NO_PROVIDER:"))
+            .or_else(|| err.strip_prefix("NO_MODEL:"))
+        {
+            crate::notifications::show(&app, msg);
+        }
     }
-    voice_configuration(&p)?;
-    Ok(())
+    result
 }
 
 fn speech_exchange(
+    app: &tauri::AppHandle,
     mut config: Value,
     audio: Option<Vec<u8>>,
     language: &str,
+    auto_punctuation: bool,
 ) -> Result<Value, String> {
     config["language"] = json!(language);
+    config["auto_punctuation"] = json!(auto_punctuation);
     let path = if audio.is_some() {
         "transcribe"
     } else {
         "speech-test"
     };
-    let token = std::env::var("ARESDIVE_TOKEN")
-        .map_err(|_| "Inicia el brain y configura ARESDIVE_TOKEN.")?;
-    if token.is_empty() {
-        return Err("ARESDIVE_TOKEN está vacío.".into());
-    }
-    let mut request = format!("ws://127.0.0.1:8765/{path}")
-        .into_client_request()
-        .map_err(|_| "Solicitud de voz no válida")?;
-    request.headers_mut().insert(
-        "Authorization",
-        format!("Bearer {token}")
-            .parse()
-            .map_err(|_| "Token no válido")?,
-    );
-    let (mut socket, _) =
-        connect(request).map_err(|_| "No se pudo conectar al brain para transcribir.")?;
-    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
-        stream
-            .set_read_timeout(Some(Duration::from_secs(40)))
-            .map_err(|_| "No se pudo configurar el plazo")?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .map_err(|_| "No se pudo configurar el plazo")?;
-    }
+    let (url, token) = app.state::<BrainProcess>().endpoint_and_token(path)?;
+    let mut socket = connect_and_auth(&url, &token, Duration::from_secs(40))?;
     socket
         .send(Message::Text(config.to_string().into()))
         .map_err(|_| "No se pudo enviar la configuración de voz")?;
-    if let Some(audio) = audio {
-        socket
-            .send(Message::Binary(audio.into()))
-            .map_err(|_| "No se pudo enviar la grabación")?;
+    if let Some(mut audio) = audio {
+        let send_res = socket.send(Message::Binary(audio.clone().into()));
+        audio.zeroize();
+        send_res.map_err(|_| "No se pudo enviar la grabación")?;
     }
     let reply = socket
         .read()
@@ -274,14 +280,124 @@ fn speech_exchange(
 }
 
 #[tauri::command]
+pub async fn synthesize_speech(
+    app: tauri::AppHandle,
+    text: String,
+) -> Result<tauri::ipc::Response, String> {
+    let cleaned = text.trim().to_string();
+    if cleaned.is_empty() || cleaned.chars().count() > 4096 {
+        return Err("El texto para TTS debe tener entre 1 y 4096 caracteres.".into());
+    }
+    let p = crate::settings::load_preferences(app.clone())?;
+    if p.tts_provider.trim().is_empty() {
+        return Err("NO_PROVIDER:Selecciona un proveedor TTS en Configuración → Voz y audio.".into());
+    }
+    if p.tts_model.trim().is_empty() {
+        return Err("NO_MODEL:Selecciona un modelo TTS en Configuración → Voz y audio.".into());
+    }
+    let providers = catalog()?;
+    let supports_tts = providers
+        .get(&p.tts_provider)
+        .and_then(|m| m["supports_tts"].as_bool())
+        .unwrap_or(false);
+    if !supports_tts {
+        return Err("Selecciona OpenAI o ElevenLabs para TTS en la nube.".into());
+    }
+    let mut tts_profile = p.clone();
+    tts_profile.provider = p.tts_provider.clone();
+    tts_profile.model = p.tts_model.clone();
+    tts_profile.endpoint = p.tts_endpoint.clone();
+    validate(&tts_profile)?;
+    ensure_consent(&app, &tts_profile.provider, &tts_profile.endpoint)?;
+    let key = read_key(&tts_profile)?.unwrap_or_default();
+    if key.is_empty() {
+        return Err(format!(
+            "NO_API_KEY:No tienes una API key guardada para {}. Añádela en Configuración → Voz y audio.",
+            tts_profile.provider
+        ));
+    }
+    let payload = json!({
+        "type": "provider_config",
+        "provider": tts_profile.provider,
+        "model": tts_profile.model,
+        "endpoint": tts_profile.endpoint,
+        "key": key,
+        "text": cleaned,
+        "voice": p.tts_voice,
+    });
+    let (url, token) = app.state::<BrainProcess>().endpoint_and_token("tts")?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let mut socket = connect_and_auth(&url, &token, Duration::from_secs(40))?;
+        socket
+            .send(Message::Text(payload.to_string().into()))
+            .map_err(|_| "No se pudo enviar la solicitud TTS.")?;
+        let reply = socket
+            .read()
+            .map_err(|_| "El brain no respondió a la solicitud TTS.")?;
+        let _ = socket.close(None);
+        match reply {
+            Message::Binary(data) => Ok(data.to_vec()),
+            Message::Text(msg) => {
+                let err: Value =
+                    serde_json::from_str(&msg).unwrap_or_else(|_| json!({}));
+                Err(err["message"]
+                    .as_str()
+                    .unwrap_or("No se pudo generar el audio TTS.")
+                    .to_string())
+            }
+            _ => Err("Respuesta TTS no válida.".into()),
+        }
+    })
+    .await
+    .map_err(|_| "No se pudo completar la síntesis de voz.".to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn header_string(request: &tauri::ipc::Request<'_>, name: &str) -> String {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 pub async fn transcribe_audio(
     app: tauri::AppHandle,
-    audio: Vec<u8>,
-    voice_provider: String,
-    voice_model: String,
-    voice_endpoint: String,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
+    let mut audio = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("El audio debe enviarse como carga binaria.".into());
+        }
+    };
+    let voice_provider = header_string(&request, "x-aresdive-voice-provider");
+    let voice_model = header_string(&request, "x-aresdive-voice-model");
+    let voice_endpoint = header_string(&request, "x-aresdive-voice-endpoint");
     if audio.len() < 32 || audio.len() > 2 * 1024 * 1024 {
+        audio.zeroize();
         return Err("La grabación está vacía o supera 2 MB.".into());
     }
     let p = crate::settings::load_preferences(app.clone())?;
@@ -289,18 +405,49 @@ pub async fn transcribe_audio(
         || p.voice_model != voice_model
         || p.voice_endpoint != voice_endpoint
     {
+        audio.zeroize();
         return Err("El motor cambió durante la grabación. Vuelve a hablar.".into());
     }
+    if let Err(err) = ensure_consent(&app, &p.voice_provider, &p.voice_endpoint) {
+        audio.zeroize();
+        return Err(err);
+    }
+    let voice_local = is_local_provider(&p.voice_provider, &p.voice_endpoint);
+    let tx_started = std::time::Instant::now();
     if p.voice_provider == crate::whisper::LOCAL {
-        return tauri::async_runtime::spawn_blocking(move || {
-            crate::whisper::transcribe(&app, &p.voice_model, &p.language, audio)
+        let app_handle = app.clone();
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            let result = crate::whisper::transcribe(
+                &app_handle,
+                &p.voice_model,
+                &p.language,
+                p.auto_punctuation,
+                p.hw_acceleration,
+                audio,
+            );
+            result
         })
         .await
-        .map_err(|_| "Whisper se interrumpió")?;
+        .map_err(|_| "Whisper se interrumpió".to_string())?;
+        app.state::<SessionEgress>().record_audio(&p.voice_provider, true);
+        if res.is_ok() {
+            app.state::<crate::telemetry::TelemetryState>()
+                .record_transcription_ms(&app, tx_started.elapsed().as_millis() as u64);
+        }
+        return res;
     }
     let config = voice_configuration(&p)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let value = speech_exchange(config, Some(audio), &p.language)?;
+    let app_handle = app.clone();
+    let provider_name = p.voice_provider.clone();
+    let fallback_local = p.fallback_local;
+    let language = p.language.clone();
+    let auto_punctuation = p.auto_punctuation;
+    let hw_acceleration = p.hw_acceleration;
+    let backup_audio = fallback_local.then(|| audio.clone());
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let sent_audio = audio;
+        let result = speech_exchange(&app_handle, config, Some(sent_audio), &language, auto_punctuation);
+        let value = result?;
         let text = value["text"].as_str().ok_or("Transcripción no válida")?;
         if text.is_empty() || text.chars().count() > 4096 {
             return Err("No se reconoció una petición válida.".into());
@@ -308,18 +455,61 @@ pub async fn transcribe_audio(
         Ok(text.to_string())
     })
     .await
-    .map_err(|_| "No se pudo transcribir la grabación.".to_string())?
+    .map_err(|_| "No se pudo transcribir la grabación.".to_string())?;
+    if res.is_ok() {
+        if let Some(mut unused) = backup_audio {
+            unused.zeroize();
+        }
+        app.state::<SessionEgress>().record_audio(&provider_name, voice_local);
+        app.state::<crate::telemetry::TelemetryState>()
+            .record_transcription_ms(&app, tx_started.elapsed().as_millis() as u64);
+        return res;
+    }
+    if let Some(mut fallback_bytes) = backup_audio {
+        let chosen = ["base", "tiny"]
+            .into_iter()
+            .find(|m| crate::whisper::ready(&app, m).is_ok());
+        if let Some(model) = chosen {
+            let app_fb = app.clone();
+            let lang_fb = p.language.clone();
+            let fb_res = tauri::async_runtime::spawn_blocking(move || {
+                crate::whisper::transcribe(
+                    &app_fb,
+                    model,
+                    &lang_fb,
+                    auto_punctuation,
+                    hw_acceleration,
+                    fallback_bytes,
+                )
+            })
+            .await
+            .map_err(|_| "Whisper local se interrumpió".to_string())?;
+            if fb_res.is_ok() {
+                app.state::<SessionEgress>()
+                    .record_audio("Whisper local (fallback)", true);
+                app.state::<crate::telemetry::TelemetryState>()
+                    .record_transcription_ms(&app, tx_started.elapsed().as_millis() as u64);
+                return fb_res;
+            }
+        } else {
+            fallback_bytes.zeroize();
+        }
+    }
+    res
 }
 
 #[tauri::command]
-pub async fn test_speech_connection(profile: Preferences) -> Result<Value, String> {
+pub async fn test_speech_connection(
+    app: tauri::AppHandle,
+    profile: Preferences,
+) -> Result<Value, String> {
     // The credentials panel sends a profile already pointing at the speech provider.
     let mut saved = profile.clone();
     saved.voice_provider = profile.provider;
     saved.voice_model = profile.model;
     saved.voice_endpoint = profile.endpoint;
     let config = voice_configuration(&saved)?;
-    tauri::async_runtime::spawn_blocking(move || speech_exchange(config, None, "es"))
+    tauri::async_runtime::spawn_blocking(move || speech_exchange(&app, config, None, "es", true))
         .await
         .map_err(|_| "No se pudo completar la prueba de voz.".to_string())?
 }
@@ -331,10 +521,10 @@ pub fn open_provider_portal(provider: String) -> Result<(), String> {
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     };
     // Only open a bundled HTTPS destination, never the user's configurable API endpoint.
-    let catalog: Value = serde_json::from_str(include_str!("../../src/providers.json"))
-        .map_err(|_| "Catálogo no disponible")?;
-    let url = catalog[&provider][1]
-        .as_str()
+    let providers = catalog()?;
+    let url = providers
+        .get(&provider)
+        .and_then(|meta| meta["portal_url"].as_str())
         .filter(|s| s.starts_with("https://"))
         .ok_or("Sin portal de credenciales")?;
     let result = unsafe {
@@ -444,6 +634,34 @@ fn catalog_worker(config: Value) -> Result<Vec<String>, String> {
     Ok(models)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_configuration_reports_missing_provider_model_and_key_for_voice_tab() {
+        let mut p = Preferences::default();
+        p.voice_provider.clear();
+        p.voice_model.clear();
+        let err = voice_configuration(&p).unwrap_err();
+        assert!(err.starts_with("NO_PROVIDER:"));
+        assert!(err.contains("Voz y audio"));
+
+        p.voice_provider = "OpenAI".into();
+        let err = voice_configuration(&p).unwrap_err();
+        assert!(err.starts_with("NO_MODEL:"));
+        assert!(err.contains("Voz y audio"));
+
+        p.voice_model = "whisper-test-nonexistent-key-check".into();
+        if read_key(&voice_profile(&p)).unwrap_or(None).is_none() {
+            let err = voice_configuration(&p).unwrap_err();
+            assert!(err.starts_with("NO_API_KEY:"));
+            assert!(err.contains("Voz y audio"));
+            assert!(!err.contains("Modelos"));
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn list_provider_models(
     window: tauri::WebviewWindow,
@@ -454,10 +672,10 @@ pub async fn list_provider_models(
         return Err("Consulta los modelos en Configuración.".into());
     }
     validate(&profile)?;
-    let catalog: Value = serde_json::from_str(include_str!("../../src/providers.json"))
-        .map_err(|_| "Catálogo no disponible")?;
-    let default = catalog[&profile.provider][0]
-        .as_str()
+    let providers = catalog()?;
+    let default = providers
+        .get(&profile.provider)
+        .and_then(|meta| meta["default_url"].as_str())
         .ok_or("Proveedor no compatible")?;
     if default.is_empty() && profile.endpoint.trim().is_empty() {
         return Err("Indica la URL del proveedor.".into());

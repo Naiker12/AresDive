@@ -1,12 +1,13 @@
 use tauri::{Manager, Runtime};
+use windows::core::HSTRING;
 use windows::Win32::{
     Foundation::HWND,
     UI::{
         Shell::{
-            Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-            NIM_MODIFY, NOTIFYICONDATAW,
+            ExtractIconW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_LARGE_ICON,
+            NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
         },
-        WindowsAndMessaging::{LoadIconW, IDI_APPLICATION},
+        WindowsAndMessaging::{DestroyIcon, LoadIconW, HICON, IDI_APPLICATION},
     },
 };
 static NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x41520000);
@@ -16,42 +17,65 @@ fn write_wide(dest: &mut [u16], text: &str) {
         *slot = c
     }
 }
-fn icon(hwnd: HWND) -> Result<NOTIFYICONDATAW, String> {
+fn load_brand_hicon() -> Result<(HICON, bool), String> {
+    if let Ok(exe) = std::env::current_exe() {
+        let exe_path = HSTRING::from(exe.as_os_str());
+        let extracted = unsafe { ExtractIconW(None, &exe_path, 0) };
+        // ExtractIconW returns > 1 as a valid HICON handle on success.
+        if extracted.0 as isize > 1 {
+            return Ok((extracted, true));
+        }
+    }
+    unsafe { LoadIconW(None, IDI_APPLICATION) }
+        .map(|h| (h, false))
+        .map_err(|_| "Icono no disponible".into())
+}
+
+fn icon(hwnd: HWND) -> Result<(NOTIFYICONDATAW, bool), String> {
     let mut data = NOTIFYICONDATAW::default();
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = hwnd;
     data.uID = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     data.uFlags = NIF_ICON | NIF_TIP;
-    data.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.map_err(|_| "Icono no disponible")?;
+    let (hicon, owned) = load_brand_hicon()?;
+    data.hIcon = hicon;
+    data.hBalloonIcon = hicon;
     write_wide(&mut data.szTip, "AresDive");
-    Ok(data)
+    Ok((data, owned))
 }
-pub fn show<R: Runtime>(app: &tauri::AppHandle<R>, text: &'static str) {
+pub fn show<R: Runtime>(app: &tauri::AppHandle<R>, text: &str) {
     let Some(window) = app.get_webview_window("command-bar") else {
         return;
     };
     let Ok(hwnd) = window.hwnd() else { return };
     let raw = hwnd.0 as isize;
+    let body = text.to_string();
     std::thread::spawn(move || {
-        let Ok(mut data) = icon(HWND(raw as *mut _)) else {
+        let Ok((mut data, owned_icon)) = icon(HWND(raw as *mut _)) else {
             return;
         };
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         }
         if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+            if owned_icon {
+                unsafe { let _ = DestroyIcon(data.hIcon); }
+            }
             return;
         }
         data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_INFO;
+        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
         write_wide(&mut data.szInfoTitle, "AresDive");
-        write_wide(&mut data.szInfo, text);
+        write_wide(&mut data.szInfo, &body);
         unsafe {
             let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
         }
         std::thread::sleep(std::time::Duration::from_secs(15));
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            if owned_icon {
+                let _ = DestroyIcon(data.hIcon);
+            }
         }
     });
 }
@@ -86,10 +110,13 @@ fn desktop_notification_registers_with_shell() {
             None,
         )
         .expect("ventana temporal");
-        let data = icon(hwnd).expect("icono");
+        let (data, owned) = icon(hwnd).expect("icono");
         let added = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
         if added {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+        if owned {
+            let _ = DestroyIcon(data.hIcon);
         }
         let _ = DestroyWindow(hwnd);
         assert!(added, "Windows no aceptó el icono de notificación");

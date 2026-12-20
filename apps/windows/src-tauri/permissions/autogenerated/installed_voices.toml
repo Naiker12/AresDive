@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-installed-voices"
+description = "Enables the installed_voices command without any pre-configured scope."
+commands.allow = ["installed_voices"]
+
+[[permission]]
+identifier = "deny-installed-voices"
+description = "Denies the installed_voices command without any pre-configured scope."
+commands.deny = ["installed_voices"]

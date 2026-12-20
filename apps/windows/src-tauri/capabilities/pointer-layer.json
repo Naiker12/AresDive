@@ -1,0 +1,8 @@
+{
+  "identifier": "pointer-layer",
+  "description": "Capa visual de cursor guía; sin foco y sin comandos de la aplicación",
+  "windows": ["pointer-layer"],
+  "permissions": [
+    "core:event:default"
+  ]
+}

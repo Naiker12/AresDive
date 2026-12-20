@@ -2,9 +2,11 @@
 
 ## Alcance
 
-El cliente Tauri se conecta al cerebro exclusivamente por loopback. El token queda en el proceso Rust y el servidor rechaza encabezados `Origin`. Las tareas comienzan en `dry-run`. `background` y `drive` requieren activación explícita, una ventana observada, identificadores del proceso y ventana, una época de observación y una confirmación separada para cada acción.
+El cliente Tauri arranca el cerebro como proceso hijo en un puerto efímero de `127.0.0.1` (`SO_EXCLUSIVEADDRUSE` en Windows) con un token aleatorio de al menos 32 bytes por sesión. El token nunca viaja por el cable: ambos lados completan un desafío-respuesta mutuo HMAC-SHA256 vinculado al rol (`brain` / `client`) antes de intercambiar `provider_config` o claves de API, y el servidor rechaza encabezados `Origin`. Las tareas comienzan en `dry-run`. `background` y `drive` requieren activación explícita, una ventana observada, identificadores del proceso y ventana, una época de observación y una confirmación separada para cada acción.
 
-El cerebro incluido usa un proveedor determinista para las pruebas. Las observaciones envían nombres y tipos de controles, nunca valores de campos. Los nombres pueden incluir información privada que la propia aplicación exponga. La captura usa `PrintWindow`, solo se inicia a petición, no se envía al cerebro y puede mostrar datos visibles que UIA no identifica como sensibles.
+Antes del primer envío a un proveedor remoto se exige consentimiento persistente por `(proveedor, endpoint)`, revocable desde Configuración → Privacidad. Las observaciones envían nombres saneados (con tope de longitud y enmascarado de correos, secuencias largas de dígitos y patrones de token) y tipos de controles, nunca valores de campos. El audio viaja como carga binaria cruda por IPC y sus buffers se sobrescriben con `zeroize` en Rust (y ceros en `bytearray` en Whisper local) tras su uso. Los modelos de Whisper descargados se verifican con manifiesto SHA-256 (`checksums.sha256`) antes de cada carga en modo offline. El historial local se cifra con DPAPI (`history.dpapi`) y se purga al iniciar y al guardar ajustes.
+
+Las capacidades de Tauri están declaradas en `build.rs` y separadas por ventana; las capas visuales (`overlay` y `pointer-layer`) no tienen permisos para invocar comandos de la aplicación. La CSP añade `object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` manteniendo `connect-src ipc: http://ipc.localhost`.
 
 ## Autorización de acciones
 
@@ -22,10 +24,11 @@ Observación, captura y cada operación UIA corren en un proceso hijo separado. 
 
 La captura rechaza ventanas con protección de visualización, árboles incompletos y controles de contraseña que UIA expone. Estas señales no reconocen todo dato privado visible. El overlay usa `WDA_EXCLUDEFROMCAPTURE` cuando Windows lo permite.
 
-Las pruebas limitan el cerebro a 40 líneas, 60 segundos y 32768 caracteres de salida. Una tercera repetición consecutiva detiene la tarea. El registro JSONL opcional omite el texto de las acciones y el contenido de pantalla. El registro append-only es una protección de aplicación y no impide alteraciones de otros procesos.
+El cerebro limita cada tarea a 40 líneas, 60 segundos, 32768 caracteres de salida y presupuesto de tokens por tarea y diario (`ARESDIVE_MAX_TASK_TOKENS` / `ARESDIVE_MAX_DAILY_TOKENS`). Una tercera repetición consecutiva detiene la tarea. El registro JSONL opcional omite el texto de las acciones y el contenido de pantalla. El registro append-only es una protección de aplicación y no impide alteraciones de otros procesos.
 
 ## Riesgos y trabajo pendiente
 
-La captura todavía usa `PrintWindow`; no hay redacción visual ni transmisión de imágenes al cerebro. El proveedor no resuelve tareas arbitrarias. La confirmación no determina por sí sola si un efecto es reversible o externo. El control real debe mantenerse opt-in.
-
-La suite de FixtureApp cubre las rutas nativas de UIA, captura, confirmaciones y el cerebro determinista. La validación manual completa desde los controles visibles de Tauri todavía debe completarse en una sesión de escritorio activa. La parada del entorno de automatización de escritorio interrumpió esa validación durante esta ejecución.
+- La captura usa `PrintWindow` con redacción local opcional (rostros/texto) y nunca se envía al cerebro, pero puede omitir contenido sensible visible.
+- El saneamiento de nombres de controles reduce exposición accidental, pero no reemplaza el consentimiento ni la aprobación por acción.
+- Un proceso malicioso con los mismos permisos de usuario puede inspeccionar memoria o variables de entorno.
+- Falta firma **Authenticode** / actualizador firmado (`bundle.active: false`) y verificación manual interactiva en múltiples escalas DPI (100/150/200 %) y distribuciones de teclado.

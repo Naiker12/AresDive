@@ -4,18 +4,21 @@ import asyncio
 import hmac
 import json
 import os
+import socket as pysocket
+import sys
 import time
 from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
-from .budget import BudgetExceeded, TaskBudget
+from .auth import accept_authenticated, token_valid
+from .budget import BudgetExceeded, TaskBudget, daily_tokens
 from .grammar import InvalidCommand, LineParser
 from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
                        Hello, State, Stop, TaskStart, adapter, envelope, new_id)
 from .provider import PlannerProvider
 from .real_provider import ProviderConfig, ProviderError, RealProvider
-from .speech import MAX_AUDIO_BYTES, speech_kwargs, test_audio, transcribe
+from .speech import MAX_AUDIO_BYTES, speech_kwargs, synthesize, test_audio, transcribe
 
 app = FastAPI(title='AresDive Brain', docs_url=None, redoc_url=None, openapi_url=None)
 # Optional injection point used by deterministic protocol tests. Production sessions
@@ -54,23 +57,16 @@ async def cancellable_stream(ws: WebSocket, stream):
         await iterator.aclose()
 
 
-def authorized(ws: WebSocket) -> bool:
-    token = os.environ.get('ARESDIVE_TOKEN', '')
-    return (ws.headers.get('origin') is None and bool(token)
-            and hmac.compare_digest(ws.headers.get('authorization', ''), 'Bearer ' + token))
-
-
 @app.websocket('/transcribe')
 @app.websocket('/speech-test')
 async def speech_request(ws: WebSocket):
-    if not authorized(ws):
-        await ws.close(code=1008)
+    if not await accept_authenticated(ws):
         return
-    await ws.accept()
     try:
         async with asyncio.timeout(35):
             payload = await ws.receive_json()
             language = payload.pop("language", "es")
+            auto_punctuation = bool(payload.pop("auto_punctuation", True))
             if language not in ("auto", "es", "en"):
                 raise ProviderError("Idioma de reconocimiento no válido.")
             config = ProviderConfig.model_validate(payload)
@@ -79,7 +75,8 @@ async def speech_request(ws: WebSocket):
             audio = test_audio() if testing else await ws.receive_bytes()
             if len(audio) > MAX_AUDIO_BYTES:
                 raise ProviderError('La grabación supera el límite de 2 MB.')
-            result = await transcribe(config, audio, allow_empty=testing, language=language)
+            extra = {} if auto_punctuation else {'auto_punctuation': False}
+            result = await transcribe(config, audio, allow_empty=testing, language=language, **extra)
             if testing:
                 result.pop('text', None)
             await ws.send_json(result)
@@ -98,12 +95,39 @@ async def speech_request(ws: WebSocket):
             pass
 
 
+@app.websocket('/tts')
+async def tts_request(ws: WebSocket):
+    if not await accept_authenticated(ws):
+        return
+    try:
+        async with asyncio.timeout(35):
+            payload = await ws.receive_json()
+            text = payload.pop('text', '')
+            voice = payload.pop('voice', '')
+            if not isinstance(text, str) or not isinstance(voice, str):
+                raise ProviderError('Solicitud TTS no válida.')
+            config = ProviderConfig.model_validate(payload)
+            audio = await synthesize(config, text, voice)
+            await ws.send_bytes(audio)
+    except ValidationError:
+        await ws.send_json({'ok': False, 'message': 'Configura proveedor, modelo y clave TTS en Voz y audio.'})
+    except ProviderError as exc:
+        await ws.send_json({'ok': False, 'message': str(exc)})
+    except TimeoutError:
+        await ws.send_json({'ok': False, 'message': 'Se agotó el plazo de síntesis de voz.'})
+    except WebSocketDisconnect:
+        return
+    finally:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass
+
+
 @app.websocket('/provider-test')
 async def provider_test(ws: WebSocket):
-    if not authorized(ws):
-        await ws.close(code=1008)
+    if not await accept_authenticated(ws):
         return
-    await ws.accept()
     try:
         async with asyncio.timeout(35):
             config = ProviderConfig.model_validate(await ws.receive_json())
@@ -150,11 +174,10 @@ async def error(ws: WebSocket, code: str, message: str) -> None:
 
 @app.websocket('/ws')
 async def socket(ws: WebSocket):
-    # The console client sends no Origin. Browser-origin requests are not needed.
-    if not authorized(ws):
-        await ws.close(code=1008)
+    # The console/native client sends no Origin. Mutual HMAC authenticates both sides
+    # before provider_config (containing API keys) is ever accepted.
+    if not await accept_authenticated(ws):
         return
-    await ws.accept()
     try:
         try:
             session_provider = provider
@@ -225,77 +248,130 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     app_ms = 0.0
     blocked = frozenset(a.strip().casefold() for a in os.environ.get('ARESDIVE_BLOCKED_APPS', '').split(',') if a.strip())
     selected = selected_provider or provider
-    stream = (selected.stream(task.text, tuple(task.observation), task.mode)
-              if isinstance(selected, RealProvider) else selected.stream(task.text, tuple(task.observation)))
-    async for chunk in cancellable_stream(ws, stream):
-        budget.add_chunk(chunk)
-        for line in parser.feed(chunk):
-            budget.add_step(line)
-            try:
-                action = normalize(line, task.target)
-            except InvalidCommand:
-                await error(ws, 'invalid_command', 'Provider produced an invalid command; discarded.')
-                continue
-            verdict = evaluate(action, task.text, blocked)
-            audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'evaluated')
-            if verdict.decision == Decision.DENY:
-                await error(ws, 'policy_denied', verdict.reason)
-                return
-            if verdict.decision == Decision.CONFIRM:
-                request = ConfirmRequest(**envelope(), task=task_id, action=action.line,
-                                         target=action.target, risk=verdict.risk.name,
-                                         reason=verdict.reason, timeout_s=20)
-                await send(ws, request)
+    current_observation = tuple(task.observation)
+    current_epoch = task.frame_epoch
+    max_turns = 6 if task.mode in {'background', 'drive'} else 1
+    for _turn in range(max_turns):
+        reobserved = False
+        stream = (selected.stream(task.text, current_observation, task.mode)
+                  if isinstance(selected, RealProvider) else selected.stream(task.text, current_observation))
+        async for chunk in cancellable_stream(ws, stream):
+            if isinstance(selected, RealProvider) and selected.last_usage:
+                budget.add_usage(
+                    selected.last_usage.get('prompt_tokens', 0),
+                    selected.last_usage.get('completion_tokens', 0),
+                    daily=daily_tokens,
+                )
+            budget.add_chunk(chunk)
+            for line in parser.feed(chunk):
+                budget.add_step(line)
                 try:
-                    reply = await asyncio.wait_for(receive(ws), timeout=request.timeout_s)
+                    action = normalize(line, task.target)
+                except InvalidCommand:
+                    await error(ws, 'invalid_command', 'Provider produced an invalid command; discarded.')
+                    continue
+                verdict = evaluate(action, task.text, blocked)
+                audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'evaluated')
+                if verdict.decision == Decision.DENY:
+                    await error(ws, 'policy_denied', verdict.reason)
+                    return
+                if verdict.decision == Decision.CONFIRM:
+                    request = ConfirmRequest(**envelope(), task=task_id, action=action.line,
+                                             target=action.target, risk=verdict.risk.name,
+                                             reason=verdict.reason, timeout_s=20)
+                    await send(ws, request)
+                    try:
+                        reply = await asyncio.wait_for(receive(ws), timeout=request.timeout_s)
+                    except asyncio.TimeoutError:
+                        audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'timeout')
+                        await error(ws, 'confirmation_timeout', 'Confirmation expired; action cancelled.')
+                        return
+                    if isinstance(reply, Stop):
+                        audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'stopped')
+                        await send(ws, State(**envelope(), state='idle', task=task_id))
+                        return
+                    accepted = isinstance(reply, ConfirmResponse) and reply.request_id == request.id and reply.accepted
+                    audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'accepted' if accepted else 'rejected')
+                    if not accepted:
+                        await error(ws, 'confirmation_denied', 'Confirmation rejected or invalid; action cancelled.')
+                        return
+                budget.check_time()
+                if inference_ms is None:
+                    inference_ms = elapsed(start)
+                cmd = Command(**envelope(), task=task_id, target=action.target, line=action.line, frame_epoch=current_epoch)
+                sent = time.perf_counter()
+                await send(ws, cmd)
+                dispatch_ms += elapsed(sent)
+                try:
+                    reply = await asyncio.wait_for(receive(ws), timeout=30)
                 except asyncio.TimeoutError:
-                    audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'timeout')
-                    await error(ws, 'confirmation_timeout', 'Confirmation expired; action cancelled.')
+                    await error(ws, 'client_timeout', 'Timed out waiting for command result.')
                     return
                 if isinstance(reply, Stop):
-                    audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'stopped')
                     await send(ws, State(**envelope(), state='idle', task=task_id))
                     return
-                accepted = isinstance(reply, ConfirmResponse) and reply.request_id == request.id and reply.accepted
-                audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'accepted' if accepted else 'rejected')
-                if not accepted:
-                    await error(ws, 'confirmation_denied', 'Confirmation rejected or invalid; action cancelled.')
+                if not isinstance(reply, CommandResult) or reply.cmd_id != cmd.id or not reply.ok:
+                    audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'failed')
+                    await error(ws, 'command_failed', 'Client rejected command or returned an unexpected result.')
                     return
-            budget.check_time()
-            if inference_ms is None:
-                inference_ms = elapsed(start)
-            cmd = Command(**envelope(), task=task_id, target=action.target, line=action.line, frame_epoch=task.frame_epoch)
-            sent = time.perf_counter()
-            await send(ws, cmd)
-            dispatch_ms += elapsed(sent)
-            try:
-                reply = await asyncio.wait_for(receive(ws), timeout=30)
-            except asyncio.TimeoutError:
-                await error(ws, 'client_timeout', 'Timed out waiting for command result.')
-                return
-            if isinstance(reply, Stop):
-                await send(ws, State(**envelope(), state='idle', task=task_id))
-                return
-            if not isinstance(reply, CommandResult) or reply.cmd_id != cmd.id or not reply.ok:
-                audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'failed')
-                await error(ws, 'command_failed', 'Client rejected command or returned an unexpected result.')
-                return
-            audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
-            app_ms += reply.app_response_ms or 0.0
-            if action.kind == 'done':
-                timings = {'observation': None, 'transport': None, 'inference_to_first_command': inference_ms,
-                           'dispatch': round(dispatch_ms, 2), 'app_response': round(app_ms, 2),
-                           'feedback': None, 'total': elapsed(start)}
-                await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings))
-                return
-    parser.finish()
+                audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
+                app_ms += reply.app_response_ms or 0.0
+                if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
+                    current_observation = tuple(reply.observation)
+                    current_epoch = reply.frame_epoch
+                    reobserved = True
+                    await send(ws, State(**envelope(), state='working', task=task_id))
+                if action.kind == 'done':
+                    if isinstance(selected, RealProvider) and selected.last_usage:
+                        budget.add_usage(
+                            selected.last_usage.get('prompt_tokens', 0),
+                            selected.last_usage.get('completion_tokens', 0),
+                            daily=daily_tokens,
+                        )
+                    timings = {'observation': None, 'transport': None, 'inference_to_first_command': inference_ms,
+                               'dispatch': round(dispatch_ms, 2), 'app_response': round(app_ms, 2),
+                               'feedback': None, 'total': elapsed(start)}
+                    await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
+                                         usage=budget.usage_snapshot(daily_tokens)))
+                    return
+        parser.finish()
+        if not reobserved:
+            break
     await error(ws, 'incomplete_task', 'Provider finished without a done command.')
 
 
+def _bind_loopback(port: int) -> pysocket.socket:
+    sock = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_STREAM)
+    if sys.platform == 'win32' and hasattr(pysocket, 'SO_EXCLUSIVEADDRUSE'):
+        sock.setsockopt(pysocket.SOL_SOCKET, pysocket.SO_EXCLUSIVEADDRUSE, 1)
+    sock.bind(('127.0.0.1', port))
+    sock.listen(16)
+    return sock
+
+
 def main() -> None:
+    import argparse
     import uvicorn
-    if not os.environ.get('ARESDIVE_TOKEN'):
-        raise SystemExit('Set ARESDIVE_TOKEN before starting the server.')
-    uvicorn.run(app, host='127.0.0.1', port=8765)
+    parser = argparse.ArgumentParser(description='AresDive local brain server')
+    parser.add_argument('--ephemeral', action='store_true', help='Bind to an OS-assigned loopback port')
+    parser.add_argument('--port', type=int, default=None, help='Explicit loopback port (default: 8765)')
+    args = parser.parse_args()
+    token = os.environ.get('ARESDIVE_TOKEN', '')
+    if not token_valid(token):
+        raise SystemExit('ARESDIVE_TOKEN must be set and at least 32 bytes long.')
+    port = 0 if args.ephemeral else (args.port if args.port is not None else int(os.environ.get('ARESDIVE_PORT', '8765')))
+    sock = _bind_loopback(port)
+    actual_port = sock.getsockname()[1]
+    print(f'ARESDIVE_READY {json.dumps({"port": actual_port})}', flush=True)
+    config = uvicorn.Config(app, log_level='warning')
+    server = uvicorn.Server(config)
+    try:
+        server.run(sockets=[sock])
+    finally:
+        sock.close()
+
+
+if __name__ == '__main__':
+    main()
 
 

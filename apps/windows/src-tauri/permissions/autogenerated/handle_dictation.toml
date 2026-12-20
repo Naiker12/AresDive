@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-handle-dictation"
+description = "Enables the handle_dictation command without any pre-configured scope."
+commands.allow = ["handle_dictation"]
+
+[[permission]]
+identifier = "deny-handle-dictation"
+description = "Denies the handle_dictation command without any pre-configured scope."
+commands.deny = ["handle_dictation"]

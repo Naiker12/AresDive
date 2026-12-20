@@ -68,6 +68,8 @@ def route(p):
     elif provider == 'Anthropic':
         headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
         query['limit'] = 100
+    elif provider == 'ElevenLabs':
+        headers = {'xi-api-key': key}
     elif provider == 'Google Gemini':
         headers = {'x-goog-api-key': key}
         query['pageSize'] = 100
@@ -105,6 +107,8 @@ def ids(page, provider):
                 yield row.get('name', '').split('models/')[-1]
             elif provider in ('Ollama','Cohere','Cloudflare Workers AI'):
                 yield row.get('name') or row.get('model')
+            elif provider == 'ElevenLabs':
+                yield row.get('model_id') or row.get('id') or row.get('name')
             else:
                 yield row.get('id') or row.get('name')
 

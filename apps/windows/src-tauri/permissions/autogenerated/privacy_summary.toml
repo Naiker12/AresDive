@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-privacy-summary"
+description = "Enables the privacy_summary command without any pre-configured scope."
+commands.allow = ["privacy_summary"]
+
+[[permission]]
+identifier = "deny-privacy-summary"
+description = "Denies the privacy_summary command without any pre-configured scope."
+commands.deny = ["privacy_summary"]

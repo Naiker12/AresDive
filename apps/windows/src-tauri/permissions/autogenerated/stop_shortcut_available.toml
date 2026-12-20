@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-shortcut-available"
+description = "Enables the stop_shortcut_available command without any pre-configured scope."
+commands.allow = ["stop_shortcut_available"]
+
+[[permission]]
+identifier = "deny-stop-shortcut-available"
+description = "Denies the stop_shortcut_available command without any pre-configured scope."
+commands.deny = ["stop_shortcut_available"]

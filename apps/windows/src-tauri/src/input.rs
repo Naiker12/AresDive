@@ -12,10 +12,88 @@ use windows::Win32::{
             VK_S, VK_SHIFT, VK_TAB, VK_UP, VK_V, VK_X, VK_Z,
         },
         WindowsAndMessaging::{
-            GetClientRect, GetForegroundWindow, GetWindowRect, SetCursorPos, SetForegroundWindow,
+            GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
+            SetForegroundWindow,
         },
     },
 };
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct P {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Fitts-like pointer travel duration in ms, bounded to `[160, 700]` (at speed_pct = 100).
+/// `speed_pct == 0` disables smooth motion (instant jump).
+pub fn duration_ms(dist: f64, speed_pct: u16) -> u64 {
+    if speed_pct == 0 {
+        return 0;
+    }
+    let base = (140.0 + 90.0 * (1.0 + dist.max(0.0) / 60.0).log2()).clamp(160.0, 700.0);
+    let scaled = base * (100.0 / f64::from(speed_pct.max(25)));
+    scaled.clamp(60.0, 700.0) as u64
+}
+
+fn ease_in_out(t: f64) -> f64 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Cubic Bézier curve with subtle deterministic curvature; starts at `a` and ends EXACT at `b`.
+pub fn path(a: P, b: P, step_ms: u64, speed_pct: u16) -> Vec<P> {
+    let dur = duration_ms(((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt(), speed_pct);
+    if dur == 0 {
+        return vec![b];
+    }
+    let d = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+    let n = (dur / step_ms.max(1)).max(2) as usize;
+    let (nx, ny) = if d > 0.0 {
+        (-(b.y - a.y) / d, (b.x - a.x) / d)
+    } else {
+        (0.0, 0.0)
+    };
+    let bend = (d * 0.12).min(60.0);
+    let c1 = P {
+        x: a.x + (b.x - a.x) * 0.3 + nx * bend,
+        y: a.y + (b.y - a.y) * 0.3 + ny * bend,
+    };
+    let c2 = P {
+        x: a.x + (b.x - a.x) * 0.7 + nx * bend * 0.5,
+        y: a.y + (b.y - a.y) * 0.7 + ny * bend * 0.5,
+    };
+    let mut pts: Vec<P> = (0..=n)
+        .map(|i| {
+            let t = ease_in_out(i as f64 / n as f64);
+            let u = 1.0 - t;
+            P {
+                x: u * u * u * a.x + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * b.x,
+                y: u * u * u * a.y + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * b.y,
+            }
+        })
+        .collect();
+    if let Some(last) = pts.last_mut() {
+        *last = b;
+    }
+    pts
+}
+
+fn move_along_path(points: &[P], step_ms: u64, cancelled: impl Fn() -> bool) -> Result<(), String> {
+    for pt in points {
+        if cancelled() {
+            return Err("Movimiento cancelado antes del clic.".into());
+        }
+        unsafe { SetCursorPos(pt.x.round() as i32, pt.y.round() as i32) }
+            .map_err(|_| "No se pudo mover el puntero.".to_string())?;
+        if points.len() > 1 {
+            std::thread::sleep(std::time::Duration::from_millis(step_ms));
+        }
+    }
+    Ok(())
+}
 
 fn keyboard(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT {
@@ -198,7 +276,31 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
     Err("Drive admite únicamente click, type y press permitidos.".into())
 }
 
+pub(crate) fn type_unicode_text(hwnd: HWND, text: &str) -> Result<(), String> {
+    if text.is_empty() || text.chars().count() > 4096 {
+        return Err("El texto debe contener entre 1 y 4096 caracteres.".into());
+    }
+    verify_foreground(hwnd)?;
+    let mut inputs = Vec::with_capacity(text.encode_utf16().count() * 2);
+    for unit in text.encode_utf16() {
+        inputs.push(unicode(unit, false));
+        inputs.push(unicode(unit, true));
+    }
+    send(&inputs)
+}
+
+#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn execute(hwnd_value: isize, line: &str) -> Result<(), String> {
+    execute_cancellable(hwnd_value, line, 0, || false)
+}
+
+pub(crate) fn execute_cancellable(
+    hwnd_value: isize,
+    line: &str,
+    pointer_speed_pct: u16,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
     let hwnd = HWND(hwnd_value as *mut std::ffi::c_void);
     validate_command(line)?;
     if unsafe { GetForegroundWindow() } != hwnd {
@@ -304,6 +406,29 @@ pub(crate) fn execute(hwnd_value: isize, line: &str) -> Result<(), String> {
             );
         }
         verify_foreground(hwnd)?;
+        if pointer_speed_pct > 0 {
+            let mut cur = POINT::default();
+            if unsafe { GetCursorPos(&mut cur) }.is_ok() {
+                let step_ms = 8u64;
+                let pts = path(
+                    P {
+                        x: cur.x as f64,
+                        y: cur.y as f64,
+                    },
+                    P {
+                        x: x as f64,
+                        y: y as f64,
+                    },
+                    step_ms,
+                    pointer_speed_pct,
+                );
+                move_along_path(&pts, step_ms, &cancelled)?;
+            }
+        }
+        if cancelled() {
+            return Err("Movimiento cancelado antes del clic.".into());
+        }
+        verify_foreground(hwnd)?;
         unsafe { SetCursorPos(x, y) }.map_err(|_| "No se pudo mover el puntero.".to_string())?;
         send(&[
             INPUT {
@@ -333,6 +458,23 @@ pub(crate) fn execute(hwnd_value: isize, line: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bezier_path_starts_at_origin_and_ends_exact_at_destination() {
+        let a = P { x: 100.0, y: 120.0 };
+        let b = P { x: 1000.0, y: 120.0 };
+        let pts = path(a, b, 8, 100);
+        assert!(pts.len() >= 10);
+        assert_eq!(pts[0], a);
+        assert_eq!(*pts.last().unwrap(), b);
+        for p in &pts {
+            assert!((p.y - 120.0).abs() <= 60.0 + 1e-6);
+        }
+        let d = duration_ms(900.0, 100);
+        assert!((160..=700).contains(&d));
+        assert_eq!(duration_ms(900.0, 0), 0);
+        assert_eq!(path(a, b, 8, 0), vec![b]);
+    }
 
     #[test]
     fn drive_keys_are_allowlisted() {

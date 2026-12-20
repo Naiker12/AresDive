@@ -64,6 +64,8 @@ pub(crate) enum WorkerRequest {
     Drive {
         target: Target,
         command: String,
+        #[serde(default)]
+        pointer_speed: u16,
     },
 }
 
@@ -203,9 +205,13 @@ pub(crate) fn handle_worker_request(request: WorkerRequest) -> Result<Option<Val
             execute(target, action, || false).map_err(str::to_string)?;
             Ok(None)
         }
-        WorkerRequest::Drive { target, command } => {
+        WorkerRequest::Drive {
+            target,
+            command,
+            pointer_speed,
+        } => {
             target.verify().map_err(str::to_string)?;
-            crate::input::execute(target.hwnd, &command)?;
+            crate::input::execute_cancellable(target.hwnd, &command, pointer_speed, || false)?;
             target.verify().map_err(str::to_string)?;
             Ok(None)
         }

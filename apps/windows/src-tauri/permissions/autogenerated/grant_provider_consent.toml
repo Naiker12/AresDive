@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-grant-provider-consent"
+description = "Enables the grant_provider_consent command without any pre-configured scope."
+commands.allow = ["grant_provider_consent"]
+
+[[permission]]
+identifier = "deny-grant-provider-consent"
+description = "Denies the grant_provider_consent command without any pre-configured scope."
+commands.deny = ["grant_provider_consent"]

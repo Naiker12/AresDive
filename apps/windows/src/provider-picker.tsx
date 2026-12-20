@@ -10,11 +10,22 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
-import catalog from "./providers.json";
+import catalog from "../../../packages/protocol/providers.json";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
-export const providers = Object.keys(catalog);
+import type { ProviderCapabilityMeta } from "./provider-autofill";
+
+export const providerCatalog = catalog as Record<string, ProviderCapabilityMeta>;
+export const providers = Object.keys(providerCatalog).filter(
+  (name) => providerCatalog[name]?.supports_text !== false,
+);
+export const voiceProviders = Object.keys(providerCatalog).filter(
+  (name) => providerCatalog[name]?.supports_voice === true,
+);
+export const ttsProviders = Object.keys(providerCatalog).filter(
+  (name) => providerCatalog[name]?.supports_tts === true,
+);
 export function ApiAddress({
   provider,
   value,
@@ -27,8 +38,10 @@ export function ApiAddress({
   id?: string;
 }) {
   const [error, setError] = useState(false);
-  const [automatic, url, label] =
-    catalog[provider as keyof typeof catalog] || [];
+  const meta = providerCatalog[provider];
+  const automatic = meta?.default_url ?? "";
+  const url = meta?.portal_url ?? "";
+  const label = meta?.portal_label ?? "";
   return (
     <div className="wide api-address">
       <label htmlFor={id}>URL de API</label>

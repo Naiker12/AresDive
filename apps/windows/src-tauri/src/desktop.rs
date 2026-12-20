@@ -238,3 +238,267 @@ fn desktop_model_name() {
         assert!(!local_name(name))
     }
 }
+
+static DUCKED_SESSIONS: std::sync::Mutex<Vec<(String, f32)>> = std::sync::Mutex::new(Vec::new());
+
+fn with_audio_sessions(
+    f: impl FnOnce(
+        &windows::Win32::Media::Audio::IAudioSessionEnumerator,
+        u32,
+    ) -> windows::core::Result<()>,
+) -> Result<(), String> {
+    use windows::Win32::{
+        Media::Audio::{
+            eMultimedia, eRender, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+        },
+        System::{
+            Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED},
+            Threading::GetCurrentProcessId,
+        },
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = init.is_ok();
+        let res = (|| -> windows::core::Result<()> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+            let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            f(&sessions, GetCurrentProcessId())
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        res.map_err(|e| format!("Audio de Windows: {e}"))
+    }
+}
+
+fn engage_audio_ducking() {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
+    let Ok(mut saved) = DUCKED_SESSIONS.lock() else {
+        return;
+    };
+    if !saved.is_empty() {
+        return;
+    }
+    let _ = with_audio_sessions(|sessions, self_pid| unsafe {
+        let count = sessions.GetCount()?;
+        for i in 0..count {
+            let Ok(ctrl) = sessions.GetSession(i) else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let Ok(pid) = ctrl2.GetProcessId() else {
+                continue;
+            };
+            if pid == 0 || pid == self_pid {
+                continue;
+            }
+            let Ok(id) = ctrl2.GetSessionInstanceIdentifier() else {
+                continue;
+            };
+            let id_str = id.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(id.0.cast()));
+            if id_str.is_empty() {
+                continue;
+            }
+            let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else {
+                continue;
+            };
+            let Ok(current) = vol.GetMasterVolume() else {
+                continue;
+            };
+            if current <= 0.05 {
+                continue;
+            }
+            let target = (current * 0.25).clamp(0.02, current);
+            if vol.SetMasterVolume(target, std::ptr::null()).is_ok() {
+                saved.push((id_str, current));
+            }
+        }
+        Ok(())
+    });
+}
+
+pub fn restore_audio_ducking() {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{IAudioSessionControl2, ISimpleAudioVolume};
+    let saved: Vec<(String, f32)> = match DUCKED_SESSIONS.lock() {
+        Ok(mut guard) => std::mem::take(&mut *guard),
+        Err(_) => return,
+    };
+    if saved.is_empty() {
+        return;
+    }
+    let _ = with_audio_sessions(|sessions, _| unsafe {
+        let count = sessions.GetCount()?;
+        for i in 0..count {
+            let Ok(ctrl) = sessions.GetSession(i) else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let Ok(id) = ctrl2.GetSessionInstanceIdentifier() else {
+                continue;
+            };
+            let id_str = id.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(id.0.cast()));
+            if let Some((_, original)) = saved.iter().find(|(s, _)| s == &id_str) {
+                if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                    let _ = vol.SetMasterVolume(*original, std::ptr::null());
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
+#[tauri::command]
+pub async fn set_audio_ducking(active: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if active {
+            engage_audio_ducking();
+        } else {
+            restore_audio_ducking();
+        }
+    })
+    .await
+    .map_err(|_| "No se pudo actualizar la atenuación de audio".into())
+}
+
+pub fn read_clipboard_text() -> Option<String> {
+    use windows::Win32::{
+        Foundation::HGLOBAL,
+        System::{
+            DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+            Memory::{GlobalLock, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+        },
+    };
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+        let result = (|| -> Option<String> {
+            let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+            let hglobal = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglobal) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let max_units = 8192usize;
+            let mut len = 0usize;
+            while len < max_units && *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(hglobal);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(4096).collect())
+            }
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+pub fn is_fullscreen_active() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    unsafe {
+        matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        )
+    }
+}
+
+#[tauri::command]
+pub fn open_app_link(kind: String) -> Result<(), String> {
+    use windows::{
+        core::{w, HSTRING, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let url = match kind.as_str() {
+        "docs" => "https://github.com/Naiker12/AresDive#readme",
+        "feedback" => "https://github.com/Naiker12/AresDive/issues",
+        _ => return Err("Enlace no permitido".into()),
+    };
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("No se pudo abrir el navegador".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_updates() -> Result<serde_json::Value, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let Ok(endpoint) = std::env::var("ARESDIVE_UPDATE_URL") else {
+        return Ok(serde_json::json!({
+            "checked": false,
+            "current": current,
+            "latest": null,
+            "message": format!("v{current} · Canal local (sin servidor de actualizaciones configurado)")
+        }));
+    };
+    let url = tauri::Url::parse(endpoint.trim()).map_err(|_| "URL de actualización no válida")?;
+    if url.scheme() != "https" {
+        return Err("El servidor de actualizaciones debe usar HTTPS".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|_| "No se pudo consultar actualizaciones")?;
+    let resp = client
+        .get(url)
+        .header("User-Agent", format!("AresDive/{current}"))
+        .send()
+        .await
+        .map_err(|_| "No se pudo contactar con el servidor de actualizaciones")?;
+    if !resp.status().is_success() {
+        return Err(format!("El servidor respondió {}", resp.status()));
+    }
+    let body = resp
+        .bytes()
+        .await
+        .map_err(|_| "Respuesta de actualizaciones no válida")?;
+    let json: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|_| "Respuesta de actualizaciones no válida")?;
+    let latest = json["tag_name"]
+        .as_str()
+        .or_else(|| json["version"].as_str())
+        .map(|s| s.trim_start_matches('v').to_string());
+    let up_to_date = latest.as_deref().map(|v| v == current);
+    Ok(serde_json::json!({
+        "checked": true,
+        "current": current,
+        "latest": latest,
+        "up_to_date": up_to_date,
+        "message": match (up_to_date, latest.as_deref()) {
+            (Some(true), _) => format!("Actualizado a la última versión (v{current})"),
+            (Some(false), Some(l)) => format!("Nueva versión disponible: v{l} (actual: v{current})"),
+            _ => format!("Versión actual: v{current}"),
+        }
+    }))
+}

@@ -31,7 +31,7 @@ export function ProviderCredentials({
     setHasKey(false);
     setChecking(true);
     let active = true;
-    if (!isTauri()) {
+    if (!isTauri() || !profile.provider.trim()) {
       setChecking(false);
       return;
     }
@@ -61,6 +61,9 @@ export function ProviderCredentials({
       if (active) publish({ scope, message, models, loading });
     };
     const { provider, endpoint, region, project } = profile;
+    if (!provider.trim()) {
+      return result("Selecciona un proveedor para continuar.");
+    }
     const typed = key.trim();
     if (
       [
@@ -223,22 +226,24 @@ export function ProviderCredentials({
           gcloud auth application-default login y configura proyecto y región.
         </FieldDescription>
       )}
-      <Button
-        type="button"
-        variant="outline"
-        disabled={!profile.model.trim() || !!key.trim() || busy || checking}
-        onClick={() => void test()}
-      >
-        {busy ? "Procesando…" : "Probar conexión"}
-      </Button>
-      <FieldDescription>Puede consumir cuota.</FieldDescription>
-      <p role="status" aria-live="polite">
-        {status ||
-          catalog.message ||
-          (hasKey
-            ? "Credencial disponible en Windows."
-            : "Sin clave guardada en Windows.")}
-      </p>
+      <div className="credentials-footer">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!profile.model.trim() || !!key.trim() || busy || checking}
+          onClick={() => void test()}
+        >
+          {busy ? "Procesando…" : "Probar conexión"}
+        </Button>
+        <p role="status" aria-live="polite">
+          {status ||
+            catalog.message ||
+            (hasKey
+              ? "Credencial disponible en Windows."
+              : "Sin clave guardada en Windows.")}{" "}
+          <span>· Puede consumir cuota.</span>
+        </p>
+      </div>
     </fieldset>
   );
 }

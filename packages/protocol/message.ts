@@ -20,6 +20,8 @@ export interface CommandResult {
   "ok": boolean;
   "error"?: string | null;
   "app_response_ms"?: number | null;
+  "frame_epoch"?: number | null;
+  "observation"?: Array<ObservedElement> | null;
 }
 
 export interface ConfirmRequest {
@@ -77,6 +79,7 @@ export interface State {
   "state": "idle" | "thinking" | "working" | "done" | "error";
   "task"?: string | null;
   "timings_ms"?: Record<string, number | null> | null;
+  "usage"?: Record<string, number> | null;
 }
 
 export interface Stop {

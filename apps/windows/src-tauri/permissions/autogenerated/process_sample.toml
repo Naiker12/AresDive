@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-process-sample"
+description = "Enables the process_sample command without any pre-configured scope."
+commands.allow = ["process_sample"]
+
+[[permission]]
+identifier = "deny-process-sample"
+description = "Denies the process_sample command without any pre-configured scope."
+commands.deny = ["process_sample"]

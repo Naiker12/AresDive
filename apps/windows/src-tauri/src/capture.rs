@@ -11,7 +11,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{GetWindowDisplayAffinity, GetWindowRect, GetWindowThreadProcessId},
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Preview {
     pub width: u32,
     pub height: u32,
@@ -152,4 +152,273 @@ unsafe fn capture_pixels(hwnd: HWND, width: i32, height: i32) -> Result<Vec<u8>,
         }
         Ok(rgb)
     }
+}
+
+/// Interactive Win32 region selector overlay (Esc cancels, mouse drag captures).
+/// Uses WDA_EXCLUDEFROMCAPTURE so the overlay itself never appears in the screenshot.
+pub fn capture_region_interactive(faces: bool, text: bool) -> Result<Option<Preview>, String> {
+    use windows::core::w;
+    use windows::Win32::{
+        Foundation::{COLORREF, HINSTANCE, LPARAM, LRESULT, POINT, WPARAM},
+        Graphics::Gdi::{
+            BitBlt, CreatePen, CreateSolidBrush, FillRect, GetStockObject, InvalidateRect,
+            Rectangle, HOLLOW_BRUSH, PS_SOLID, SRCCOPY,
+        },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+            GetSystemMetrics, LoadCursorW, PostQuitMessage, RegisterClassW, SetCursor,
+            SetLayeredWindowAttributes, SetWindowDisplayAffinity, ShowWindow, TranslateMessage,
+            IDC_CROSS, LWA_ALPHA, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN, SW_SHOW, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_KEYDOWN,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        },
+    };
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+
+    #[derive(Default)]
+    struct DragState {
+        dragging: bool,
+        start: POINT,
+        end: POINT,
+        done: bool,
+        cancelled: bool,
+    }
+    static DRAG: std::sync::Mutex<DragState> = std::sync::Mutex::new(DragState {
+        dragging: false,
+        start: POINT { x: 0, y: 0 },
+        end: POINT { x: 0, y: 0 },
+        done: false,
+        cancelled: false,
+    });
+
+    fn pt_from_lparam(lp: LPARAM) -> POINT {
+        POINT {
+            x: (lp.0 & 0xFFFF) as i16 as i32,
+            y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+        }
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_KEYDOWN => {
+                if wparam.0 == 27 {
+                    if let Ok(mut st) = DRAG.lock() {
+                        st.cancelled = true;
+                        st.done = true;
+                    }
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let p = pt_from_lparam(lparam);
+                if let Ok(mut st) = DRAG.lock() {
+                    st.dragging = true;
+                    st.start = p;
+                    st.end = p;
+                }
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                if let Ok(mut st) = DRAG.lock() {
+                    if st.dragging {
+                        st.end = pt_from_lparam(lparam);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                if let Ok(mut st) = DRAG.lock() {
+                    if st.dragging {
+                        st.dragging = false;
+                        st.end = pt_from_lparam(lparam);
+                        st.done = true;
+                    }
+                }
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let brush = CreateSolidBrush(COLORREF(0x00181210));
+                let _ = FillRect(hdc, &ps.rcPaint, brush);
+                let _ = DeleteObject(HGDIOBJ(brush.0));
+                if let Ok(st) = DRAG.lock() {
+                    if st.dragging {
+                        let x0 = st.start.x.min(st.end.x);
+                        let y0 = st.start.y.min(st.end.y);
+                        let x1 = st.start.x.max(st.end.x);
+                        let y1 = st.start.y.max(st.end.y);
+                        let pen = CreatePen(PS_SOLID, 2, COLORREF(0x004823ED));
+                        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+                        let hollow = GetStockObject(HOLLOW_BRUSH);
+                        let old_brush = SelectObject(hdc, hollow);
+                        let _ = Rectangle(hdc, x0, y0, x1, y1);
+                        SelectObject(hdc, old_brush);
+                        SelectObject(hdc, old_pen);
+                        let _ = DeleteObject(HGDIOBJ(pen.0));
+                    }
+                }
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    if let Ok(mut st) = DRAG.lock() {
+        *st = DragState::default();
+    }
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    if vw <= 0 || vh <= 0 {
+        return Err("No se pudo obtener el tamaño de pantalla.".into());
+    }
+    let selected = unsafe {
+        let class_name = w!("AresDiveRegionSelector");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: HINSTANCE::default(),
+            lpszClassName: class_name,
+            hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            class_name,
+            w!("AresDive · Seleccionar área"),
+            WS_POPUP,
+            vx,
+            vy,
+            vw,
+            vh,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| "No se pudo abrir el selector de área.")?;
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 110, LWA_ALPHA);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetCursor(Some(LoadCursorW(None, IDC_CROSS).unwrap_or_default()));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        DRAG.lock().ok().and_then(|st| {
+            if st.cancelled || !st.done {
+                return None;
+            }
+            let x0 = st.start.x.min(st.end.x);
+            let y0 = st.start.y.min(st.end.y);
+            let x1 = st.start.x.max(st.end.x);
+            let y1 = st.start.y.max(st.end.y);
+            let w = x1 - x0;
+            let h = y1 - y0;
+            (w >= 16 && h >= 16).then_some((vx + x0, vy + y0, w, h))
+        })
+    };
+    let Some((rx, ry, rw, rh)) = selected else {
+        return Ok(None);
+    };
+    let rw = rw.min(4096);
+    let rh = rh.min(4096);
+    let mut pixels = unsafe {
+        let dc = GetDC(None);
+        if dc.0.is_null() {
+            return Err("No se pudo iniciar la captura.".into());
+        }
+        let mem = CreateCompatibleDC(Some(dc));
+        if mem.0.is_null() {
+            ReleaseDC(None, dc);
+            return Err("No se pudo iniciar la captura.".into());
+        }
+        let bitmap = CreateCompatibleBitmap(dc, rw, rh);
+        if bitmap.0.is_null() {
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, dc);
+            return Err("No se pudo crear la imagen.".into());
+        }
+        let old = SelectObject(mem, HGDIOBJ(bitmap.0));
+        let ok = BitBlt(mem, 0, 0, rw, rh, Some(dc), rx, ry, SRCCOPY).is_ok();
+        SelectObject(mem, old);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: rw,
+            biHeight: -rh,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; rw as usize * rh as usize * 4];
+        let rows = if ok {
+            GetDIBits(
+                mem,
+                bitmap,
+                0,
+                rh as u32,
+                Some(bgra.as_mut_ptr().cast()),
+                &mut info,
+                DIB_RGB_COLORS,
+            )
+        } else {
+            0
+        };
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, dc);
+        if rows != rh {
+            return Err("No se pudo capturar el área seleccionada.".into());
+        }
+        let mut rgb = Vec::with_capacity(rw as usize * rh as usize * 3);
+        for pixel in bgra.chunks_exact(4) {
+            rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+        }
+        rgb
+    };
+    if faces || text {
+        crate::redact::apply(&mut pixels, rw as u32, rh as u32, faces, text)?;
+    }
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, rw as u32, rh as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|_| "No se pudo preparar la imagen.")?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|_| "No se pudo codificar la imagen.")?;
+    }
+    Ok(Some(Preview {
+        width: rw as u32,
+        height: rh as u32,
+        process_id: 0,
+        data_url: format!("data:image/png;base64,{}", STANDARD.encode(png)),
+    }))
 }

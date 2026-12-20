@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-install-ollama"
+description = "Enables the install_ollama command without any pre-configured scope."
+commands.allow = ["install_ollama"]
+
+[[permission]]
+identifier = "deny-install-ollama"
+description = "Denies the install_ollama command without any pre-configured scope."
+commands.deny = ["install_ollama"]

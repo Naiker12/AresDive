@@ -1,0 +1,30 @@
+{
+  "identifier": "command-bar",
+  "description": "Comandos de ejecución, confirmación y voz para la barra de comandos",
+  "windows": ["command-bar"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "allow-active-app-context",
+    "allow-command-bar-ready",
+    "allow-confirm-action",
+    "allow-grant-provider-consent",
+    "allow-handle-dictation",
+    "allow-hide-command-bar",
+    "allow-load-preferences",
+    "allow-report-mic-level",
+    "allow-report-phase",
+    "allow-resize-command-bar",
+    "allow-set-audio-ducking",
+    "allow-show-settings",
+    "allow-speak",
+    "allow-start-task",
+    "allow-stop-speech",
+    "allow-stop-task",
+    "allow-synthesize-speech",
+    "allow-toggle-pause",
+    "allow-toggle-settings",
+    "allow-transcribe-audio",
+    "allow-voice-ready"
+  ]
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-perf-streaming"
+description = "Enables the set_perf_streaming command without any pre-configured scope."
+commands.allow = ["set_perf_streaming"]
+
+[[permission]]
+identifier = "deny-set-perf-streaming"
+description = "Denies the set_perf_streaming command without any pre-configured scope."
+commands.deny = ["set_perf_streaming"]

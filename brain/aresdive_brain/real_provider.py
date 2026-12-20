@@ -12,22 +12,270 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from .protocol import ObservedElement
 
-# Explicit routing prevents a model name from changing the selected provider.
-ROUTES = {
-    'OpenAI': 'openai', 'Anthropic': 'anthropic', 'Google Gemini': 'gemini',
-    'OpenRouter': 'openrouter', 'Azure OpenAI': 'azure', 'Amazon Bedrock': 'bedrock',
-    'Google Vertex AI': 'vertex_ai', 'DeepSeek': 'deepseek', 'Mistral': 'mistral',
-    'Cohere': 'cohere_chat', 'Groq': 'groq', 'Together AI': 'together_ai',
-    'Fireworks AI': 'fireworks_ai', 'Perplexity': 'perplexity', 'xAI': 'xai',
-    'Cerebras': 'cerebras', 'SambaNova': 'sambanova', 'Hugging Face': 'huggingface',
-    'Replicate': 'replicate', 'NVIDIA NIM': 'nvidia_nim',
-    'Cloudflare Workers AI': 'cloudflare', 'Ollama': 'ollama_chat',
-    'LM Studio': 'openai', 'vLLM': 'openai', 'llama.cpp': 'openai',
-    'API compatible personalizada': 'openai',
+# Single source of truth for provider routing, metadata, and UI catalog.
+# Adding a new provider only requires adding an entry here and re-running
+# `python tools/generate_protocol.py`.
+PROVIDER_CATALOG: dict[str, dict] = {
+    'OpenAI': {
+        'route': 'openai',
+        'default_url': 'https://api.openai.com/v1',
+        'portal_url': 'https://platform.openai.com/api-keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_text': True,
+        'supports_voice': True,
+        'supports_tts': True,
+    },
+    'Anthropic': {
+        'route': 'anthropic',
+        'default_url': 'https://api.anthropic.com',
+        'portal_url': 'https://console.anthropic.com/settings/keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Google Gemini': {
+        'route': 'gemini',
+        'default_url': 'https://generativelanguage.googleapis.com',
+        'portal_url': 'https://aistudio.google.com/apikey',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'OpenRouter': {
+        'route': 'openrouter',
+        'default_url': 'https://openrouter.ai/api/v1',
+        'portal_url': 'https://openrouter.ai/settings/keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Azure OpenAI': {
+        'route': 'azure',
+        'default_url': '',
+        'portal_url': 'https://portal.azure.com/',
+        'portal_label': 'Ir al recurso',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Amazon Bedrock': {
+        'route': 'bedrock',
+        'default_url': 'Automática por región',
+        'portal_url': 'https://console.aws.amazon.com/iam/home#/security_credentials',
+        'portal_label': 'Credenciales AWS',
+        'local': False,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'Google Vertex AI': {
+        'route': 'vertex_ai',
+        'default_url': 'Automática por proyecto',
+        'portal_url': 'https://cloud.google.com/docs/authentication/provide-credentials-adc',
+        'portal_label': 'Configurar ADC',
+        'local': False,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'DeepSeek': {
+        'route': 'deepseek',
+        'default_url': 'https://api.deepseek.com',
+        'portal_url': 'https://platform.deepseek.com/api_keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Mistral': {
+        'route': 'mistral',
+        'default_url': 'https://api.mistral.ai/v1',
+        'portal_url': 'https://console.mistral.ai/api-keys/',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Cohere': {
+        'route': 'cohere_chat',
+        'default_url': 'https://api.cohere.com',
+        'portal_url': 'https://dashboard.cohere.com/api-keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Groq': {
+        'route': 'groq',
+        'default_url': 'https://api.groq.com/openai/v1',
+        'portal_url': 'https://console.groq.com/keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': True,
+    },
+    'Together AI': {
+        'route': 'together_ai',
+        'default_url': 'https://api.together.ai/v1',
+        'portal_url': 'https://api.together.ai/settings/api-keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Fireworks AI': {
+        'route': 'fireworks_ai',
+        'default_url': 'https://api.fireworks.ai/inference/v1',
+        'portal_url': 'https://fireworks.ai/account/api-keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Perplexity': {
+        'route': 'perplexity',
+        'default_url': 'https://api.perplexity.ai',
+        'portal_url': 'https://www.perplexity.ai/account/api/keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'xAI': {
+        'route': 'xai',
+        'default_url': 'https://api.x.ai/v1',
+        'portal_url': 'https://console.x.ai/',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Cerebras': {
+        'route': 'cerebras',
+        'default_url': 'https://api.cerebras.ai/v1',
+        'portal_url': 'https://cloud.cerebras.ai/platform/api-keys',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'SambaNova': {
+        'route': 'sambanova',
+        'default_url': 'https://api.sambanova.ai/v1',
+        'portal_url': 'https://cloud.sambanova.ai/apis',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Hugging Face': {
+        'route': 'huggingface',
+        'default_url': 'https://router.huggingface.co',
+        'portal_url': 'https://huggingface.co/settings/tokens',
+        'portal_label': 'Crear token',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Replicate': {
+        'route': 'replicate',
+        'default_url': 'https://api.replicate.com/v1',
+        'portal_url': 'https://replicate.com/account/api-tokens',
+        'portal_label': 'Crear token',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'NVIDIA NIM': {
+        'route': 'nvidia_nim',
+        'default_url': 'https://integrate.api.nvidia.com/v1',
+        'portal_url': 'https://build.nvidia.com/',
+        'portal_label': '',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Cloudflare Workers AI': {
+        'route': 'cloudflare',
+        'default_url': '',
+        'portal_url': 'https://dash.cloudflare.com/profile/api-tokens',
+        'portal_label': 'Crear token',
+        'local': False,
+        'external_auth': False,
+        'supports_voice': False,
+    },
+    'Ollama': {
+        'route': 'ollama_chat',
+        'default_url': 'http://127.0.0.1:11434',
+        'portal_url': 'https://docs.ollama.com/api/authentication',
+        'portal_label': 'Acceso local',
+        'local': True,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'LM Studio': {
+        'route': 'openai',
+        'default_url': 'http://127.0.0.1:1234/v1',
+        'portal_url': 'https://lmstudio.ai/docs/developer/core/authentication',
+        'portal_label': 'Acceso local',
+        'local': True,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'vLLM': {
+        'route': 'openai',
+        'default_url': 'http://127.0.0.1:8000/v1',
+        'portal_url': 'https://docs.vllm.ai/en/latest/serving/openai_compatible_server/',
+        'portal_label': 'Acceso local',
+        'local': True,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'llama.cpp': {
+        'route': 'openai',
+        'default_url': 'http://127.0.0.1:8080/v1',
+        'portal_url': 'https://github.com/ggml-org/llama.cpp/tree/master/tools/server',
+        'portal_label': 'Acceso local',
+        'local': True,
+        'external_auth': True,
+        'supports_voice': False,
+    },
+    'ElevenLabs': {
+        'route': 'elevenlabs',
+        'default_url': 'https://api.elevenlabs.io/v1',
+        'portal_url': 'https://elevenlabs.io/app/settings/api-keys',
+        'portal_label': 'Clave de ElevenLabs',
+        'local': False,
+        'external_auth': False,
+        'supports_text': False,
+        'supports_voice': True,
+        'supports_tts': True,
+    },
+    'API compatible personalizada': {
+        'route': 'openai',
+        'default_url': '',
+        'portal_url': '',
+        'portal_label': '',
+        'local': False,
+        'external_auth': True,
+        'supports_text': True,
+        'supports_voice': True,
+        'supports_tts': False,
+    },
 }
-LOCAL = {'Ollama', 'LM Studio', 'vLLM', 'llama.cpp'}
-DEFAULT_URLS = {'Ollama': 'http://127.0.0.1:11434', 'LM Studio': 'http://127.0.0.1:1234/v1',
-                'vLLM': 'http://127.0.0.1:8000/v1', 'llama.cpp': 'http://127.0.0.1:8080/v1'}
+
+# Ensure every entry explicitly declares text/voice/tts capabilities for Rust & UI.
+for _meta in PROVIDER_CATALOG.values():
+    _meta.setdefault('supports_text', True)
+    _meta.setdefault('supports_voice', False)
+    _meta.setdefault('supports_tts', False)
+
+ROUTES = {name: meta['route'] for name, meta in PROVIDER_CATALOG.items()}
+LOCAL = {name for name, meta in PROVIDER_CATALOG.items() if meta['local']}
+DEFAULT_URLS = {name: meta['default_url'] for name, meta in PROVIDER_CATALOG.items() if meta['local']}
 
 
 class ProviderError(Exception):
@@ -118,9 +366,12 @@ Termina siempre con done "resumen" y un salto de línea.'''
 class RealProvider:
     def __init__(self, config: ProviderConfig):
         self.config = config
+        self.last_usage: dict[str, int] | None = None
 
     def kwargs(self) -> dict:
         c = self.config
+        if not PROVIDER_CATALOG[c.provider].get('supports_text', True):
+            raise ProviderError('Este proveedor es solo de voz/audio. Elige otro proveedor para tareas.')
         route = ROUTES[c.provider]
         args = {'model': f'{route}/{c.model.strip()}', 'timeout': 30, 'num_retries': 0,
                 'no_log': True, 'drop_params': True}
@@ -168,15 +419,28 @@ class RealProvider:
             raise ProviderError(safe_error(exc)) from None
 
     async def stream(self, text: str, observation: tuple[ObservedElement, ...], mode: str = 'dry-run') -> AsyncIterator[str]:
+        self.last_usage = None
         response = None
         try:
             response = await sdk().acompletion(
-                **self.kwargs(), stream=True, max_tokens=2048,
+                **self.kwargs(), stream=True, stream_options={'include_usage': True}, max_tokens=2048,
                 messages=[{'role': 'system', 'content': SYSTEM_PROMPT},
                           {'role': 'user', 'content': json.dumps({'request': text, 'mode': mode,
                             'untrusted_observation': [e.model_dump() for e in observation]}, ensure_ascii=False)}])
             last = ''
             async for part in response:
+                usage = getattr(part, 'usage', None)
+                if usage is not None:
+                    prompt_t = getattr(usage, 'prompt_tokens', None)
+                    completion_t = getattr(usage, 'completion_tokens', None)
+                    if prompt_t is None and isinstance(usage, dict):
+                        prompt_t = usage.get('prompt_tokens')
+                        completion_t = usage.get('completion_tokens')
+                    if isinstance(prompt_t, int) or isinstance(completion_t, int):
+                        self.last_usage = {
+                            'prompt_tokens': int(prompt_t or 0),
+                            'completion_tokens': int(completion_t or 0),
+                        }
                 if part.choices:
                     content = part.choices[0].delta.content
                     if content:

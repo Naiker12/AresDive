@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-command-bar-ready"
+description = "Enables the command_bar_ready command without any pre-configured scope."
+commands.allow = ["command_bar_ready"]
+
+[[permission]]
+identifier = "deny-command-bar-ready"
+description = "Denies the command_bar_ready command without any pre-configured scope."
+commands.deny = ["command_bar_ready"]

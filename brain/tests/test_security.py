@@ -6,6 +6,7 @@ from starlette.websockets import WebSocketDisconnect
 from aresdive_brain.budget import BudgetExceeded, TaskBudget
 from aresdive_brain.policy import Action, Decision, Risk, evaluate, normalize
 from aresdive_brain.protocol import ConfirmResponse, Hello, Target, TaskStart, envelope
+from auth_helper import TEST_TOKEN, handshake
 from aresdive_brain.server import app
 
 
@@ -39,9 +40,28 @@ def test_task_budget_limits():
         TaskBudget(max_seconds=0).check_time()
 
 
+def test_token_budget_enforces_task_and_daily_limits():
+    from aresdive_brain.budget import DailyTokenBudget
+    daily = DailyTokenBudget(max_daily_tokens=150)
+    b1 = TaskBudget(max_tokens=100)
+    b1.add_usage(40, 30, daily=daily)
+    assert b1.usage_snapshot(daily) == {
+        'prompt_tokens': 40,
+        'completion_tokens': 30,
+        'total_tokens': 70,
+        'daily_tokens': 70,
+    }
+    with pytest.raises(BudgetExceeded, match='token_limit'):
+        b1.add_usage(80, 40, daily=daily)
+    b2 = TaskBudget(max_tokens=200)
+    with pytest.raises(BudgetExceeded, match='daily_token_limit'):
+        b2.add_usage(60, 40, daily=daily)
+
+
 def connect_task(client):
-    ws = client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'})
+    ws = client.websocket_connect('/ws')
     connection = ws.__enter__()
+    handshake(connection)
     connection.send_json(Hello(**envelope()).model_dump())
     assert connection.receive_json()['state'] == 'idle'
     connection.send_json(TaskStart(**envelope(), text='leer página', target=Target(device='local-win')).model_dump())
@@ -57,7 +77,7 @@ def test_injection_cannot_dispatch_without_matching_approval(monkeypatch, answer
             # Represents a hostile page inducing an unrelated navigation.
             yield 'open "https://evil.test/steal"\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         context, ws = connect_task(client)
         try:
@@ -80,7 +100,7 @@ def test_program_denied_before_dispatch(monkeypatch):
         async def stream(self, text, observation):
             yield 'run_program dangerous\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         context, ws = connect_task(client)
         try:
@@ -90,10 +110,10 @@ def test_program_denied_before_dispatch(monkeypatch):
 
 
 def test_browser_origin_rejected(monkeypatch):
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         with pytest.raises(WebSocketDisconnect):
-            with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token', 'Origin': 'https://evil.test'}):
+            with client.websocket_connect('/ws', headers={'Origin': 'https://evil.test'}):
                 pass
 
 
@@ -113,7 +133,7 @@ def test_repeated_commands_stop_task_before_third_dispatch(monkeypatch):
         async def stream(self, text, observation):
             yield 'note "loop"\nnote "loop"\nnote "loop"\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         context, ws = connect_task(client)
         try:
@@ -135,7 +155,7 @@ def test_stalled_provider_hits_task_timeout(monkeypatch):
             yield 'done "x"\n'
     monkeypatch.setattr(server, 'provider', Provider())
     monkeypatch.setattr(server, 'TaskBudget', lambda: TaskBudget(max_seconds=0.05))
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         context, ws = connect_task(client)
         try:
@@ -156,7 +176,7 @@ def test_confirmation_timeout_cancels_action(monkeypatch):
         return ConfirmRequest(**kwargs)
     monkeypatch.setattr(server, 'provider', Provider())
     monkeypatch.setattr(server, 'ConfirmRequest', short_confirmation)
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
         context, ws = connect_task(client)
         try:
@@ -172,7 +192,7 @@ def test_audit_failure_stops_before_dispatch(monkeypatch, tmp_path):
         async def stream(self, text, observation):
             yield 'click 1 2\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     monkeypatch.setenv('ARESDIVE_AUDIT_PATH', str(tmp_path / 'missing' / 'audit.jsonl'))
     with TestClient(app) as client:
         context, ws = connect_task(client)
@@ -191,10 +211,11 @@ def test_command_preserves_task_target_and_epoch(monkeypatch):
             yield 'done "terminado"\n'
 
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     target = Target(device='local-win', app='fixture.exe', window='window-42')
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope()).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             ws.send_json(TaskStart(**envelope(), text='prueba', target=target, frame_epoch=42).model_dump())
@@ -218,9 +239,10 @@ def test_background_requires_bound_target_and_declared_capability(monkeypatch):
         TaskStart(**envelope(), text='prueba', mode='background', target=Target(device='local-win'))
     with pytest.raises(ValidationError):
         TaskStart(**envelope(), text='prueba', mode='background', target=Target(device='local-win', app='fixture', window='window'), frame_epoch=0)
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope(), capabilities=['dry-run']).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             ws.send_json(TaskStart(**envelope(), text='prueba', mode='background', target=Target(device='local-win', app='fixture', window='window'), frame_epoch=1).model_dump())
@@ -234,9 +256,10 @@ def test_drive_requires_a_bound_target_epoch_and_declared_capability(monkeypatch
         TaskStart(**envelope(), text='drive', mode='drive', target=Target(device='local-win'))
     with pytest.raises(ValidationError):
         TaskStart(**envelope(), text='drive', mode='drive', target=target, frame_epoch=0)
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope(), capabilities=['dry-run', 'background']).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             ws.send_json(TaskStart(**envelope(), text='drive', mode='drive', target=target, frame_epoch=1).model_dump())
@@ -256,9 +279,10 @@ def test_background_denied_action_is_not_dispatched(monkeypatch):
         async def stream(self, text, observation):
             yield 'press #2\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope(), capabilities=['background']).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             ws.send_json(TaskStart(**envelope(), text='guardar prueba', mode='background', target=Target(device='local-win', app='fixture', window='window'), frame_epoch=1).model_dump())
@@ -279,14 +303,15 @@ def test_observation_reaches_provider_and_requires_unique_ids(monkeypatch):
             observed.extend(observation)
             yield 'done "listo"\n'
     monkeypatch.setattr(server, 'provider', Provider())
-    monkeypatch.setenv('ARESDIVE_TOKEN', 'test-token')
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
     elements = [ObservedElement(id=3, name='Nombre', control_type=50004)]
     with pytest.raises(ValidationError):
         TaskStart(**envelope(), text='prueba', target=Target(device='local-win'), frame_epoch=1, observation=elements * 2)
     with pytest.raises(ValidationError):
         TaskStart(**envelope(), text='prueba', target=Target(device='local-win'), observation=elements)
     with TestClient(app) as client:
-        with client.websocket_connect('/ws', headers={'Authorization': 'Bearer test-token'}) as ws:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
             ws.send_json(Hello(**envelope()).model_dump())
             assert ws.receive_json()['state'] == 'idle'
             ws.send_json(TaskStart(**envelope(), text='prueba', target=Target(device='local-win'), frame_epoch=1, observation=elements).model_dump())
@@ -295,3 +320,68 @@ def test_observation_reaches_provider_and_requires_unique_ids(monkeypatch):
             ws.send_json(CommandResult(**envelope(), cmd_id=command['id'], ok=True).model_dump())
             assert ws.receive_json()['state'] == 'done'
     assert observed == elements
+
+
+def test_multistep_reobservation_updates_epoch_and_elements(monkeypatch):
+    import aresdive_brain.server as server
+    from aresdive_brain.protocol import CommandResult, ObservedElement
+
+    seen_epochs = []
+    seen_observations = []
+
+    class MultiStepProvider:
+        def __init__(self):
+            self.turn = 0
+
+        async def stream(self, text, observation):
+            seen_observations.append(observation)
+            self.turn += 1
+            if self.turn == 1:
+                yield 'say "paso 1"\n'
+            else:
+                yield 'done "listo"\n'
+
+    monkeypatch.setattr(server, 'provider', MultiStepProvider())
+    monkeypatch.setenv('ARESDIVE_TOKEN', TEST_TOKEN)
+    target = Target(device='local-win', app='app.exe', window='1:2')
+    initial_el = [ObservedElement(id=1, name='Abrir', control_type=50000)]
+    updated_el = [ObservedElement(id=2, name='Guardar', control_type=50000)]
+
+    with TestClient(app) as client:
+        with client.websocket_connect('/ws') as ws:
+            handshake(ws)
+            ws.send_json(Hello(**envelope(), capabilities=['dry-run', 'background']).model_dump())
+            assert ws.receive_json()['state'] == 'idle'
+            ws.send_json(
+                TaskStart(
+                    **envelope(),
+                    text='hazlo',
+                    mode='background',
+                    target=target,
+                    frame_epoch=1,
+                    observation=initial_el,
+                ).model_dump()
+            )
+            assert ws.receive_json()['state'] == 'thinking'
+            cmd1 = ws.receive_json()
+            assert cmd1['type'] == 'command'
+            seen_epochs.append(cmd1['frame_epoch'])
+            ws.send_json(
+                CommandResult(
+                    **envelope(),
+                    cmd_id=cmd1['id'],
+                    ok=True,
+                    frame_epoch=2,
+                    observation=updated_el,
+                ).model_dump()
+            )
+            assert ws.receive_json()['state'] == 'working'
+            cmd2 = ws.receive_json()
+            assert cmd2['type'] == 'command'
+            seen_epochs.append(cmd2['frame_epoch'])
+            ws.send_json(CommandResult(**envelope(), cmd_id=cmd2['id'], ok=True).model_dump())
+            assert ws.receive_json()['state'] == 'done'
+
+    assert seen_epochs == [1, 2]
+    assert seen_observations[0] == tuple(initial_el)
+    assert seen_observations[1] == tuple(updated_el)

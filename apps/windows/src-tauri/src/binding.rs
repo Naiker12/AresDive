@@ -18,16 +18,17 @@ pub(crate) fn execute_approved(
     command: &Value,
     approval: &mut Option<Value>,
     drive_mode: bool,
+    pointer_speed: u16,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), &'static str> {
     if cancelled() {
         return Err("Tarea detenida.");
     }
-    let accepted = approval.take().ok_or("Falta aprobaciÃƒÂ³n.")?;
+    let accepted = approval.take().ok_or("Falta aprobación.")?;
     let line = command
         .get("line")
         .and_then(Value::as_str)
-        .ok_or("Comando invÃƒÂ¡lido.")?;
+        .ok_or("Comando inválido.")?;
     let target = command.get("target").ok_or("Falta destino.")?;
     if command.get("task").and_then(Value::as_str) != Some(snapshot.task.as_str())
         || command.get("frame_epoch").and_then(Value::as_u64) != Some(snapshot.epoch)
@@ -38,19 +39,20 @@ pub(crate) fn execute_approved(
         || accepted.get("target") != Some(target)
         || accepted.get("action").and_then(Value::as_str) != Some(line)
     {
-        return Err("La aprobaciÃƒÂ³n, el destino o la observaciÃƒÂ³n no coinciden.");
+        return Err("La aprobación, el destino o la observación no coinciden.");
     }
     if drive_mode {
         if !matches!(
             line.split_whitespace().next(),
             Some("click" | "type" | "press")
         ) {
-            return Err("AcciÃƒÂ³n no admitida en Drive.");
+            return Err("Acción no admitida en Drive.");
         }
         #[cfg(test)]
         return executor::handle_worker_request(WorkerRequest::Drive {
             target: snapshot.target,
             command: line.to_string(),
+            pointer_speed,
         })
         .map(|_| ())
         .map_err(|_| {
@@ -61,6 +63,7 @@ pub(crate) fn execute_approved(
             WorkerRequest::Drive {
                 target: snapshot.target,
                 command: line.to_string(),
+                pointer_speed,
             },
             cancelled,
         )
@@ -69,25 +72,25 @@ pub(crate) fn execute_approved(
             "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada."
         });
     }
-    let (verb, arguments) = line.split_once(' ').ok_or("Comando invÃƒÂ¡lido.")?;
+    let (verb, arguments) = line.split_once(' ').ok_or("Comando inválido.")?;
     let (reference, action) = if verb == "type" {
         let (reference, encoded) = arguments.split_once(' ').ok_or("Falta texto.")?;
-        let decoded: String = serde_json::from_str(encoded).map_err(|_| "Texto invÃƒÂ¡lido.")?;
+        let decoded: String = serde_json::from_str(encoded).map_err(|_| "Texto inválido.")?;
         (reference, Some(decoded))
     } else if verb == "press" {
         (arguments, None)
     } else {
-        return Err("AcciÃƒÂ³n no admitida.");
+        return Err("Acción no admitida.");
     };
     let index: u32 = reference
         .strip_prefix('#')
         .ok_or("Control no vinculado.")?
         .parse()
-        .map_err(|_| "Control invÃƒÂ¡lido.")?;
+        .map_err(|_| "Control inválido.")?;
     let id = snapshot
         .elements
         .get(&index)
-        .ok_or("Control fuera de la observaciÃƒÂ³n.")?;
+        .ok_or("Control fuera de la observación.")?;
     if cancelled() {
         return Err("Tarea detenida.");
     }

@@ -132,16 +132,16 @@
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
-  padding: 0 14px;
+  padding: 6px 16px 14px;
 }
 .group-pane {
-  padding: 5px 0 5px 22px;
+  padding: 12px 0 12px 24px;
 }
 .group-pane + .group-pane {
   border-top: 1px solid var(--border);
 }
 .group-pane h2 {
-  margin: 0 0 5px -22px;
+  margin: 0 0 10px -24px;
   font-weight: 600;
   font-size: 12.5px;
 }
@@ -151,10 +151,10 @@
   stroke-width: 1.6;
 }
 .group-pane [data-slot="field-group"] {
-  gap: 5px;
+  gap: 9px;
 }
 .group-pane [data-slot="field"] {
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 .group-pane [data-slot="field-label"],
@@ -182,8 +182,8 @@
   min-width: 0;
 }
 .settings-window :is([data-slot="button"], input, [data-slot="input-group"]) {
-  height: 26px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 10px;
   max-width: 100%;
 }
 .settings-window
@@ -245,28 +245,53 @@
   grid-column: 1/-1;
 }
 .credentials {
-  flex-wrap: wrap;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .credentials [data-slot="field"] {
   width: 100%;
-  grid-template-columns: 80px minmax(0, 1fr) auto;
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+}
+.credentials .actions {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
   gap: 8px;
+  margin: 0;
+}
+.credentials .credentials-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.credentials > [data-slot="button"] {
+  align-self: flex-start;
 }
 .credentials [role="status"] {
   flex: 1;
-  min-width: 125px;
-}
-.credentials .actions {
-  grid-column: 3;
-  grid-row: 1;
-  margin: 0;
+  min-width: 120px;
 }
 .option-row {
   justify-content: space-between;
-  min-height: 27px;
+  min-height: 30px;
+  gap: 12px;
   overflow-wrap: anywhere;
+}
+.option-row > select {
+  min-width: 210px;
+  max-width: 60%;
 }
 .option-row > :last-child {
   max-width: 65%;
@@ -384,11 +409,25 @@
   flex-shrink: 0;
 }
 .pair.charts {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (min-width: 780px) {
+  .pair.charts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .charts article {
-  padding: 8px;
+  padding: 10px 12px;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.charts svg {
+  width: 100%;
+  height: 58px;
+  color: #f06a80;
 }
 
 @media (max-width: 450px) {
@@ -443,13 +482,38 @@
   }
 }
 
+.settings-window details {
+  background: color-mix(in srgb, var(--control) 70%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 12px;
+  margin-top: 6px;
+}
+.settings-window details[open] {
+  padding-bottom: 12px;
+}
+.settings-window .details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+  min-width: 0;
+}
+.settings-window .details-body > [data-slot="field"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
 .settings-window summary {
   cursor: pointer;
   color: var(--muted-foreground);
-  padding: 3px 0;
+  font-weight: 500;
+  padding: 2px 0;
 }
 .settings-window details[open] summary {
-  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
 }
 .settings-window [data-slot="button"]:focus:not(:focus-visible),
 .settings-window [role="tab"]:focus:not(:focus-visible) {
@@ -462,10 +526,16 @@
 
 .settings-window .api-address {
   display: grid;
-  grid-template-columns: 80px minmax(0, 258px) auto;
-  justify-items: start;
+  grid-template-columns: 78px minmax(0, 1fr);
+  justify-items: stretch;
   align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.api-address > small,
+.api-address > .api-link {
+  grid-column: 2;
+  justify-self: start;
 }
 .api-address label {
   color: var(--muted-foreground);
@@ -474,8 +544,8 @@
 .settings-window .api-address input {
   width: 100%;
   text-overflow: ellipsis;
-  height: 23px;
-  font-size: 11px;
+  height: 28px;
+  font-size: 12px;
 }
 .api-address input::placeholder {
   color: var(--muted-foreground);
@@ -545,4 +615,31 @@
 
 .launcher-host {padding:3px} .launcher.command-card{border-radius:28px} .launcher-row{min-height:46px;gap:6px;padding:0 9px} .launcher-row .launcher-mark{width:25px;height:25px} .launcher-row .voice-copy strong{font-size:13px} .launcher-row .voice-wave{width:72px;height:25px;gap:.5px;padding:0 4px} .launcher-row .voice-wave[hidden]{display:none} .launcher-row .voice-wave i{height:17px;width:1.5px} .launcher-row>button,.launcher-row>button[aria-label="Configuración"]{width:29px;height:29px;box-shadow:none} .launcher-row>button[aria-label="Configuración"]{background:transparent;border-color:transparent;color:var(--foreground)} .launcher-row>button[aria-label="Configuración"] svg{width:17px;height:17px} .launcher-details{max-height:380px} @media(prefers-reduced-motion:reduce){.launcher *{animation:none!important;transition:none!important}}
 
-.settings-intro { margin:0; padding:9px 0; font-size:11px; color:var(--muted-foreground); border-bottom:1px solid var(--border) }
+.settings-intro { margin:0; padding:10px 0 12px; font-size:11px; color:var(--muted-foreground); border-bottom:1px solid var(--border) }
+.meter-state { white-space: nowrap; font-size: 11px; color: var(--muted-foreground); }
+.excluded-manager { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.excluded-manager .actions input { flex: 1; min-width: 140px; }
+.excluded-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.excluded-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: var(--control); border: 1px solid var(--border); font-size: 11px; }
+.excluded-chip button { background: none; border: none; color: var(--muted-foreground); cursor: pointer; padding: 0 2px; line-height: 1; }
+.excluded-chip button:hover { color: var(--foreground); }
+.perf-spark { background: var(--control); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 4px; }
+.perf-spark svg { width: 100%; height: 54px; color: #f06a80; margin-top: 6px; }
+.perf-headline { font-size: 14px !important; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.perf-tok-badge { font-size: 18px; font-weight: 600; color: var(--foreground); white-space: nowrap; }
+.perf-submetrics { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--muted-foreground); margin-top: 6px; }
+.voice-meter-row { display: flex; align-items: center; gap: 8px; width: 60%; max-width: 360px; min-width: 0; }
+.voice-meter-track { position: relative; flex: 1; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 12%, transparent); overflow: visible; }
+.voice-meter-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #06b6d4 0%, #22c55e 100%); transition: width 60ms linear; }
+.voice-meter-thumb { position: absolute; top: 50%; width: 2px; height: 14px; background: var(--foreground); transform: translate(-50%, -50%); border-radius: 1px; }
+.voice-slider-row { display: flex; align-items: center; gap: 10px; width: 60%; max-width: 360px; min-width: 0; }
+.voice-slider-row [data-slot="slider"] { flex: 1; width: auto; }
+.voice-slider-val { min-width: 78px; text-align: right; font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
+.voice-dual-select { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; width: 60%; max-width: 360px; min-width: 0; align-items: center; }
+.voice-model-pill { padding: 4px 8px; height: 28px; display: flex; align-items: center; border-radius: 5px; background: var(--control); border: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); }
+.voice-engine-segments { width: 60%; max-width: 360px; }
+.voice-engine-segments button { font-size: 11px; padding: 3px 8px; }
+.voice-control-full { width: 60%; max-width: 360px; }
+.voice-tts-row { width: 60%; max-width: 360px; }
+.voice-tts-row select { flex: 1; min-width: 0; }
+.settings-footer svg.voice-footer-ok { color: #22c55e; }

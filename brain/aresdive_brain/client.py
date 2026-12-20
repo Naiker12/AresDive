@@ -6,6 +6,7 @@ import json
 import os
 import time
 from websockets.asyncio.client import connect
+from .auth import client_handshake, token_valid
 from .grammar import parse_line
 from .protocol import Command, CommandResult, ConfirmRequest, ConfirmResponse, Error, Hello, State, Target, TaskStart, adapter, envelope
 
@@ -36,10 +37,12 @@ async def confirm_in_console(timeout_s: int) -> str:
     return ''
 
 async def run(text: str) -> None:
-    token = os.environ.get('ARESDIVE_TOKEN')
-    if not token:
-        raise SystemExit('Set ARESDIVE_TOKEN before starting the client.')
-    async with connect('ws://127.0.0.1:8765/ws', additional_headers={'Authorization': 'Bearer ' + token}) as ws:
+    token = os.environ.get('ARESDIVE_TOKEN', '')
+    if not token_valid(token):
+        raise SystemExit('Set ARESDIVE_TOKEN (at least 32 bytes) before starting the client.')
+    port = int(os.environ.get('ARESDIVE_PORT', '8765'))
+    async with connect(f'ws://127.0.0.1:{port}/ws') as ws:
+        await client_handshake(ws, token)
         async def send(message):
             await ws.send(message.model_dump_json())
         await send(Hello(**envelope(), capabilities=['dry-run']))

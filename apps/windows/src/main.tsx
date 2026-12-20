@@ -10,6 +10,7 @@ import { CommandBar } from "./command-bar";
 import { Settings } from "./settings";
 import { defaults, type Preferences, usePreferences } from "./preferences";
 import { AgentOverlay } from "./agent-overlay";
+import { PointerLayer } from "./pointer-layer";
 import appLogo from "@/assets/brand/aresdive-logo.svg";
 import darkAppLogo from "@/assets/brand/aresdive-logo-dark.svg";
 import "./theme.css";
@@ -31,6 +32,28 @@ function App() {
   const [inspecting, setInspecting] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [notice, setNotice] = useState("La captura se inicia solo cuando la solicitas.");
+  useEffect(() => {
+    let active = true;
+    const unsubs: Array<() => void> = [];
+    void listen<Preview>("region-captured", (e) => {
+      if (!active) return;
+      setPreview(e.payload);
+      setNotice("Área capturada localmente; no se ha enviado al cerebro.");
+    }).then((fn) => {
+      if (active) unsubs.push(fn);
+      else fn();
+    });
+    void listen<string>("region-capture-error", (e) => {
+      if (active) setNotice(e.payload);
+    }).then((fn) => {
+      if (active) unsubs.push(fn);
+      else fn();
+    });
+    return () => {
+      active = false;
+      unsubs.forEach((fn) => fn());
+    };
+  }, []);
   async function inspect() {
     setInspecting(true);
     setObservation(null);
@@ -82,15 +105,16 @@ function PreferencesRoot() { usePreferences(); return null; }
 const isSettings = new URLSearchParams(window.location.search).get("surface") === "settings";
 const isCommandBar = new URLSearchParams(window.location.search).get("surface") === "command-bar";
 const isOverlay = new URLSearchParams(window.location.search).get("surface") === "overlay";
-document.documentElement.dataset.surface = isCommandBar ? "command-bar" : isOverlay ? "overlay" : isSettings ? "settings" : "dashboard";
+const isPointerLayer = new URLSearchParams(window.location.search).get("surface") === "pointer-layer";
+document.documentElement.dataset.surface = isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isOverlay ? "overlay" : isSettings ? "settings" : "dashboard";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domAnimation}>
-      <PreferencesRoot />
-      {isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : isOverlay ? <AgentOverlay /> : <App />}
-      {!isCommandBar && !isOverlay && <Toaster position="bottom-right" />}
+      {!isPointerLayer && <PreferencesRoot />}
+      {isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : isOverlay ? <AgentOverlay /> : <App />}
+      {!isCommandBar && !isOverlay && !isPointerLayer && <Toaster position="bottom-right" />}
       </LazyMotion>
     </MotionConfig>
   </React.StrictMode>,

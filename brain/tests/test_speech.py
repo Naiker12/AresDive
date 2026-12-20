@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from aresdive_brain import real_provider, server, speech
 from aresdive_brain.server import app
+from auth_helper import TEST_TOKEN, handshake
 
 
 def voice_config(**updates):
@@ -53,7 +54,7 @@ def test_transcription_routes_to_the_selected_real_engine(monkeypatch):
 
 
 def test_authenticated_brain_transcribes_audio_and_keeps_test_response_small(monkeypatch):
-    monkeypatch.setenv("ARESDIVE_TOKEN", "test-token")
+    monkeypatch.setenv("ARESDIVE_TOKEN", TEST_TOKEN)
 
     def speech_options(config):
         return {"provider": config.provider, "model": config.model}
@@ -65,20 +66,70 @@ def test_authenticated_brain_transcribes_audio_and_keeps_test_response_small(mon
 
     monkeypatch.setattr(server, "speech_kwargs", speech_options)
     monkeypatch.setattr(server, "transcribe", transcribe)
-    headers = {"Authorization": "Bearer test-token"}
     with TestClient(app) as client:
-        with client.websocket_connect("/transcribe", headers=headers) as ws:
+        with client.websocket_connect("/transcribe") as ws:
+            handshake(ws)
             ws.send_json(voice_config())
             ws.send_bytes(speech.test_audio())
             assert ws.receive_json() == {"ok": True, "text": "abre la configuración", "latency_ms": 7}
-        with client.websocket_connect("/speech-test", headers=headers) as ws:
+        with client.websocket_connect("/speech-test") as ws:
+            handshake(ws)
             ws.send_json(voice_config())
             result = ws.receive_json()
             assert result == {"ok": True, "latency_ms": 7}
         try:
-            with client.websocket_connect("/transcribe", headers={}):
-                pass
+            with client.websocket_connect("/transcribe") as ws:
+                ws.send_json(voice_config())
+                ws.receive_json()
         except Exception:
             pass
         else:
             raise AssertionError("unauthenticated transcription was accepted")
+
+
+def test_elevenlabs_catalog_and_capability_guards():
+    from aresdive_brain.real_provider import PROVIDER_CATALOG, ProviderConfig, ProviderError, RealProvider
+    meta = PROVIDER_CATALOG["ElevenLabs"]
+    assert meta["supports_voice"] is True
+    assert meta["supports_tts"] is True
+    assert meta["supports_text"] is False
+    cfg = ProviderConfig(provider="ElevenLabs", model="scribe_v1", key="el-fixture-key")
+    assert speech.speech_kwargs(cfg)["model"] == "elevenlabs/scribe_v1"
+    try:
+        RealProvider(cfg).kwargs()
+    except ProviderError as exc:
+        assert "voz/audio" in str(exc)
+    else:
+        raise AssertionError("voice-only provider should not be allowed for text planning")
+
+
+def test_tts_endpoint_requires_auth_and_returns_binary_audio(monkeypatch):
+    monkeypatch.setenv("ARESDIVE_TOKEN", TEST_TOKEN)
+
+    async def fake_synth(config, text, voice=""):
+        assert config.provider == "ElevenLabs"
+        assert text == "Hola mundo"
+        assert voice == "voice_abc"
+        return b"ID3fake-mp3-bytes"
+
+    monkeypatch.setattr(server, "synthesize", fake_synth)
+    with TestClient(app) as client:
+        with client.websocket_connect("/tts") as ws:
+            handshake(ws)
+            ws.send_json({
+                "type": "provider_config",
+                "provider": "ElevenLabs",
+                "model": "eleven_flash_v2_5",
+                "key": "el-fixture-key",
+                "text": "Hola mundo",
+                "voice": "voice_abc",
+            })
+            assert ws.receive_bytes() == b"ID3fake-mp3-bytes"
+        try:
+            with client.websocket_connect("/tts") as ws:
+                ws.send_json({"type": "provider_config", "provider": "ElevenLabs", "model": "x", "text": "hi"})
+                ws.receive_json()
+        except Exception:
+            pass
+        else:
+            raise AssertionError("unauthenticated TTS request was accepted")
