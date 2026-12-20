@@ -10,6 +10,12 @@ export type ProviderCapabilityMeta = {
   supports_text: boolean;
   supports_voice: boolean;
   supports_tts: boolean;
+  suggested_models?: {
+    text: string[];
+    stt: string[];
+    tts: string[];
+  };
+  catalog_date?: string;
 };
 
 export type ClassifiedModels = {

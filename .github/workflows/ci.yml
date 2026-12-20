@@ -41,6 +41,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run build
+      - run: npm test
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Audit Rust dependencies (advisory)
         continue-on-error: true

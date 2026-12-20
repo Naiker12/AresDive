@@ -1,6 +1,22 @@
 :root[data-surface="notice"], :root[data-surface="notice"] body, :root[data-surface="notice"] #root { width: 100%; height: 100%; min-height: 0; background: transparent; overflow: hidden; }
-.notice-pill { margin: 3px; height: 34px; display: flex; align-items: center; gap: 7px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 20px; background: var(--ad-surface-solid); color: var(--foreground); box-shadow: 0 3px 12px #0005; font-size: 11px; }
-.notice-pill span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.notice-pill { margin: 3px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 20px; background: var(--ad-surface-solid); color: var(--foreground); box-shadow: 0 3px 12px #0005; font-size: 11px; outline: none; }
+.notice-pill:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.notice-pill[data-kind="success"] { border-color: color-mix(in srgb, var(--ad-success) 55%, var(--border)); }
+.notice-pill[data-kind="warning"] { border-color: color-mix(in srgb, var(--ad-warning) 55%, var(--border)); }
+.notice-pill[data-kind="error"] { border-color: color-mix(in srgb, var(--destructive) 55%, var(--border)); }
+.notice-pill[data-kind="live"] { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+.notice-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .notice-pill button { cursor: pointer; flex: none; }
-.notice-close { border: 0; background: transparent; color: inherit; display: grid; place-items: center; width: 24px; height: 24px; }
-.notice-action { border: 0; border-radius: 14px; padding: 5px 9px; color: var(--primary-foreground); background: var(--primary); font-size: 11px; }
+.notice-close { border: 0; background: transparent; color: inherit; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.notice-close:hover { background: var(--secondary); }
+.notice-action { border: 0; border-radius: 14px; padding: 4px 9px; min-height: 24px; color: var(--primary-foreground); background: var(--primary); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.notice-action--secondary { background: var(--secondary); color: var(--foreground); }
+.notice-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; padding-left: 4px; flex: none; }
+.notice-wave i { display: block; width: 2px; height: 100%; border-radius: 2px; background: var(--primary); animation: ad-notice-wave 0.9s ease-in-out infinite; }
+.notice-wave i:nth-child(2) { animation-delay: 0.16s; }
+.notice-wave i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes ad-notice-wave { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+@media (forced-colors: active) {
+  .notice-pill { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+  .notice-action { background: Highlight; color: HighlightText; border: 1px solid HighlightText; }
+}

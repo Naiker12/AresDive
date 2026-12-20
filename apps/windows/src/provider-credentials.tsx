@@ -1,4 +1,4 @@
-import type { ModelCatalog } from "./model-picker";
+import { suggestedModelsFor, type ModelCatalog } from "./model-picker";
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -6,14 +6,32 @@ import { Input } from "@/components/ui/input";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import type { Preferences } from "./preferences";
 
+export type PendingKeyAction =
+  | { kind: "save"; profile: Preferences; key: string }
+  | { kind: "delete"; profile: Preferences };
+
+export function profileKeyId(profile: Pick<Preferences, "provider" | "endpoint">) {
+  return `${profile.provider}|${profile.endpoint.trim().replace(/\/+$/, "").toLowerCase()}`;
+}
+
+type CatalogResponse = {
+  models: string[];
+  code: string | null;
+  error: string | null;
+};
+
 export function ProviderCredentials({
   profile,
   catalog,
   speech = false,
+  pendingAction,
+  onQueueKey,
 }: {
   profile: Preferences;
   catalog: ModelCatalog;
   speech?: boolean;
+  pendingAction?: PendingKeyAction;
+  onQueueKey?: (id: string, action: PendingKeyAction | null) => void;
 }) {
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
@@ -23,9 +41,16 @@ export function ProviderCredentials({
   const identity = JSON.stringify(profile);
   const current = useRef(identity);
   current.current = identity;
+  const keyId = profileKeyId(profile);
+  const queuedSave = pendingAction?.kind === "save" ? pendingAction.key : "";
+  const queuedDelete = pendingAction?.kind === "delete";
+  const effectiveHasKey = queuedSave ? true : queuedDelete ? false : hasKey;
+  const effectiveTyped = key.trim() || queuedSave;
+
   useEffect(() => {
     setStatus("");
   }, [identity]);
+
   useEffect(() => {
     setKey("");
     setHasKey(false);
@@ -49,6 +74,7 @@ export function ProviderCredentials({
       active = false;
     };
   }, [profile.provider, profile.endpoint]);
+
   const { scope, publish, revision } = catalog;
   useEffect(() => {
     if (checking || !isTauri()) return;
@@ -57,14 +83,15 @@ export function ProviderCredentials({
       message: string,
       models: string[] = [],
       loading = false,
+      code: string | null = null,
     ) => {
-      if (active) publish({ scope, message, models, loading });
+      if (active) publish({ scope, message, models, loading, code });
     };
     const { provider, endpoint, region, project } = profile;
     if (!provider.trim()) {
       return result("Selecciona un proveedor para continuar.");
     }
-    const typed = key.trim();
+    const typed = effectiveTyped;
     if (
       [
         "Azure OpenAI",
@@ -81,7 +108,7 @@ export function ProviderCredentials({
       return result("Completa la región y los datos del proveedor.");
     if (
       !typed &&
-      !hasKey &&
+      !effectiveHasKey &&
       ![
         "Amazon Bedrock",
         "Google Vertex AI",
@@ -93,14 +120,18 @@ export function ProviderCredentials({
       ].includes(provider)
     )
       return result("Introduce tu clave para cargar los modelos.");
-    result("Consultando modelos…", [], true);
+    result("Consultando modelos…", [], true, null);
     const timer = window.setTimeout(
       () => {
-        void invoke<string[]>("list_provider_models", {
+        void invoke<CatalogResponse>("list_provider_models", {
           profile,
           key: typed || null,
         })
-          .then((list) => {
+          .then((resp) => {
+            if (resp.error) {
+              return result(resp.error, [], false, resp.code ?? "unknown");
+            }
+            const list = resp.models ?? [];
             const items =
               speech && ["OpenAI", "Groq"].includes(provider)
                 ? list.filter((id) => /whisper|transcribe/i.test(id))
@@ -109,16 +140,18 @@ export function ProviderCredentials({
               !items.length
                 ? provider === "Ollama"
                   ? "Sin modelos instalados. Usa ID manual para instalar."
-                  : "El proveedor no devolvió modelos compatibles."
+                  : "El proveedor no devolvió modelos compatibles. Usa ID manual o elige uno sugerido."
                 : provider === "Azure OpenAI"
                   ? "Azure puede requerir el nombre del despliegue."
                   : typed
-                    ? "Guarda la clave para usar el modelo."
+                    ? "Pulsa «Guardar cambios» para persistir la clave."
                     : "",
               items,
+              false,
+              !items.length ? "no_catalog" : null,
             );
           })
-          .catch((e) => result(String(e)));
+          .catch((e) => result(String(e), [], false, "unknown"));
       },
       typed ? 800 : 350,
     );
@@ -126,13 +159,29 @@ export function ProviderCredentials({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [scope, publish, revision, checking, hasKey, key, speech]);
-  async function credential(action: "save" | "delete") {
+  }, [scope, publish, revision, checking, effectiveHasKey, effectiveTyped, speech]);
+
+  function queueAction(action: "save" | "delete") {
+    if (onQueueKey) {
+      if (action === "save") {
+        onQueueKey(keyId, { kind: "save", profile: { ...profile }, key: key.trim() });
+        setKey("");
+        setStatus("Clave lista. Se guardará en Windows al pulsar «Guardar cambios».");
+      } else {
+        onQueueKey(keyId, { kind: "delete", profile: { ...profile } });
+        setKey("");
+        setStatus("Clave marcada para eliminarse al pulsar «Guardar cambios».");
+      }
+      return;
+    }
+    void immediateCredential(action);
+  }
+
+  async function immediateCredential(action: "save" | "delete") {
     setBusy(true);
     setStatus("");
     try {
-      if (action === "save")
-        await invoke("save_provider_key", { profile, key });
+      if (action === "save") await invoke("save_provider_key", { profile, key });
       else await invoke("delete_provider_key", { profile });
       setHasKey(action === "save");
       setKey("");
@@ -145,21 +194,33 @@ export function ProviderCredentials({
       setBusy(false);
     }
   }
+
+  const suggested = suggestedModelsFor(profile.provider, speech);
+  const testModel = profile.model.trim() || suggested.list[0] || "";
+  const canTest = Boolean(profile.provider.trim() && testModel && !busy && !checking);
+
   async function test() {
     setBusy(true);
-    setStatus("Consultando el modelo…");
+    const usingUnsavedKey = Boolean(effectiveTyped);
+    setStatus(
+      usingUnsavedKey
+        ? `Probando ${testModel} con la clave sin guardar…`
+        : `Consultando ${testModel}…`,
+    );
     try {
+      const testProfile = { ...profile, model: testModel };
       const result = await invoke<{
         ok: boolean;
         latency_ms?: number;
         message?: string;
       }>(speech ? "test_speech_connection" : "test_provider_connection", {
-        profile,
+        profile: testProfile,
+        key: effectiveTyped || null,
       });
       if (current.current !== identity) return;
       setStatus(
         result.ok
-          ? `Conexión correcta · ${result.latency_ms} ms. Guarda los cambios para usar este perfil en las próximas tareas.`
+          ? `Clave válida · ${testModel} · ${result.latency_ms} ms.${usingUnsavedKey ? " Pulsa «Guardar cambios» para usarla." : ""}`
           : (result.message ?? "No se pudo conectar."),
       );
     } catch (e) {
@@ -168,6 +229,7 @@ export function ProviderCredentials({
       setBusy(false);
     }
   }
+
   return (
     <fieldset disabled={busy || checking} className="credentials">
       <legend className="sr-only">Credenciales y prueba de conexión</legend>
@@ -187,9 +249,13 @@ export function ProviderCredentials({
             value={key}
             onChange={(e) => setKey(e.target.value)}
             placeholder={
-              hasKey
-                ? "Clave guardada · escribe para reemplazar"
-                : "Introduce una clave"
+              queuedSave
+                ? "Clave nueva lista para guardar"
+                : queuedDelete
+                  ? "Se eliminará al guardar"
+                  : hasKey
+                    ? "Clave guardada · escribe para reemplazar"
+                    : "Introduce una clave"
             }
           />
 
@@ -205,18 +271,31 @@ export function ProviderCredentials({
               type="button"
               variant="outline"
               disabled={!key.trim()}
-              onClick={() => void credential("save")}
+              onClick={() => queueAction("save")}
             >
-              Guardar clave
+              {onQueueKey ? "Usar esta clave" : "Guardar clave"}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!hasKey}
-              onClick={() => void credential("delete")}
-            >
-              Borrar clave
-            </Button>
+            {onQueueKey && pendingAction ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  onQueueKey(keyId, null);
+                  setStatus("Cambio de clave deshecho.");
+                }}
+              >
+                Deshacer
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!effectiveHasKey}
+                onClick={() => queueAction("delete")}
+              >
+                Borrar clave
+              </Button>
+            )}
           </div>
         </Field>
       )}
@@ -230,17 +309,26 @@ export function ProviderCredentials({
         <Button
           type="button"
           variant="outline"
-          disabled={!profile.model.trim() || !!key.trim() || busy || checking}
+          disabled={!canTest}
+          title={
+            !canTest && !busy && !checking
+              ? "Elige un modelo o usa uno sugerido para probar."
+              : undefined
+          }
           onClick={() => void test()}
         >
           {busy ? "Procesando…" : "Probar conexión"}
         </Button>
         <p role="status" aria-live="polite">
           {status ||
-            catalog.message ||
-            (hasKey
-              ? "Credencial disponible en Windows."
-              : "Sin clave guardada en Windows.")}{" "}
+            (queuedSave
+              ? "Clave pendiente · pulsa «Guardar cambios»."
+              : queuedDelete
+                ? "Eliminación de clave pendiente."
+                : catalog.message ||
+                  (hasKey
+                    ? "Credencial disponible en Windows."
+                    : "Sin clave guardada en Windows."))}{" "}
           <span>· Puede consumir cuota.</span>
         </p>
       </div>

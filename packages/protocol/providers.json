@@ -8,7 +8,24 @@
     "external_auth": false,
     "supports_text": true,
     "supports_voice": true,
-    "supports_tts": true
+    "supports_tts": true,
+    "suggested_models": {
+      "text": [
+        "gpt-4o-mini",
+        "gpt-4o",
+        "gpt-4.1-mini"
+      ],
+      "stt": [
+        "whisper-1",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-transcribe"
+      ],
+      "tts": [
+        "gpt-4o-mini-tts",
+        "tts-1"
+      ]
+    },
+    "catalog_date": "2026-12"
   },
   "Anthropic": {
     "route": "anthropic",
@@ -19,7 +36,16 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [
+        "claude-3-5-sonnet-latest",
+        "claude-3-5-haiku-latest"
+      ],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Google Gemini": {
     "route": "gemini",
@@ -30,7 +56,16 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [
+        "gemini-2.0-flash",
+        "gemini-1.5-pro"
+      ],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "OpenRouter": {
     "route": "openrouter",
@@ -41,7 +76,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Azure OpenAI": {
     "route": "azure",
@@ -52,7 +93,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Amazon Bedrock": {
     "route": "bedrock",
@@ -63,7 +110,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Google Vertex AI": {
     "route": "vertex_ai",
@@ -74,7 +127,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "DeepSeek": {
     "route": "deepseek",
@@ -85,7 +144,16 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [
+        "deepseek-chat",
+        "deepseek-reasoner"
+      ],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Mistral": {
     "route": "mistral",
@@ -96,7 +164,16 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [
+        "mistral-small-latest",
+        "mistral-large-latest"
+      ],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Cohere": {
     "route": "cohere_chat",
@@ -107,7 +184,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Groq": {
     "route": "groq",
@@ -118,7 +201,19 @@
     "external_auth": false,
     "supports_voice": true,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant"
+      ],
+      "stt": [
+        "whisper-large-v3-turbo",
+        "whisper-large-v3"
+      ],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Together AI": {
     "route": "together_ai",
@@ -129,7 +224,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Fireworks AI": {
     "route": "fireworks_ai",
@@ -140,7 +241,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Perplexity": {
     "route": "perplexity",
@@ -151,7 +258,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "xAI": {
     "route": "xai",
@@ -162,7 +275,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Cerebras": {
     "route": "cerebras",
@@ -173,7 +292,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "SambaNova": {
     "route": "sambanova",
@@ -184,7 +309,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Hugging Face": {
     "route": "huggingface",
@@ -195,7 +326,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Replicate": {
     "route": "replicate",
@@ -206,7 +343,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "NVIDIA NIM": {
     "route": "nvidia_nim",
@@ -217,7 +360,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Cloudflare Workers AI": {
     "route": "cloudflare",
@@ -228,7 +377,13 @@
     "external_auth": false,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "Ollama": {
     "route": "ollama_chat",
@@ -239,7 +394,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "LM Studio": {
     "route": "openai",
@@ -250,7 +411,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "vLLM": {
     "route": "openai",
@@ -261,7 +428,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "llama.cpp": {
     "route": "openai",
@@ -272,7 +445,13 @@
     "external_auth": true,
     "supports_voice": false,
     "supports_text": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   },
   "ElevenLabs": {
     "route": "elevenlabs",
@@ -283,7 +462,18 @@
     "external_auth": false,
     "supports_text": false,
     "supports_voice": true,
-    "supports_tts": true
+    "supports_tts": true,
+    "suggested_models": {
+      "text": [],
+      "stt": [
+        "scribe_v1"
+      ],
+      "tts": [
+        "eleven_flash_v2_5",
+        "eleven_multilingual_v2"
+      ]
+    },
+    "catalog_date": "2026-12"
   },
   "API compatible personalizada": {
     "route": "openai",
@@ -294,6 +484,12 @@
     "external_auth": true,
     "supports_text": true,
     "supports_voice": true,
-    "supports_tts": false
+    "supports_tts": false,
+    "suggested_models": {
+      "text": [],
+      "stt": [],
+      "tts": []
+    },
+    "catalog_date": "2026-12"
   }
 }

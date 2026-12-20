@@ -17,7 +17,7 @@ from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
                        Hello, State, Stop, TaskStart, adapter, envelope, new_id)
 from .provider import PlannerProvider
-from .real_provider import ProviderConfig, ProviderError, RealProvider
+from .real_provider import FallbackProvider, ProviderConfig, ProviderError, RealProvider
 from .speech import MAX_AUDIO_BYTES, speech_kwargs, synthesize, test_audio, transcribe
 
 app = FastAPI(title='AresDive Brain', docs_url=None, redoc_url=None, openapi_url=None)
@@ -183,11 +183,17 @@ async def socket(ws: WebSocket):
             session_provider = provider
             initial = await asyncio.wait_for(ws.receive_json(), timeout=10)
             if isinstance(initial, dict) and initial.get('type') == 'provider_config':
+                fallback_raw = initial.pop('fallback', None)
                 config = ProviderConfig.model_validate(initial)
-                session_provider = RealProvider(config)
-                # Resolve/validate routing and credential shape before accepting tasks.
-                if isinstance(session_provider, RealProvider):
-                    session_provider.kwargs()
+                primary_provider = RealProvider(config)
+                primary_provider.kwargs()
+                if isinstance(fallback_raw, dict):
+                    fb_config = ProviderConfig.model_validate(fallback_raw)
+                    fb_provider = RealProvider(fb_config)
+                    fb_provider.kwargs()
+                    session_provider = FallbackProvider([primary_provider, fb_provider])
+                else:
+                    session_provider = primary_provider
                 initial = await asyncio.wait_for(ws.receive_json(), timeout=10)
             hello = adapter.validate_python(initial)
             if not isinstance(hello, Hello):
@@ -254,9 +260,9 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     for _turn in range(max_turns):
         reobserved = False
         stream = (selected.stream(task.text, current_observation, task.mode)
-                  if isinstance(selected, RealProvider) else selected.stream(task.text, current_observation))
+                  if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
         async for chunk in cancellable_stream(ws, stream):
-            if isinstance(selected, RealProvider) and selected.last_usage:
+            if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
                 budget.add_usage(
                     selected.last_usage.get('prompt_tokens', 0),
                     selected.last_usage.get('completion_tokens', 0),
@@ -322,7 +328,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     reobserved = True
                     await send(ws, State(**envelope(), state='working', task=task_id))
                 if action.kind == 'done':
-                    if isinstance(selected, RealProvider) and selected.last_usage:
+                    if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
                         budget.add_usage(
                             selected.last_usage.get('prompt_tokens', 0),
                             selected.last_usage.get('completion_tokens', 0),

@@ -228,7 +228,7 @@ export function PointerLayer() {
         <svg viewBox="0 0 24 24" fill="none" className="ad-cursor-arrow">
           <path
             d="M4.5 3.5L19.5 11.2L12.6 13.1L9.9 20L4.5 3.5Z"
-            fill="var(--ad-cursor-color, #c8102e)"
+            fill="var(--ad-cursor-color, var(--primary))"
             stroke="#ffffff"
             strokeWidth="1.8"
             strokeLinejoin="round"

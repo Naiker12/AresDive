@@ -37,10 +37,14 @@ import { version } from "../package.json";
 import { FieldGroup, FieldDescription } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { appearanceOf, defaults, type Preferences } from "./preferences";
-import { ProviderCredentials } from "./provider-credentials";
+import { toast } from "sonner";
+import {
+  ProviderCredentials,
+  profileKeyId,
+  type PendingKeyAction,
+} from "./provider-credentials";
 import { VoiceSettings } from "./voice-settings";
-import { ProviderPicker, providerCatalog, ttsProviders } from "./provider-picker";
-import { computeAutofill } from "./provider-autofill";
+import { ProviderPicker, ttsProviders } from "./provider-picker";
 import { playCloudTts, stopCloudTts } from "./tts-player";
 import icon from "@/assets/brand/aresdive-app-icon.svg";
 
@@ -285,23 +289,18 @@ export function Settings() {
   }, []);
   const [saved, setSaved] = useState(defaults);
   const [draft, updateDraft] = useState(defaults);
+  const [pendingKeys, setPendingKeys] = useState<Record<string, PendingKeyAction>>({});
+  const [closeConfirm, setCloseConfirm] = useState(false);
+  const queueKey = (id: string, action: PendingKeyAction | null) => {
+    setMessage("");
+    setPendingKeys((prev) => {
+      const next = { ...prev };
+      if (!action) delete next[id];
+      else next[id] = action;
+      return next;
+    });
+  };
   const models = useModelCatalog(draft);
-  useEffect(() => {
-    if (!draft.provider || !models.models.length) return;
-    const { patch, summary } = computeAutofill(
-      draft,
-      draft.provider,
-      draft.endpoint,
-      models.models,
-      providerCatalog[draft.provider],
-    );
-    if (Object.keys(patch).length > 0) {
-      updateDraft((prev) => ({ ...prev, ...patch }));
-      setMessage(
-        `Se completó automáticamente: ${summary.join(" · ")}. Puedes cambiarlo cuando quieras.`,
-      );
-    }
-  }, [models.models, draft.provider, draft.endpoint]);
   function setDraft(next: Parameters<typeof updateDraft>[0]) {
     setMessage("");
     updateDraft(next);
@@ -460,6 +459,51 @@ export function Settings() {
   }
   const [installing, setInstalling] = useState("");
   const [installStatus, setInstallStatus] = useState("");
+  const [ollamaProg, setOllamaProg] = useState<{
+    stage: string;
+    percent: number | null;
+    bytes_done: number | null;
+    bytes_total: number | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const off = listen<{
+      id: string;
+      stage: string;
+      percent: number | null;
+      bytes_done: number | null;
+      bytes_total: number | null;
+      state: string;
+      message: string | null;
+    }>("install:progress", ({ payload }) => {
+      if (!active || !payload.id.startsWith("ollama:")) return;
+      if (payload.state === "running") {
+        setOllamaProg({
+          stage: payload.stage,
+          percent: payload.percent,
+          bytes_done: payload.bytes_done,
+          bytes_total: payload.bytes_total,
+        });
+      } else {
+        setOllamaProg(null);
+        setInstalling("");
+        if (payload.state === "done") {
+          setInstallStatus(payload.message ?? "Instalación completa.");
+          toast.success(payload.message ?? "Modelo de Ollama instalado.");
+        } else if (payload.state === "error") {
+          setInstallStatus(payload.message ?? "Error al instalar.");
+          toast.error(payload.message ?? "Error al instalar en Ollama.");
+        } else if (payload.state === "cancelled") {
+          setInstallStatus("Instalación cancelada.");
+        }
+      }
+    });
+    return () => {
+      active = false;
+      void off.then((fn) => fn());
+    };
+  }, []);
   async function installLocal() {
     if (
       installing ||
@@ -479,21 +523,53 @@ export function Settings() {
       setInstallStatus(String(error));
     } finally {
       setInstalling("");
+      setOllamaProg(null);
     }
   }
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  async function save() {
+  const hasPendingKeys = Object.keys(pendingKeys).length > 0;
+  const dirty = hasPendingKeys || JSON.stringify(draft) !== JSON.stringify(saved);
+  async function save(): Promise<boolean> {
     setBusy(true);
     setMessage("");
     try {
+      const queuedEntries = Object.values(pendingKeys);
+      for (const action of queuedEntries) {
+        if (action.kind === "save") {
+          await invoke("save_provider_key", {
+            profile: action.profile,
+            key: action.key,
+          });
+        } else {
+          await invoke("delete_provider_key", { profile: action.profile });
+        }
+      }
       await invoke("save_preferences", { preferences: draft });
+      setPendingKeys({});
       setSaved(draft);
-      setMessage("Cambios guardados");
+      setCloseConfirm(false);
+      const okMsg =
+        queuedEntries.length > 0
+          ? "Cambios y claves guardados"
+          : "Cambios guardados";
+      setMessage(okMsg);
+      toast.success(okMsg);
+      models.refresh((v) => v + 1);
+      return true;
     } catch (e) {
-      setMessage(String(e));
+      const errMsg = String(e);
+      setMessage(errMsg);
+      toast.error(errMsg);
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+  function requestClose() {
+    if (dirty) {
+      setCloseConfirm(true);
+      return;
+    }
+    void invoke("hide_settings");
   }
   return (
     <main className="settings-host" data-pointer-side={pointer < 0 ? "bottom" : "top"}>
@@ -513,11 +589,63 @@ export function Settings() {
             variant="ghost"
             size="icon"
             aria-label={t("close_settings")}
-            onClick={() => void invoke("hide_settings")}
+            onClick={requestClose}
           >
             <X />
           </Button>
         </header>
+        {closeConfirm && (
+          <div
+            role="alert"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              padding: "8px 14px",
+              fontSize: 12,
+              background: "color-mix(in srgb, var(--ad-warning, #f59e0b) 14%, transparent)",
+              borderBottom: "1px solid var(--border)",
+            }}
+          >
+            <span>Tienes cambios sin guardar.</span>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setCloseConfirm(false)}
+              >
+                Seguir editando
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDraft(saved);
+                  setPendingKeys({});
+                  setCloseConfirm(false);
+                  void invoke("hide_settings");
+                }}
+              >
+                Descartar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  void save().then((ok) => {
+                    if (ok) void invoke("hide_settings");
+                  });
+                }}
+              >
+                Guardar
+              </Button>
+            </div>
+          </div>
+        )}
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList variant="line" className="settings-tabs">
             {[
@@ -570,33 +698,62 @@ export function Settings() {
                   />
                 </div>
                 {draft.provider === "Ollama" && !draft.endpoint.trim() && (
-                  <div className="option-row">
-                    <small role="status">
-                      {installing
-                        ? "Instalando " + installing + "…"
-                        : installStatus ||
-                          "Requiere Ollama en este equipo. La descarga puede ocupar varios GB."}
-                    </small>
-                    <Button
-                      variant="outline"
-                      disabled={!!installing || !draft.model.trim()}
-                      onClick={() => void installLocal()}
-                    >
-                      Instalar modelo
-                    </Button>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div className="option-row">
+                      <small role="status">
+                        {installing
+                          ? `${ollamaProg?.stage || "Instalando " + installing + "…"}${ollamaProg?.percent != null ? ` · ${ollamaProg.percent} %` : ""}`
+                          : installStatus ||
+                            "Requiere Ollama en este equipo. Esta acción es inmediata."}
+                      </small>
+                      {installing ? (
+                        <Button
+                          variant="outline"
+                          onClick={() =>
+                            void invoke("cancel_install", {
+                              id: `ollama:${installing}`,
+                            })
+                          }
+                        >
+                          Cancelar
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          disabled={!draft.model.trim()}
+                          onClick={() => void installLocal()}
+                        >
+                          Instalar modelo
+                        </Button>
+                      )}
+                    </div>
+                    {installing && ollamaProg && (
+                      <progress
+                        aria-label={`Progreso de Ollama ${installing}`}
+                        max={100}
+                        value={ollamaProg.percent ?? undefined}
+                        style={{ width: "100%", height: 6 }}
+                      />
+                    )}
                   </div>
                 )}
                 <ProviderCredentials
                   catalog={models}
                   key={JSON.stringify([draft.provider, draft.endpoint])}
                   profile={draft}
+                  pendingAction={pendingKeys[profileKeyId(draft)]}
+                  onQueueKey={queueKey}
                 />
               </Section>
               <Section title="Motor de voz" icon={AudioLines}>
                 <Row label="Reconocimiento">
                   <Button variant="outline" onClick={() => setTab("voice")}>
                     <span className="truncate">
-                      {draft.voice_provider} · {draft.voice_model}
+                      {!draft.voice_provider
+                        ? "Sin configurar"
+                        : draft.voice_model
+                          ? `${draft.voice_provider} · ${draft.voice_model}`
+                          : `${draft.voice_provider} · Falta elegir modelo`}
                     </span>
                     <ChevronRight />
                   </Button>
@@ -678,11 +835,96 @@ export function Settings() {
                 </Row>
                 <Row label="Micrófono solo al hablar (Push-to-Talk)">
                   <Switch
+                    disabled={draft.listen_mode === "session"}
                     aria-label="Micrófono solo al hablar (Push-to-Talk)"
-                    checked={draft.hold}
+                    checked={draft.hold && draft.listen_mode !== "session"}
                     onCheckedChange={(v) => change("hold", v)}
                   />
                 </Row>
+                <Row label="Modo de escucha">
+                  <ToggleGroup.Root
+                    className="segments"
+                    type="single"
+                    aria-label="Modo de escucha"
+                    value={draft.listen_mode}
+                    onValueChange={(v) => {
+                      if (v !== "push" && v !== "session") return;
+                      setDraft((prev) => ({
+                        ...prev,
+                        listen_mode: v,
+                        hold: v === "session" ? false : prev.hold,
+                        realtime:
+                          v === "session" && prev.voice_provider !== "Whisper local"
+                            ? false
+                            : prev.realtime,
+                      }));
+                    }}
+                  >
+                    <ToggleGroup.Item value="push">Pulsar para hablar</ToggleGroup.Item>
+                    <ToggleGroup.Item value="session">Sesión continua</ToggleGroup.Item>
+                  </ToggleGroup.Root>
+                </Row>
+                {draft.listen_mode === "session" && (
+                  <>
+                    <Row label={`Silencio para cerrar frase · ${draft.session_silence_ms} ms`}>
+                      <div className="voice-slider-row">
+                        <Slider
+                          aria-label="Silencio para cerrar frase"
+                          min={700}
+                          max={2000}
+                          step={50}
+                          value={[draft.session_silence_ms]}
+                          onValueChange={(v) => change("session_silence_ms", v[0])}
+                        />
+                        <span className="voice-slider-val">{draft.session_silence_ms} ms</span>
+                      </div>
+                    </Row>
+                    <Row label={`Cierre por inactividad · ${draft.session_idle_minutes} min`}>
+                      <div className="voice-slider-row">
+                        <Slider
+                          aria-label="Cierre por inactividad"
+                          min={1}
+                          max={15}
+                          step={1}
+                          value={[draft.session_idle_minutes]}
+                          onValueChange={(v) => change("session_idle_minutes", v[0])}
+                        />
+                        <span className="voice-slider-val">{draft.session_idle_minutes} min</span>
+                      </div>
+                    </Row>
+                    <Row label={`Límite por minuto · ${draft.session_max_phrases_per_min} frases`}>
+                      <div className="voice-slider-row">
+                        <Slider
+                          aria-label="Límite de frases por minuto"
+                          min={5}
+                          max={60}
+                          step={5}
+                          value={[draft.session_max_phrases_per_min]}
+                          onValueChange={(v) => change("session_max_phrases_per_min", v[0])}
+                        />
+                        <span className="voice-slider-val">{draft.session_max_phrases_per_min}</span>
+                      </div>
+                    </Row>
+                    <Row label={`Duración máxima · ${draft.session_max_minutes} min`}>
+                      <div className="voice-slider-row">
+                        <Slider
+                          aria-label="Duración máxima de sesión"
+                          min={5}
+                          max={120}
+                          step={5}
+                          value={[draft.session_max_minutes]}
+                          onValueChange={(v) => change("session_max_minutes", v[0])}
+                        />
+                        <span className="voice-slider-val">{draft.session_max_minutes} min</span>
+                      </div>
+                    </Row>
+                    <FieldDescription>
+                      {draft.voice_provider === "Whisper local"
+                        ? "Modo manos libres local: el silencio nunca sale del equipo. Las aprobaciones siempre son manuales (clic o Ctrl+Enter)."
+                        : `Modo manos libres en la nube: solo se envían frases detectadas a ${draft.voice_provider || "tu proveedor de voz"}. Se recomienda Whisper local para sesiones largas.`}
+                    </FieldDescription>
+                  </>
+                )}
               </Section>
               <Section title={t("sec_stt")} icon={AudioLines}>
                 <Row label="Motor de transcripción">
@@ -710,8 +952,8 @@ export function Settings() {
                       }
                     }}
                   >
-                    <ToggleGroup.Item value="local">Local (On-Device Whisper)</ToggleGroup.Item>
-                    <ToggleGroup.Item value="cloud">Nube (Whisper API)</ToggleGroup.Item>
+                    <ToggleGroup.Item value="local">Local (Whisper)</ToggleGroup.Item>
+                    <ToggleGroup.Item value="cloud">Nube (API)</ToggleGroup.Item>
                   </ToggleGroup.Root>
                 </Row>
                 <Row label="Modelo / Idioma">
@@ -727,10 +969,19 @@ export function Settings() {
                         ))}
                       </select>
                     ) : (
-                      <span className="voice-model-pill truncate">
-                        {draft.voice_provider
-                          ? `${draft.voice_provider}${draft.voice_model ? ` · ${draft.voice_model}` : ""}`
-                          : "Sin motor de nube"}
+                      <span
+                        className="voice-model-pill truncate"
+                        style={
+                          draft.voice_provider && !draft.voice_model
+                            ? { color: "var(--ad-warning, #f59e0b)" }
+                            : undefined
+                        }
+                      >
+                        {!draft.voice_provider
+                          ? "Sin motor de nube"
+                          : draft.voice_model
+                            ? `${draft.voice_provider} · ${draft.voice_model}`
+                            : `${draft.voice_provider} · Falta elegir modelo`}
                       </span>
                     )}
                     <select aria-label="Idioma de reconocimiento" value={draft.language} onChange={e=>change("language",e.target.value)}>
@@ -749,8 +1000,18 @@ export function Settings() {
                 </Row>
                 <Row label="Transcripción en tiempo real">
                   <Switch
+                    disabled={
+                      draft.listen_mode === "session" &&
+                      draft.voice_provider !== "Whisper local"
+                    }
                     aria-label="Transcripción en tiempo real"
-                    checked={draft.realtime}
+                    checked={
+                      draft.realtime &&
+                      !(
+                        draft.listen_mode === "session" &&
+                        draft.voice_provider !== "Whisper local"
+                      )
+                    }
                     onCheckedChange={(v) => change("realtime", v)}
                   />
                 </Row>
@@ -760,7 +1021,19 @@ export function Settings() {
                     {draft.voice_provider ? ` · ${draft.voice_provider}` : ""}
                   </summary>
                   <div className="details-body">
-                    <VoiceSettings value={draft} onChange={setDraft} />
+                    <VoiceSettings
+                      value={draft}
+                      onChange={setDraft}
+                      pendingAction={
+                        pendingKeys[
+                          profileKeyId({
+                            provider: draft.voice_provider,
+                            endpoint: draft.voice_endpoint,
+                          })
+                        ]
+                      }
+                      onQueueKey={queueKey}
+                    />
                   </div>
                 </details>
               </Section>
@@ -959,8 +1232,9 @@ export function Settings() {
                 <Row label="Analizar texto del portapapeles"><ShortcutEditor saved={saved} value={draft.clipboard_key} update={v=>change("clipboard_key",v)}/></Row>
                 <Row label="Mantener pulsado para hablar">
                   <Switch
+                    disabled={draft.listen_mode === "session"}
                     aria-label="Mantener pulsado"
-                    checked={draft.hold}
+                    checked={draft.hold && draft.listen_mode !== "session"}
                     onCheckedChange={(v) => change("hold", v)}
                   />
                 </Row>
@@ -1147,7 +1421,7 @@ export function Settings() {
                 </FieldDescription>
               </Section>
               <Section title={t("sec_audio_privacy")} icon={Mic}>
-                <Row label="Micrófono solo al mantener pulsado"><Switch aria-label="Micrófono solo al mantener pulsado" checked={draft.hold} onCheckedChange={v=>change("hold",v)}/></Row>
+                <Row label="Micrófono solo al mantener pulsado"><Switch disabled={draft.listen_mode === "session"} aria-label="Micrófono solo al mantener pulsado" checked={draft.hold && draft.listen_mode !== "session"} onCheckedChange={v=>change("hold",v)}/></Row>
                 <Row label="Respaldo local con Whisper si falla la nube">
                   <Switch
                     aria-label="Respaldo local con Whisper si falla la nube"
@@ -1507,6 +1781,8 @@ export function Settings() {
             variant="outline"
             onClick={() => {
               setDraft(saved);
+              setPendingKeys({});
+              setCloseConfirm(false);
               setMessage(t("discarded"));
             }}
           >

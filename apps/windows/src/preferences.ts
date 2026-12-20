@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "./i18n";
+export type ListenMode = "push" | "session" | "wake";
 export type ExecutionMode = "dictate" | "dry-run" | "background" | "drive";
 export type Preferences = {
   redact_faces: boolean;
@@ -80,6 +81,15 @@ export type Preferences = {
   execution_mode: ExecutionMode;
   pointer_speed: number;
   fallback_local: boolean;
+  fallback_provider: string;
+  fallback_model: string;
+  fallback_endpoint: string;
+  fallback_mode: "off" | "ask" | "auto";
+  listen_mode: ListenMode;
+  session_silence_ms: number;
+  session_idle_minutes: number;
+  session_max_phrases_per_min: number;
+  session_max_minutes: number;
 };
 export const defaults: Preferences = {
   redact_faces: false,
@@ -158,6 +168,15 @@ export const defaults: Preferences = {
   execution_mode: "dry-run",
   pointer_speed: 100,
   fallback_local: false,
+  fallback_provider: "",
+  fallback_model: "",
+  fallback_endpoint: "",
+  fallback_mode: "off",
+  listen_mode: "push",
+  session_silence_ms: 1200,
+  session_idle_minutes: 2,
+  session_max_phrases_per_min: 30,
+  session_max_minutes: 60,
 };
 export type Appearance = Pick<Preferences, "theme" | "transparency" | "opacity" | "accent_color" | "cursor_color" | "cursor_style" | "cursor_size" | "cursor_trail" | "cursor_ripple" | "cursor_label" | "density">;
 export function appearanceOf(p: Preferences): Appearance {

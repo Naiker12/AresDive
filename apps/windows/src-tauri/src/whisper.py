@@ -50,8 +50,47 @@ def run():
         verify_manifest(path)
     from faster_whisper import WhisperModel
     if mode == "install":
+        import threading
+        import time
         from faster_whisper.utils import download_model
-        download_model(name, output_dir=str(path))
+        approx_total = {
+            "tiny": 78_000_000,
+            "base": 148_000_000,
+            "small": 490_000_000,
+            "medium": 1_550_000_000,
+        }.get(name, 150_000_000)
+        stop_poll = threading.Event()
+
+        def poll_size():
+            while not stop_poll.is_set():
+                done = 0
+                if path.is_dir():
+                    for p in path.rglob("*"):
+                        try:
+                            if p.is_file():
+                                done += p.stat().st_size
+                        except OSError:
+                            pass
+                pct = min(98, int((done * 100) / approx_total)) if approx_total else None
+                print(
+                    json.dumps({
+                        "stage": "Descargando modelo…",
+                        "done": done,
+                        "total": approx_total,
+                        "percent": pct,
+                    }),
+                    flush=True,
+                )
+                stop_poll.wait(0.45)
+
+        t = threading.Thread(target=poll_size, daemon=True)
+        t.start()
+        try:
+            download_model(name, output_dir=str(path))
+        finally:
+            stop_poll.set()
+            t.join(timeout=1.5)
+        print(json.dumps({"stage": "Verificando integridad…", "percent": 98}), flush=True)
     # Require the local tokenizer too, so no pretrained fallback is necessary.
     for filename in REQUIRED_FILES:
         if not (path / filename).is_file():

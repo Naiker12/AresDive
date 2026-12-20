@@ -8,6 +8,19 @@ Antes del primer envío a un proveedor remoto se exige consentimiento persistent
 
 Las capacidades de Tauri están declaradas en `build.rs` y separadas por ventana; las capas visuales (`overlay` y `pointer-layer`) no tienen permisos para invocar comandos de la aplicación. La CSP añade `object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` manteniendo `connect-src ipc: http://ipc.localhost`.
 
+Las ventanas `notice` y `actions` tienen capacidades separadas. `notice` solo puede leer el aviso pendiente y ejecutar una acción de una lista cerrada (`open-settings:voice`, `open-settings:models`, `retry-voice`, `resume-session`, `stop-session`, `switch-back-provider`, `confirm-exit`); no puede enviar comandos arbitrarios ni robar foco (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` y `SW_SHOWNOACTIVATE`). `actions` solo puede leer una instantánea, ajustar su tamaño acotado (`actions_resize`) y encolar peticiones permitidas. La barra consume la cola a través de `actions_take_requests`: las solicitudes caducan tras diez segundos y las decisiones deben coincidir con el identificador de confirmación o consentimiento vigente. El ejecutor vuelve a verificar la aprobación y su vencimiento. La cola está limitada a 32 solicitudes. Estas ventanas se excluyen de capturas mediante `WDA_EXCLUDEFROMCAPTURE` cuando Windows lo permite.
+
+El respaldo automático de proveedor (`FallbackProvider`) solo conmuta antes de emitir la primera línea de comando (evitando duplicar acciones), no conmuta silenciosamente ante errores de autenticación, abre un circuito temporal tras dos fallos consecutivos y requiere consentimiento independiente por `(proveedor, endpoint)` para cualquier respaldo remoto.
+
+## Modo manos libres (sesión continua)
+
+El modo `session` (opcional y apagado por defecto; `push` sigue siendo el predeterminado) mantiene un `AudioWorklet` local con búfer circular PCM16 a 16 kHz mono:
+
+- **El silencio y el ruido ambiente nunca salen del equipo.** Solo se envía un WAV (máx. 20 s / 2 MB) cuando el detector RMS local confirma ≥ 5 fotogramas con voz y la frase cierra por silencio (700–2000 ms, histéresis del 70 %) con ≥ 400 ms de duración.
+- **Sin aprobaciones por voz.** Durante una confirmación pendiente solo se aceptan órdenes explícitas de parada/cancelación (`cancela`, `detente`, `para`). Ninguna frase puede aprobar acciones reales; siempre se requiere clic o `Ctrl+Enter`.
+- **Control durante tareas y pausa durante TTS.** Con una tarea activa solo se procesan comandos cortos de control (`para`, `detente`, `pausa`). La captura se pausa mientras el TTS habla y espera ~300 ms tras terminar para evitar autoescucha.
+- **Límites y fin automático.** Topes configurables por minuto (`session_max_phrases_per_min`) y duración (`session_max_minutes`) aplicados en cliente y en `transcribe_audio`. Doble Esc global, botón Detener, bloqueo del escritorio (`OpenInputDesktop`), inactividad (`session_idle_minutes`), cambio de motor/micrófono o errores cierran la sesión con aviso. La transcripción parcial (`realtime`) se desactiva automáticamente en sesión con motores en la nube.
+
 ## Autorización de acciones
 
 El policy gate del cerebro clasifica de forma conservadora las acciones de interfaz como R3. La UI muestra la acción, el destino y el riesgo. Rechazo, vencimiento o parada cancelan el comando. El cliente vuelve a comprobar el destino, la tarea, la época y la identidad exacta de la acción aprobada. Consume cada aprobación una sola vez.

@@ -267,11 +267,53 @@ PROVIDER_CATALOG: dict[str, dict] = {
     },
 }
 
-# Ensure every entry explicitly declares text/voice/tts capabilities for Rust & UI.
-for _meta in PROVIDER_CATALOG.values():
+# Curated, non-binding model suggestions used only as chips/fallback when live discovery fails.
+CATALOG_DATE = '2026-12'
+_SUGGESTED_MODELS: dict[str, dict[str, list[str]]] = {
+    'OpenAI': {
+        'text': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+        'stt': ['whisper-1', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe'],
+        'tts': ['gpt-4o-mini-tts', 'tts-1'],
+    },
+    'Groq': {
+        'text': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+        'stt': ['whisper-large-v3-turbo', 'whisper-large-v3'],
+        'tts': [],
+    },
+    'ElevenLabs': {
+        'text': [],
+        'stt': ['scribe_v1'],
+        'tts': ['eleven_flash_v2_5', 'eleven_multilingual_v2'],
+    },
+    'Anthropic': {
+        'text': ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+        'stt': [],
+        'tts': [],
+    },
+    'Google Gemini': {
+        'text': ['gemini-2.0-flash', 'gemini-1.5-pro'],
+        'stt': [],
+        'tts': [],
+    },
+    'DeepSeek': {
+        'text': ['deepseek-chat', 'deepseek-reasoner'],
+        'stt': [],
+        'tts': [],
+    },
+    'Mistral': {
+        'text': ['mistral-small-latest', 'mistral-large-latest'],
+        'stt': [],
+        'tts': [],
+    },
+}
+
+# Ensure every entry explicitly declares text/voice/tts capabilities & suggested models.
+for _name, _meta in PROVIDER_CATALOG.items():
     _meta.setdefault('supports_text', True)
     _meta.setdefault('supports_voice', False)
     _meta.setdefault('supports_tts', False)
+    _meta['suggested_models'] = _SUGGESTED_MODELS.get(_name, {'text': [], 'stt': [], 'tts': []})
+    _meta['catalog_date'] = CATALOG_DATE
 
 ROUTES = {name: meta['route'] for name, meta in PROVIDER_CATALOG.items()}
 LOCAL = {name for name, meta in PROVIDER_CATALOG.items() if meta['local']}
@@ -458,3 +500,91 @@ class RealProvider:
                     await response.aclose()
                 except Exception:
                     pass
+
+
+def _is_auth_error(message: str) -> bool:
+    low = message.lower()
+    return any(tok in low for tok in ('api key', 'clave', '401', '403', 'unauthorized', 'forbidden', 'autenticación', 'autenticacion'))
+
+
+class FallbackProvider:
+    """Wraps a primary and fallback provider with a simple circuit breaker.
+
+    - Switches ONLY when the primary fails BEFORE emitting any chunk, so partial
+      actions are never duplicated across providers.
+    - Does NOT silently switch on authentication errors (the user must fix keys).
+    - After `failure_threshold` consecutive failures, skips the degraded primary
+      for `cooldown_seconds`.
+    """
+
+    def __init__(
+        self,
+        providers: list,
+        *,
+        failure_threshold: int = 2,
+        cooldown_seconds: float = 300.0,
+        clock=time.monotonic,
+    ):
+        if not providers:
+            raise ValueError('FallbackProvider requires at least one provider')
+        self.providers = list(providers)
+        self.failure_threshold = max(1, failure_threshold)
+        self.cooldown_seconds = cooldown_seconds
+        self._clock = clock
+        self._failures = 0
+        self._degraded_until = 0.0
+        self.last_usage: dict[str, int] | None = None
+        self.switched_from: str | None = None
+
+    def _label(self, provider) -> str:
+        cfg = getattr(provider, 'config', None)
+        return getattr(cfg, 'provider', None) or type(provider).__name__
+
+    def is_primary_degraded(self) -> bool:
+        return self._clock() < self._degraded_until
+
+    def reset_circuit(self) -> None:
+        self._failures = 0
+        self._degraded_until = 0.0
+
+    async def stream(
+        self,
+        text: str,
+        observation: tuple[ObservedElement, ...],
+        mode: str = 'dry-run',
+    ) -> AsyncIterator[str]:
+        self.last_usage = None
+        self.switched_from = None
+        primary = self.providers[0]
+        fallback = self.providers[1] if len(self.providers) > 1 else None
+
+        order = [fallback] if (fallback is not None and self.is_primary_degraded()) else [primary, *([fallback] if fallback else [])]
+        if fallback is not None and order == [fallback]:
+            self.switched_from = self._label(primary)
+
+        last_error: ProviderError | None = None
+        for idx, current in enumerate(order):
+            emitted = False
+            try:
+                async for chunk in current.stream(text, observation, mode):
+                    emitted = True
+                    yield chunk
+                self.last_usage = getattr(current, 'last_usage', None)
+                if current is primary:
+                    self.reset_circuit()
+                elif idx > 0:
+                    self.switched_from = self._label(primary)
+                return
+            except ProviderError as exc:
+                last_error = exc
+                if current is primary:
+                    self._failures += 1
+                    if self._failures >= self.failure_threshold:
+                        self._degraded_until = self._clock() + self.cooldown_seconds
+                # Never duplicate side effects after output has already started.
+                if emitted or _is_auth_error(str(exc)):
+                    raise
+                if idx + 1 >= len(order):
+                    raise
+        if last_error is not None:
+            raise last_error

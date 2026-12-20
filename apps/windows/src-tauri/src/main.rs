@@ -11,6 +11,7 @@ mod dictate;
 mod executor;
 mod history;
 mod input;
+mod install;
 mod notifications;
 mod notice;
 mod observe;
@@ -21,6 +22,7 @@ mod settings;
 mod stop_hook;
 mod telemetry;
 mod whisper;
+mod visual_windows;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -112,6 +114,8 @@ fn send(
         .send(Message::Text(value.to_string().into()))
         .map_err(|e| e.to_string())
 }
+static SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, detail: Option<&str>) {
     let payload = json!({
         "phase": phase,
@@ -122,6 +126,7 @@ fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, detail: Option
     let active = matches!(
         phase,
         "listening"
+            | "session"
             | "transcribing"
             | "interpreting"
             | "proposing"
@@ -205,9 +210,21 @@ fn report_phase(
 ) -> Result<(), String> {
     if !matches!(
         phase.as_str(),
-        "idle" | "listening" | "transcribing" | "error"
+        "idle" | "listening" | "session" | "transcribing" | "error"
     ) {
         return Err("Fase de interfaz no permitida.".into());
+    }
+    let is_session = phase == "session";
+    let prev = SESSION_ACTIVE.swap(is_session, Ordering::SeqCst);
+    if prev != is_session {
+        if let Some(tray) = app.tray_by_id("aresdive-tray") {
+            let tip = if is_session {
+                "AresDive · Sesión de escucha activa"
+            } else {
+                "AresDive"
+            };
+            let _ = tray.set_tooltip(Some(tip));
+        }
     }
     emit_phase(&app, &phase, detail.as_deref());
     Ok(())
@@ -546,7 +563,7 @@ fn start_task(
     let profile = settings::load_preferences(app.clone())?;
     privacy::ensure_consent(&app, &profile.provider, &profile.endpoint)?;
     let (endpoint, token) = app.state::<brain_ipc::BrainProcess>().endpoint_and_token("ws")?;
-    let provider_config = providers::configuration(&profile)?;
+    let provider_config = providers::configuration_with_fallback(&app, &profile)?;
     let provider_name = profile.provider.clone();
     let provider_is_local = privacy::is_local_provider(&profile.provider, &profile.endpoint);
     let pointer_speed = profile.pointer_speed;
@@ -1286,22 +1303,37 @@ fn toggle_command_bar(app: &tauri::AppHandle) -> Result<(), String> {
     }
 }
 
-fn exit_from_tray(app: &tauri::AppHandle) {
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
-    let active = app.state::<Session>().0.lock().map(|session| session.is_some()).unwrap_or(true);
-    if active {
-        let answer = unsafe {
-            MessageBoxW(None,
-                windows::core::w!("Hay una tarea en curso. ¿Quieres detenerla y salir de AresDive?"),
-                windows::core::w!("AresDive"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)
-        };
-        if answer != IDYES { return; }
-        CANCELLED.store(true, Ordering::SeqCst);
-        if let Ok(session) = app.state::<Session>().0.lock() {
-            if let Some(sender) = session.as_ref() { let _ = sender.send(Control::Stop); }
+pub(crate) fn force_exit_app(app: &tauri::AppHandle) {
+    CANCELLED.store(true, Ordering::SeqCst);
+    if let Ok(session) = app.state::<Session>().0.lock() {
+        if let Some(sender) = session.as_ref() {
+            let _ = sender.send(Control::Stop);
         }
     }
     app.exit(0);
+}
+
+fn exit_from_tray(app: &tauri::AppHandle) {
+    let active = app
+        .state::<Session>()
+        .0
+        .lock()
+        .map(|session| session.is_some())
+        .unwrap_or(true);
+    if active {
+        let notice = notice::Notice {
+            text: "Hay una tarea en curso. ¿Detener y salir?".into(),
+            action: Some("confirm-exit".into()),
+            secondary_action: None,
+            kind: "warning".into(),
+            key: Some("confirm-exit".into()),
+            duration_ms: 10_000,
+        };
+        if notice::push_notice(app, notice).is_ok() {
+            return;
+        }
+    }
+    force_exit_app(app);
 }
 
 #[tauri::command]
@@ -1324,30 +1356,22 @@ fn command_bar_ready(app: tauri::AppHandle) -> Result<(), String> {
     show_command_bar(app)
 }
 
+fn command_bar_size(preferred: u32, listening: bool, bubble: bool) -> (u32, u32) {
+    if bubble { (64, 56) }
+    else if listening { (preferred.clamp(168, 560), 52) }
+    else { (match preferred { 480 => 180, 560 => 190, _ => 168 }, 52) }
+}
+
 #[tauri::command]
 fn resize_command_bar(
     app: tauri::AppHandle,
-    expanded: bool,
     listening: bool,
     bubble: bool,
 ) -> Result<(), String> {
     let preferred = settings::load_preferences(app.clone())
         .unwrap_or_default()
         .bar_width;
-    let width = if bubble {
-        64
-    } else if expanded {
-        preferred.max(390)
-    } else if listening {
-        preferred
-    } else {
-        match preferred {
-            480 => 180,
-            560 => 190,
-            _ => 168,
-        }
-    };
-    let height = if bubble { 56 } else if expanded { 440 } else { 52 };
+    let (width, height) = command_bar_size(preferred, listening, bubble);
     let window = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
     window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
     BAR_BUBBLE.store(bubble, Ordering::SeqCst);
@@ -1403,7 +1427,11 @@ fn main() {
                                 let _ = show_command_bar(app.clone());
                             }
                             if let Some(bar) = app.get_webview_window("command-bar") {
-                                if keys.1 {
+                                if prefs.listen_mode == "session" {
+                                    if pressed {
+                                        let _ = bar.emit("voice:session", "toggle");
+                                    }
+                                } else if keys.1 {
                                     let _ = bar.emit("voice:hold", pressed);
                                 } else if pressed {
                                     let _ = bar.emit("voice:toggle", ());
@@ -1538,12 +1566,13 @@ fn main() {
                 }
             }
             let toggle = MenuItem::with_id(app, "toggle-bar", "Mostrar u ocultar barra", true, None::<&str>)?;
+            let toggle_session = MenuItem::with_id(app, "toggle-session", "Iniciar o detener escucha continua", true, None::<&str>)?;
             let show = MenuItem::with_id(app, "show", "Abrir panel", true, None::<&str>)?;
             let command = MenuItem::with_id(app, "command", "Nueva tarea", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Configuración", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle, &command, &show, &settings_item, &separator, &quit])?;
+            let menu = Menu::with_items(app, &[&toggle, &toggle_session, &command, &show, &settings_item, &separator, &quit])?;
             let brand_icon = app_icon_image();
             for label in ["main", "command-bar", "settings"] {
                 if let Some(win) = app.get_webview_window(label) {
@@ -1558,6 +1587,12 @@ fn main() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_tray_window(app, "show"),
                     "toggle-bar" => { let _ = toggle_command_bar(app); }
+                    "toggle-session" => {
+                        let _ = show_command_bar(app.clone());
+                        if let Some(bar) = app.get_webview_window("command-bar") {
+                            let _ = bar.emit("voice:session", "toggle");
+                        }
+                    }
                     "settings" => { let _ = settings::show_settings(app.clone(), None); }
                     "command" => { let _ = show_command_bar(app.clone()); }
                     "quit" => exit_from_tray(app),
@@ -1587,6 +1622,51 @@ fn main() {
             {
                 set_tray_monitor(app.handle().clone(), true);
             }
+            {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<()>(2);
+                stop_hook::set_session_stop_notifier(tx);
+                let stop_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    while rx.recv().is_ok() {
+                        if let Some(bar) = stop_handle.get_webview_window("command-bar") {
+                            let _ = bar.emit("voice:session", "stop");
+                        }
+                    }
+                });
+            }
+            // Stop an active listening session when the workstation desktop locks.
+            {
+                let lock_handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if !SESSION_ACTIVE.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let locked = unsafe {
+                        use windows::Win32::System::StationsAndDesktops::{
+                            CloseDesktop, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+                            DESKTOP_CONTROL_FLAGS,
+                        };
+                        match OpenInputDesktop(
+                            DESKTOP_CONTROL_FLAGS(0),
+                            false,
+                            DESKTOP_ACCESS_FLAGS(0x0001),
+                        ) {
+                            Ok(h) => {
+                                let _ = CloseDesktop(h);
+                                false
+                            }
+                            Err(_) => true,
+                        }
+                    };
+                    if locked {
+                        SESSION_ACTIVE.store(false, Ordering::SeqCst);
+                        if let Some(bar) = lock_handle.get_webview_window("command-bar") {
+                            let _ = bar.emit("voice:session", "lock");
+                        }
+                    }
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1602,9 +1682,13 @@ fn main() {
         .manage(brain_ipc::BrainProcess::default())
         .manage(privacy::SessionEgress::default())
         .manage(telemetry::TelemetryState::default())
+        .manage(install::InstallState::default())
         .invoke_handler(tauri::generate_handler![
             whisper::install_whisper,
             whisper::whisper_status,
+            whisper::delete_whisper_model,
+            install::install_status,
+            install::cancel_install,
             providers::open_provider_portal,
             providers::list_providers,
             providers::voice_ready,
@@ -1659,10 +1743,12 @@ fn main() {
             actions::actions_update,
             actions::actions_ready,
             actions::actions_request,
+            actions::actions_resize,
             actions::actions_take_requests,
             actions::actions_visibility,
             quit_app,
             notice::show_notice,
+            notice::dismiss_notice,
             notice::notice_ready,
             notice::notice_action,
             hide_command_bar,
@@ -1685,6 +1771,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_bar_height_stays_compact_for_every_state() {
+        for width in [0, 390, 480, 560, u32::MAX] {
+            for listening in [false, true] {
+                for bubble in [false, true] {
+                    let (w, h) = command_bar_size(width, listening, bubble);
+                    assert!(h <= 56 && w <= 560);
+                }
+            }
+        }
+    }
 
     #[test]
     fn tray_toggle_collapses_bar_and_restores_bubble_or_hidden_bar() {
@@ -1791,7 +1889,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(include_str!("../capabilities/actions.json")).unwrap();
         let commands: Vec<_> = parsed["permissions"].as_array().unwrap().iter()
             .filter_map(Value::as_str).filter(|s| s.starts_with("allow-")).collect();
-        assert_eq!(commands, ["allow-actions-ready", "allow-actions-request"]);
+        assert_eq!(commands, ["allow-actions-ready", "allow-actions-request", "allow-actions-resize"]);
     }
 
     #[test]
@@ -1899,6 +1997,28 @@ fn parse_keys(p: &settings::Preferences) -> Result<Vec<Shortcut>, String> {
     }
     Ok(keys)
 }
+fn friendly_shortcut_label(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| match part.trim().to_ascii_lowercase().as_str() {
+            "control" | "ctrl" => "Ctrl".to_string(),
+            "shift" => "Shift".to_string(),
+            "alt" => "Alt".to_string(),
+            "super" | "meta" => "Win".to_string(),
+            "space" => "Espacio".to_string(),
+            s if s.starts_with("key") && s.len() == 4 => s[3..].to_ascii_uppercase(),
+            s if s.starts_with("digit") && s.len() == 6 => s[5..].to_string(),
+            other => {
+                let mut chars = other.chars();
+                match chars.next() {
+                    Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<(), String> {
     let next = parse_keys(p)?;
     let state = app.state::<KeyBindings>();
@@ -1910,7 +2030,10 @@ fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<(), St
             for new in added {
                 let _ = manager.unregister(new);
             }
-            return Err(format!("Atajo no disponible en Windows: {key}"));
+            return Err(format!(
+                "Atajo no disponible en Windows: {}. Otra aplicación podría estar usándolo.",
+                friendly_shortcut_label(&key.to_string())
+            ));
         }
         added.push(key);
     }

@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiAddress, voiceProviders } from "./provider-picker";
-import { classifyModels } from "./provider-autofill";
 import {
   Combobox,
   ComboboxContent,
@@ -14,11 +14,31 @@ import {
 } from "@/components/ui/combobox";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { ModelPicker, useModelCatalog } from "./model-picker";
-import { ProviderCredentials } from "./provider-credentials";
+import {
+  ProviderCredentials,
+  type PendingKeyAction,
+} from "./provider-credentials";
 import type { Preferences } from "./preferences";
 
 const local = "Whisper local";
 const engines = [local, ...voiceProviders];
+
+type InstallProgress = {
+  id: string;
+  title: string;
+  stage: string;
+  percent: number | null;
+  bytes_done: number | null;
+  bytes_total: number | null;
+  eta_s: number | null;
+  state: "running" | "done" | "error" | "cancelled";
+  message: string | null;
+};
+
+function fmtMb(bytes: number | null) {
+  if (!bytes || bytes <= 0) return "";
+  return `${Math.round(bytes / 1_000_000)} MB`;
+}
 
 function WhisperPanel({
   model,
@@ -28,8 +48,11 @@ function WhisperPanel({
   change: (s: string) => void;
 }) {
   const [ready, setReady] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<InstallProgress | null>(null);
   const [status, setStatus] = useState("");
+  const installId = `whisper:${model}`;
+  const busy = progress?.state === "running";
+
   useEffect(() => {
     let active = true;
     setReady(null);
@@ -41,27 +64,64 @@ function WhisperPanel({
       .catch((e) => {
         if (active) setStatus(String(e));
       });
-    const off = listen<string>("whisper:stage", (e) => {
+    void invoke<InstallProgress | null>("install_status", { id: installId })
+      .then((snap) => {
+        if (active && snap) setProgress(snap);
+      })
+      .catch(() => undefined);
+    const offProg = listen<InstallProgress>("install:progress", ({ payload }) => {
+      if (!active || payload.id !== installId) return;
+      setProgress(payload);
+      if (payload.state === "done") {
+        setReady(true);
+        setStatus("Listo para transcribir.");
+      } else if (payload.state === "error" || payload.state === "cancelled") {
+        setStatus(payload.message ?? "");
+      }
+    });
+    const offStage = listen<string>("whisper:stage", (e) => {
       if (active) setStatus(e.payload);
     });
     return () => {
       active = false;
-      void off.then((fn) => fn());
+      void offProg.then((fn) => fn());
+      void offStage.then((fn) => fn());
     };
-  }, [model]);
+  }, [model, installId]);
+
   async function install() {
-    setBusy(true);
     setStatus("Preparando instalación…");
     try {
       await invoke("install_whisper", { model });
       setReady(true);
-      setStatus("");
     } catch (e) {
       setStatus(String(e));
-    } finally {
-      setBusy(false);
     }
   }
+
+  async function removeModel() {
+    setStatus("Eliminando modelo…");
+    try {
+      await invoke("delete_whisper_model", { model });
+      setReady(false);
+      setProgress(null);
+      setStatus("Modelo eliminado.");
+    } catch (e) {
+      setStatus(String(e));
+    }
+  }
+
+  async function reinstall() {
+    try {
+      await invoke("delete_whisper_model", { model });
+      setReady(false);
+      setProgress(null);
+      await install();
+    } catch (e) {
+      setStatus(String(e));
+    }
+  }
+
   return (
     <>
       <div className="option-row">
@@ -77,55 +137,112 @@ function WhisperPanel({
               <option key={m}>{m}</option>
             ))}
           </select>
-          <Button
-            type="button"
-            disabled={ready !== false || busy}
-            onClick={() => void install()}
-          >
-            {busy ? "Instalando…" : ready ? "Instalado" : "Instalar"}
-          </Button>
+          {ready ? (
+            <>
+              <span
+                role="status"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "4px 10px",
+                  borderRadius: 6,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--ad-success, #22c55e)",
+                  border:
+                    "1px solid color-mix(in srgb, var(--ad-success, #22c55e) 40%, transparent)",
+                  background:
+                    "color-mix(in srgb, var(--ad-success, #22c55e) 12%, transparent)",
+                }}
+              >
+                <Check size={13} /> Instalado
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void reinstall()}
+              >
+                Reinstalar
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void removeModel()}
+              >
+                Eliminar
+              </Button>
+            </>
+          ) : busy ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void invoke("cancel_install", { id: installId })}
+            >
+              Cancelar
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              disabled={ready !== false}
+              onClick={() => void install()}
+            >
+              Instalar
+            </Button>
+          )}
         </div>
       </div>
-      <FieldDescription role="status">
+      {busy && progress && (
+        <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
+          <progress
+            aria-label={`Progreso de ${progress.title}`}
+            max={100}
+            value={progress.percent ?? undefined}
+            style={{ width: "100%", height: 6 }}
+          />
+          <small role="status" aria-live="polite">
+            {progress.stage}
+            {progress.percent != null ? ` · ${progress.percent} %` : ""}
+            {progress.bytes_done && progress.bytes_total
+              ? ` · ${fmtMb(progress.bytes_done)} / ≈ ${fmtMb(progress.bytes_total)}`
+              : ""}
+          </small>
+        </div>
+      )}
+      <FieldDescription role="status" aria-live="polite">
         {status ||
           (ready
             ? "Listo para transcribir en español con la CPU."
-            : ready === null
-              ? "Comprobando archivos…"
-              : "Instalar descarga el motor y el modelo desde PyPI y Hugging Face. Requiere Python 3 de 64 bits con py y espacio libre.")}
+            : "Descarga el motor oficial de Python y el modelo local.")}
       </FieldDescription>
       <FieldDescription>
-        El audio se procesa en este equipo. El texto se envía al modelo de
-        tareas seleccionado al hablar.
+        El audio se procesa en este equipo. El texto se envía al modelo de tareas
+        seleccionado al hablar.
       </FieldDescription>
     </>
   );
 }
+
 export function VoiceSettings({
   value,
   onChange,
+  pendingAction,
+  onQueueKey,
 }: {
   value: Preferences;
-  onChange: (value: Preferences) => void;
+  onChange: (next: Preferences) => void;
+  pendingAction?: PendingKeyAction;
+  onQueueKey?: (id: string, action: PendingKeyAction | null) => void;
 }) {
-  const profile = {
+  const profile: Preferences = {
     ...value,
     provider: value.voice_provider,
     model: value.voice_model,
     endpoint: value.voice_endpoint,
   };
   const models = useModelCatalog(profile);
-  // Autofill voice model from live provider STT catalog when empty (always editable afterwards).
-  useEffect(() => {
-    if (value.voice_provider === local || value.voice_model.trim() || !models.models.length) {
-      return;
-    }
-    const { stt } = classifyModels(models.models);
-    const chosen = stt[0] ?? models.models[0];
-    if (chosen) {
-      onChange({ ...value, voice_model: chosen });
-    }
-  }, [models.models, value.voice_provider, value.voice_model]);
   return (
     <>
       <Field>
@@ -162,9 +279,6 @@ export function VoiceSettings({
         </Combobox>
         <FieldDescription>
           Puede ser distinto del modelo que ejecuta las tareas.
-          {value.voice_provider === "ElevenLabs"
-            ? " Para transcripción con ElevenLabs usa el ID manual scribe_v1 si no aparece en la lista."
-            : ""}
         </FieldDescription>
       </Field>
       {value.voice_provider === local ? (
@@ -176,14 +290,14 @@ export function VoiceSettings({
         <>
           <ModelPicker
             key={models.scope}
+            speech
             catalog={models}
             value={value.voice_model}
             select={(voice_model) => onChange({ ...value, voice_model })}
-            speech
           />
           <ApiAddress
             key={value.voice_provider}
-            id="speech-url"
+            id="speech-endpoint"
             provider={value.voice_provider}
             value={value.voice_endpoint}
             onChange={(voice_endpoint) =>
@@ -191,10 +305,12 @@ export function VoiceSettings({
             }
           />
           <ProviderCredentials
-            catalog={models}
-            key={JSON.stringify([profile.provider, profile.endpoint])}
-            profile={profile}
             speech
+            catalog={models}
+            key={JSON.stringify([value.voice_provider, value.voice_endpoint])}
+            profile={profile}
+            pendingAction={pendingAction}
+            onQueueKey={onQueueKey}
           />
         </>
       )}

@@ -17,6 +17,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
 static WATCHED_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static HUMAN_INPUT: AtomicBool = AtomicBool::new(false);
+static SESSION_STOP_TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> =
+    std::sync::OnceLock::new();
 static KEYS: Mutex<KeyState> = Mutex::new(KeyState {
     down: false,
     previous: None,
@@ -64,6 +66,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 ) {
                     crate::desktop::stop_speech();
                     STOP.store(true, Ordering::SeqCst);
+                    if let Some(tx) = SESSION_STOP_TX.get() {
+                        let _ = tx.try_send(());
+                    }
                 }
             }
         }
@@ -118,6 +123,10 @@ pub fn start() {
         let _ = UnhookWindowsHookEx(mouse);
     });
 }
+pub fn set_session_stop_notifier(tx: std::sync::mpsc::SyncSender<()>) {
+    let _ = SESSION_STOP_TX.set(tx);
+}
+
 pub fn available() -> bool {
     READY.load(Ordering::SeqCst)
 }

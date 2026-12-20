@@ -124,7 +124,7 @@
 .settings-tabs [aria-selected="true"] {
   color: var(--foreground);
   font-weight: 600;
-  box-shadow: inset 0 -2px #ed2348;
+  box-shadow: inset 0 -2px var(--primary);
   background: transparent;
 }
 .settings-body {
@@ -335,7 +335,7 @@
 .charts svg {
   width: 100%;
   height: 72px;
-  color: #f06a80;
+  color: var(--primary);
 }
 .launcher.command-card {
   border-radius: 12px;
@@ -428,7 +428,7 @@
 .charts svg {
   width: 100%;
   height: 58px;
-  color: #f06a80;
+  color: var(--primary);
 }
 
 @media (max-width: 450px) {
@@ -625,7 +625,7 @@
 .excluded-chip button { background: none; border: none; color: var(--muted-foreground); cursor: pointer; padding: 0 2px; line-height: 1; }
 .excluded-chip button:hover { color: var(--foreground); }
 .perf-spark { background: var(--control); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 4px; }
-.perf-spark svg { width: 100%; height: 54px; color: #f06a80; margin-top: 6px; }
+.perf-spark svg { width: 100%; height: 54px; color: var(--primary); margin-top: 6px; }
 .perf-headline { font-size: 14px !important; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .perf-tok-badge { font-size: 18px; font-weight: 600; color: var(--foreground); white-space: nowrap; }
 .perf-submetrics { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--muted-foreground); margin-top: 6px; }
@@ -654,7 +654,11 @@
 .bubble-status { position: absolute; right: 5px; bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
 .bubble-content[data-state="working"] .bubble-status { background: var(--ad-success); }
 .bubble-content[data-state="paused"] .bubble-status { background: var(--ad-warning); }
-.bubble-close { position: absolute; top: 0; right: 0; width: 24px; height: 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--secondary); color: var(--foreground); box-shadow: 0 3px 8px #0005; opacity: 0; pointer-events: none; cursor: pointer; }
+.bubble-content[data-state="idle"][data-provider-state="connected"] .bubble-status { background: var(--ad-success); }
+.bubble-content[data-state="idle"][data-provider-state="slow"] .bubble-status { background: var(--ad-warning); }
+.bubble-content[data-state="idle"][data-provider-state="down"] .bubble-status { background: var(--destructive); }
+.bubble-content[data-state="idle"][data-provider-state="local"] .bubble-status { background: #3b82f6; }
+.bubble-close { position: absolute; top: 0; right: 0; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--secondary); color: var(--foreground); box-shadow: 0 3px 8px #0005; opacity: 0; pointer-events: none; cursor: pointer; }
 .bubble-close::after { content: ""; position: absolute; left: 2px; bottom: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--secondary); }
 .bubble-content:hover .bubble-close, .bubble-content:focus-within .bubble-close { opacity: 1; pointer-events: auto; }
 .bubble-open:focus-visible, .bubble-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }

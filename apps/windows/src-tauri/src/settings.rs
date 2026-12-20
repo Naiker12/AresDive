@@ -80,6 +80,15 @@ pub struct Preferences {
     pub execution_mode: String,
     pub pointer_speed: u16,
     pub fallback_local: bool,
+    pub fallback_provider: String,
+    pub fallback_model: String,
+    pub fallback_endpoint: String,
+    pub fallback_mode: String,
+    pub listen_mode: String,
+    pub session_silence_ms: u16,
+    pub session_idle_minutes: u16,
+    pub session_max_phrases_per_min: u16,
+    pub session_max_minutes: u16,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -160,6 +169,15 @@ impl Default for Preferences {
             execution_mode: "dry-run".into(),
             pointer_speed: 100,
             fallback_local: false,
+            fallback_provider: String::new(),
+            fallback_model: String::new(),
+            fallback_endpoint: String::new(),
+            fallback_mode: "off".into(),
+            listen_mode: "push".into(),
+            session_silence_ms: 1200,
+            session_idle_minutes: 2,
+            session_max_phrases_per_min: 30,
+            session_max_minutes: 60,
         }
     }
 }
@@ -276,8 +294,16 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         || !(70..=100).contains(&preferences.opacity)
         || !["dictate", "dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
         || preferences.pointer_speed > 300
+        || !["push", "session", "wake"].contains(&preferences.listen_mode.as_str())
+        || !(700..=2000).contains(&preferences.session_silence_ms)
+        || !(1..=30).contains(&preferences.session_idle_minutes)
+        || !(5..=120).contains(&preferences.session_max_phrases_per_min)
+        || !(5..=240).contains(&preferences.session_max_minutes)
     {
         return Err("Preferencias fuera de rango".into());
+    }
+    if preferences.hold && preferences.listen_mode == "session" {
+        return Err("No puedes activar 'Mantener pulsado' y 'Sesión continua' al mismo tiempo.".into());
     }
     if preferences.provider.len() > 100
         || preferences.model.len() > 200

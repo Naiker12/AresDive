@@ -195,6 +195,12 @@
           "markdownDescription": "Enables the actions_request command without any pre-configured scope."
         },
         {
+          "description": "Enables the actions_resize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-resize",
+          "markdownDescription": "Enables the actions_resize command without any pre-configured scope."
+        },
+        {
           "description": "Enables the actions_take_requests command without any pre-configured scope.",
           "type": "string",
           "const": "allow-actions-take-requests",
@@ -231,6 +237,12 @@
           "markdownDescription": "Enables the cancel_inspection command without any pre-configured scope."
         },
         {
+          "description": "Enables the cancel_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-cancel-install",
+          "markdownDescription": "Enables the cancel_install command without any pre-configured scope."
+        },
+        {
           "description": "Enables the capture_foreground command without any pre-configured scope.",
           "type": "string",
           "const": "allow-capture-foreground",
@@ -265,6 +277,18 @@
           "type": "string",
           "const": "allow-delete-provider-key",
           "markdownDescription": "Enables the delete_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_whisper_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-whisper-model",
+          "markdownDescription": "Enables the delete_whisper_model command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the dismiss_notice command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-dismiss-notice",
+          "markdownDescription": "Enables the dismiss_notice command without any pre-configured scope."
         },
         {
           "description": "Enables the edit_shortcut command without any pre-configured scope.",
@@ -313,6 +337,12 @@
           "type": "string",
           "const": "allow-install-ollama",
           "markdownDescription": "Enables the install_ollama command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-status",
+          "markdownDescription": "Enables the install_status command without any pre-configured scope."
         },
         {
           "description": "Enables the install_whisper command without any pre-configured scope.",
@@ -597,6 +627,12 @@
           "markdownDescription": "Denies the actions_request command without any pre-configured scope."
         },
         {
+          "description": "Denies the actions_resize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-resize",
+          "markdownDescription": "Denies the actions_resize command without any pre-configured scope."
+        },
+        {
           "description": "Denies the actions_take_requests command without any pre-configured scope.",
           "type": "string",
           "const": "deny-actions-take-requests",
@@ -633,6 +669,12 @@
           "markdownDescription": "Denies the cancel_inspection command without any pre-configured scope."
         },
         {
+          "description": "Denies the cancel_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-cancel-install",
+          "markdownDescription": "Denies the cancel_install command without any pre-configured scope."
+        },
+        {
           "description": "Denies the capture_foreground command without any pre-configured scope.",
           "type": "string",
           "const": "deny-capture-foreground",
@@ -667,6 +709,18 @@
           "type": "string",
           "const": "deny-delete-provider-key",
           "markdownDescription": "Denies the delete_provider_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_whisper_model command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-whisper-model",
+          "markdownDescription": "Denies the delete_whisper_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the dismiss_notice command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-dismiss-notice",
+          "markdownDescription": "Denies the dismiss_notice command without any pre-configured scope."
         },
         {
           "description": "Denies the edit_shortcut command without any pre-configured scope.",
@@ -715,6 +769,12 @@
           "type": "string",
           "const": "deny-install-ollama",
           "markdownDescription": "Denies the install_ollama command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-status",
+          "markdownDescription": "Denies the install_status command without any pre-configured scope."
         },
         {
           "description": "Denies the install_whisper command without any pre-configured scope.",

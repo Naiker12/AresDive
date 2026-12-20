@@ -32,10 +32,10 @@ La transcripción puede usar Whisper local instalado por el usuario, OpenAI, Gro
 | --- | --- |
 | Barra de voz | Ventana compacta, activación por micrófono o atajo, onda de audio, estados, actividad y confirmaciones. La transcripción parcial consulta fragmentos acumulados y la final inicia la tarea. |
 | Modelos | Selector de proveedores y consulta de catálogos cuando el servicio los ofrece. Permite introducir un identificador manual, configurar una URL, guardar la clave en Windows y probar la conexión. |
-| Voz y audio | Selección de micrófono, supresión de ruido, sensibilidad, fin por silencio, transcripción parcial, idioma, voz de Windows, dispositivo de salida, velocidad y volumen. |
+| Voz y audio | Selección de micrófono, supresión de ruido, sensibilidad, fin por silencio, modo **Sesión continua** (manos libres, opcional y apagado por defecto), transcripción parcial, idioma, voz de Windows, dispositivo de salida, velocidad y volumen. |
 | Atajos | Combinaciones configurables para hablar, mostrar la barra, abrir ajustes, confirmar y cambiar temporalmente de modo. Doble Esc detiene la tarea. |
 | Privacidad | Captura local a petición, bloqueo ante campos de contraseña detectados o inspección incompleta, exclusiones por ejecutable y retención del historial. La vista previa puede ocultar rostros y texto detectados por Windows. |
-| General | Tema, transparencia, tamaño de la barra, inicio con Windows, inicio en bandeja y notificaciones de tarea. |
+| General | Tema, transparencia, acento y cursor guía en vivo, tamaño y posición de la barra (**arriba por defecto**, configurable abajo), burbuja al ocultar, inicio con Windows, inicio en bandeja y notificaciones de tarea. |
 | Rendimiento | CPU y memoria del sistema y del proceso principal, GPU, NPU cuando Windows expone datos y tiempos de tarea y transcripción disponibles. Se puede cambiar la prioridad del proceso principal. |
 
 Las consultas parciales de voz remota envían audio varias veces y pueden consumir cuota. Las máscaras visuales son aproximadas, pueden omitir contenido y solo se aplican a la vista previa local. No modifican la ventana capturada ni eliminan datos de los nombres de controles enviados al proveedor. La captura se cancela si falla el análisis visual solicitado. La detección de rostros aún no se ha validado con un conjunto representativo de imágenes.

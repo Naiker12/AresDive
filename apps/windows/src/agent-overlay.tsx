@@ -10,6 +10,7 @@ import { spring } from "@/motion/tokens";
 export type AgentPhase =
   | "idle"
   | "listening"
+  | "session"
   | "transcribing"
   | "interpreting"
   | "proposing"
@@ -39,6 +40,7 @@ const icons: Record<IconMode, string> = {
 const phaseCopy: Record<AgentPhase, Copy> = {
   idle: { title: "AresDive", detail: "Preparado", icon: "idle" },
   listening: { title: "Escuchando", detail: "Puedes hablar", icon: "listening" },
+  session: { title: "Sesión de escucha", detail: "Micrófono abierto · Esc Esc para detener", icon: "listening" },
   transcribing: { title: "Transcribiendo", detail: "Procesando tu voz", icon: "listening" },
   interpreting: { title: "Interpretando", detail: "Analizando tu petición", icon: "working" },
   proposing: { title: "Proponiendo acción", detail: "Preparando el siguiente paso", icon: "working" },
@@ -64,7 +66,7 @@ export function AgentOverlay() {
       if (payload.phase in phaseCopy) {
         setPhase(payload.phase);
         setDetailOverride(payload.detail ?? null);
-        if (payload.phase !== "listening" && orbRef.current) {
+        if (payload.phase !== "listening" && payload.phase !== "session" && orbRef.current) {
           orbRef.current.style.transform = "";
           orbRef.current.style.opacity = "";
         }

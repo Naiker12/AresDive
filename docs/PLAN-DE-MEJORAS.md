@@ -167,7 +167,7 @@ Orden recomendado al final (§6). Cada épica trae **qué**, **dónde tocar**, *
 4. Escuchar cambios de resolución/DPI/barra de tareas (mensaje `WM_SETTINGCHANGE`/`WM_DISPLAYCHANGE`, o simplemente recalcular al mostrar la barra y al recibir `ScaleFactorChanged`/`Moved` de Tauri).
 5. **La barra deja de redimensionarse a 440 px.** Todo lo que hoy se expande (errores, pasos, confirmación) se mueve a `notice` y `actions` (§4.3 y §4.4). `resize_command_bar` queda solo para cambiar ancho entre reposo y escuchando, y se ancla **por el borde inferior**.
 6. Posición persistente: si el usuario arrastra la barra (ya existe `data-tauri-drag-region`), guardar `bar_anchor_x` y `bar_edge_margin` y volver a usarlos. Doble clic en la zona de arrastre = volver al centro.
-7. Nuevo ajuste `bar_position: "dock-bottom" | "dock-top" | "free"` (por defecto `dock-bottom`).
+7. Nuevo ajuste `bar_position: "top" | "bottom"` (por defecto `"top"`).
 
 **Aceptación:** con la barra de tareas abajo, arriba o a un lado, la barra no se superpone con ella; al cambiar de monitor o escala (100/150/200 %) se recoloca sola; ningún estado de la barra cambia su altura.
 

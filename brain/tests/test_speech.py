@@ -103,6 +103,24 @@ def test_elevenlabs_catalog_and_capability_guards():
         raise AssertionError("voice-only provider should not be allowed for text planning")
 
 
+def test_segmenter_style_pcm16_16khz_mono_wav_is_accepted():
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+        # 0.5 s of silence matching PhraseSegmenter output format
+        wav_file.writeframes(b"\x00\x00" * 8000)
+    data = buf.getvalue()
+    assert len(data) <= 2 * 1024 * 1024
+    recording = speech.audio_file(data)
+    assert recording.name == "voice.wav"
+    recording.close()
+
+
 def test_tts_endpoint_requires_auth_and_returns_binary_audio(monkeypatch):
     monkeypatch.setenv("ARESDIVE_TOKEN", TEST_TOKEN)
 

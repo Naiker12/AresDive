@@ -185,11 +185,34 @@ fn local_name(name: &str) -> bool {
         && tags.next().is_none()
 }
 #[tauri::command]
-pub async fn install_ollama(window: tauri::WebviewWindow, model: String) -> Result<(), String> {
+pub async fn install_ollama(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    model: String,
+) -> Result<(), String> {
+    use tauri::Manager;
     if window.label() != "settings" || !local_name(&model) {
         return Err("Identificador de Ollama no válido".into());
     }
-    // Only an explicit installation may contact the local pull endpoint.
+    let id = format!("ollama:{model}");
+    let title = format!("Ollama · {model}");
+    let state = app.state::<crate::install::InstallState>();
+    let cancel_flag = state.begin(&id);
+    state.publish(
+        &app,
+        crate::install::InstallProgress {
+            id: id.clone(),
+            title: title.clone(),
+            stage: "Conectando con Ollama…".into(),
+            percent: Some(0),
+            bytes_done: None,
+            bytes_total: None,
+            eta_s: None,
+            state: "running".into(),
+            message: None,
+        },
+        true,
+    );
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -197,30 +220,167 @@ pub async fn install_ollama(window: tauri::WebviewWindow, model: String) -> Resu
         .timeout(std::time::Duration::from_secs(7200))
         .build()
         .map_err(|_| "No se pudo iniciar la instalación")?;
-    let response = client
+    let mut response = match client
         .post("http://127.0.0.1:11434/api/pull")
         .header("Content-Type", "application/json")
-        .body(serde_json::json!({"model":model,"stream":false}).to_string())
+        .body(serde_json::json!({"model": model, "stream": true}).to_string())
         .send()
         .await
-        .map_err(|_| {
-            "No se pudo conectar con Ollama. Abre Ollama en este equipo y vuelve a intentarlo."
-        })?;
+    {
+        Ok(r) => r,
+        Err(_) => {
+            let msg = "No se pudo conectar con Ollama. Abre Ollama en este equipo y vuelve a intentarlo.";
+            state.publish(
+                &app,
+                crate::install::InstallProgress {
+                    id,
+                    title,
+                    stage: "Error".into(),
+                    percent: None,
+                    bytes_done: None,
+                    bytes_total: None,
+                    eta_s: None,
+                    state: "error".into(),
+                    message: Some(msg.into()),
+                },
+                true,
+            );
+            return Err(msg.into());
+        }
+    };
     if !response.status().is_success() {
-        return Err(format!(
+        let msg = format!(
             "Ollama no pudo instalar el modelo ({}). Revisa el nombre y el espacio disponible.",
             response.status()
-        ));
+        );
+        state.publish(
+            &app,
+            crate::install::InstallProgress {
+                id,
+                title,
+                stage: "Error".into(),
+                percent: None,
+                bytes_done: None,
+                bytes_total: None,
+                eta_s: None,
+                state: "error".into(),
+                message: Some(msg.clone()),
+            },
+            true,
+        );
+        return Err(msg);
     }
-    let data = response
-        .bytes()
+    let mut buf = String::new();
+    let mut succeeded = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| "Descarga interrumpida")?;
-    let result: serde_json::Value =
-        serde_json::from_slice(&data).map_err(|_| "Respuesta de Ollama no válida")?;
-    if result["status"] != "success" {
-        return Err("Ollama no confirmó la instalación".into());
+        .map_err(|_| "Descarga interrumpida".to_string())?
+    {
+        if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            state.publish(
+                &app,
+                crate::install::InstallProgress {
+                    id,
+                    title,
+                    stage: "Cancelado".into(),
+                    percent: None,
+                    bytes_done: None,
+                    bytes_total: None,
+                    eta_s: None,
+                    state: "cancelled".into(),
+                    message: Some("Instalación cancelada.".into()),
+                },
+                true,
+            );
+            return Err("Instalación cancelada.".into());
+        }
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(nl) = buf.find('\n') {
+            let line = buf[..nl].to_string();
+            buf.drain(..=nl);
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                if let Some(err_msg) = v["error"].as_str() {
+                    let msg = format!("Ollama: {err_msg}");
+                    state.publish(
+                        &app,
+                        crate::install::InstallProgress {
+                            id,
+                            title,
+                            stage: "Error".into(),
+                            percent: None,
+                            bytes_done: None,
+                            bytes_total: None,
+                            eta_s: None,
+                            state: "error".into(),
+                            message: Some(msg.clone()),
+                        },
+                        true,
+                    );
+                    return Err(msg);
+                }
+            }
+            if let Some((stage, pct, done, total)) = crate::install::parse_ollama_progress(&line) {
+                if stage == "success" {
+                    succeeded = true;
+                } else {
+                    state.publish(
+                        &app,
+                        crate::install::InstallProgress {
+                            id: id.clone(),
+                            title: title.clone(),
+                            stage,
+                            percent: pct,
+                            bytes_done: done,
+                            bytes_total: total,
+                            eta_s: None,
+                            state: "running".into(),
+                            message: None,
+                        },
+                        false,
+                    );
+                }
+            }
+        }
     }
+    if !succeeded {
+        let msg = "Ollama no confirmó la instalación";
+        state.publish(
+            &app,
+            crate::install::InstallProgress {
+                id,
+                title,
+                stage: "Error".into(),
+                percent: None,
+                bytes_done: None,
+                bytes_total: None,
+                eta_s: None,
+                state: "error".into(),
+                message: Some(msg.into()),
+            },
+            true,
+        );
+        return Err(msg.into());
+    }
+    state.publish(
+        &app,
+        crate::install::InstallProgress {
+            id,
+            title,
+            stage: "Instalado".into(),
+            percent: Some(100),
+            bytes_done: None,
+            bytes_total: None,
+            eta_s: None,
+            state: "done".into(),
+            message: Some(format!("Ollama instaló {model}.")),
+        },
+        true,
+    );
+    crate::notifications::show(&app, &format!("Ollama instaló {model}."));
     Ok(())
 }
 #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-actions-resize"
+description = "Enables the actions_resize command without any pre-configured scope."
+commands.allow = ["actions_resize"]
+
+[[permission]]
+identifier = "deny-actions-resize"
+description = "Denies the actions_resize command without any pre-configured scope."
+commands.deny = ["actions_resize"]

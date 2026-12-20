@@ -96,6 +96,54 @@ pub fn delete_provider_key(profile: Preferences) -> Result<(), String> {
 }
 
 pub fn configuration(profile: &Preferences) -> Result<Value, String> {
+    configuration_with_key(profile, None)
+}
+
+fn fallback_profile(profile: &Preferences) -> Option<Preferences> {
+    if profile.fallback_mode != "auto" {
+        return None;
+    }
+    let provider = profile.fallback_provider.trim();
+    let model = profile.fallback_model.trim();
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    if provider == profile.provider.trim()
+        && profile.fallback_endpoint.trim_end_matches('/') == profile.endpoint.trim_end_matches('/')
+    {
+        return None;
+    }
+    let mut fb = profile.clone();
+    fb.provider = provider.to_string();
+    fb.model = model.to_string();
+    fb.endpoint = profile.fallback_endpoint.clone();
+    Some(fb)
+}
+
+/// Builds the primary `provider_config` and attaches an optional nested `fallback`
+/// configuration only when `fallback_mode == "auto"` AND the fallback is either local
+/// or already has its own explicit consent for `(provider, endpoint)`.
+pub fn configuration_with_fallback(
+    app: &tauri::AppHandle,
+    profile: &Preferences,
+) -> Result<Value, String> {
+    let mut primary = configuration(profile)?;
+    if let Some(fb) = fallback_profile(profile) {
+        let allowed = is_local_provider(&fb.provider, &fb.endpoint)
+            || crate::privacy::has_consent_for(app, &fb.provider, &fb.endpoint).unwrap_or(false);
+        if allowed {
+            if let Ok(fb_cfg) = configuration(&fb) {
+                primary["fallback"] = fb_cfg;
+            }
+        }
+    }
+    Ok(primary)
+}
+
+pub fn configuration_with_key(
+    profile: &Preferences,
+    override_key: Option<&str>,
+) -> Result<Value, String> {
     validate(profile)?;
     if profile.provider.trim().is_empty() {
         return Err("NO_PROVIDER:No hay un proveedor de IA configurado. Elígelo en Configuración → Modelos.".into());
@@ -108,7 +156,10 @@ pub fn configuration(profile: &Preferences) -> Result<Value, String> {
         .get(&profile.provider)
         .filter(|v| v.is_object())
         .ok_or("NO_PROVIDER:Selecciona un proveedor de IA compatible en Configuración → Modelos.")?;
-    let key = read_key(profile)?;
+    let key = match override_key {
+        Some(raw) if !raw.trim().is_empty() => Some(raw.trim().to_string()),
+        _ => read_key(profile)?,
+    };
     let local_or_external_auth = meta["local"].as_bool().unwrap_or(false)
         || meta["external_auth"].as_bool().unwrap_or(false);
     if !local_or_external_auth && key.as_deref().unwrap_or_default().is_empty() {
@@ -128,9 +179,14 @@ pub fn configuration(profile: &Preferences) -> Result<Value, String> {
 pub async fn test_provider_connection(
     app: tauri::AppHandle,
     profile: Preferences,
+    key: Option<String>,
 ) -> Result<Value, String> {
-    // Read the credential in native code and send it only to the authenticated local brain.
-    let configuration = configuration(&profile)?;
+    // Read the credential in native code (or accept an unsaved in-memory key for testing)
+    // and send it only to the authenticated local brain.
+    let mut configuration = configuration_with_key(&profile, key.as_deref())?;
+    if configuration["key"].is_null() {
+        configuration["key"] = json!("");
+    }
     let (url, token) = app.state::<BrainProcess>().endpoint_and_token("provider-test")?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut socket = connect_and_auth(&url, &token, Duration::from_secs(40))?;
@@ -179,6 +235,13 @@ pub fn validate_voice_profile(profile: &Preferences) -> Result<(), String> {
 }
 
 fn voice_configuration(profile: &Preferences) -> Result<Value, String> {
+    voice_configuration_with_key(profile, None)
+}
+
+fn voice_configuration_with_key(
+    profile: &Preferences,
+    override_key: Option<&str>,
+) -> Result<Value, String> {
     let voice = voice_profile(profile);
     if voice.provider.trim().is_empty() {
         return Err(
@@ -197,7 +260,10 @@ fn voice_configuration(profile: &Preferences) -> Result<Value, String> {
         .get(&voice.provider)
         .filter(|v| v.is_object())
         .ok_or("NO_PROVIDER:Elige un motor de voz compatible en Configuración → Voz y audio.")?;
-    let key = read_key(&voice)?;
+    let key = match override_key {
+        Some(raw) if !raw.trim().is_empty() => Some(raw.trim().to_string()),
+        _ => read_key(&voice)?,
+    };
     let local_or_external_auth = meta["local"].as_bool().unwrap_or(false)
         || meta["external_auth"].as_bool().unwrap_or(false);
     if !local_or_external_auth && key.as_deref().unwrap_or_default().is_empty() {
@@ -232,10 +298,40 @@ pub fn voice_ready(app: tauri::AppHandle) -> Result<(), String> {
             .or_else(|| err.strip_prefix("NO_PROVIDER:"))
             .or_else(|| err.strip_prefix("NO_MODEL:"))
         {
-            crate::notifications::show(&app, msg);
+            let text: String = msg.trim().chars().take(60).collect();
+            let _ = crate::notice::push_notice(
+                &app,
+                crate::notice::Notice {
+                    text,
+                    action: Some("open-settings:voice".into()),
+                    secondary_action: None,
+                    kind: "warning".into(),
+                    key: Some("voice-config".into()),
+                    duration_ms: crate::notice::default_duration_ms("warning", true),
+                },
+            );
         }
     }
     result
+}
+
+static SESSION_RATE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>> =
+    std::sync::OnceLock::new();
+
+fn check_transcription_rate(
+    history: &mut std::collections::VecDeque<std::time::Instant>,
+    max_per_min: usize,
+    now: std::time::Instant,
+) -> Result<(), String> {
+    let window = Duration::from_secs(60);
+    while history.front().is_some_and(|t| now.saturating_duration_since(*t) >= window) {
+        history.pop_front();
+    }
+    if history.len() >= max_per_min.max(1) {
+        return Err("Límite de frases por minuto alcanzado en la sesión. Espera unos segundos.".into());
+    }
+    history.push_back(now);
+    Ok(())
 }
 
 fn speech_exchange(
@@ -396,11 +492,25 @@ pub async fn transcribe_audio(
     let voice_provider = header_string(&request, "x-aresdive-voice-provider");
     let voice_model = header_string(&request, "x-aresdive-voice-model");
     let voice_endpoint = header_string(&request, "x-aresdive-voice-endpoint");
+    let is_session = header_string(&request, "x-aresdive-session") == "1";
     if audio.len() < 32 || audio.len() > 2 * 1024 * 1024 {
         audio.zeroize();
         return Err("La grabación está vacía o supera 2 MB.".into());
     }
     let p = crate::settings::load_preferences(app.clone())?;
+    if is_session {
+        let limiter = SESSION_RATE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+        if let Ok(mut guard) = limiter.lock() {
+            if let Err(err) = check_transcription_rate(
+                &mut guard,
+                usize::from(p.session_max_phrases_per_min),
+                std::time::Instant::now(),
+            ) {
+                audio.zeroize();
+                return Err(err);
+            }
+        }
+    }
     if p.voice_provider != voice_provider
         || p.voice_model != voice_model
         || p.voice_endpoint != voice_endpoint
@@ -502,13 +612,14 @@ pub async fn transcribe_audio(
 pub async fn test_speech_connection(
     app: tauri::AppHandle,
     profile: Preferences,
+    key: Option<String>,
 ) -> Result<Value, String> {
     // The credentials panel sends a profile already pointing at the speech provider.
     let mut saved = profile.clone();
     saved.voice_provider = profile.provider;
     saved.voice_model = profile.model;
     saved.voice_endpoint = profile.endpoint;
-    let config = voice_configuration(&saved)?;
+    let config = voice_configuration_with_key(&saved, key.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || speech_exchange(&app, config, None, "es", true))
         .await
         .map_err(|_| "No se pudo completar la prueba de voz.".to_string())?
@@ -545,13 +656,25 @@ pub fn open_provider_portal(provider: String) -> Result<(), String> {
 
 // Use the system Python launcher (same prerequisite as Whisper). No model SDK
 // initialization, inference request or model download is needed for discovery.
-fn catalog_worker(config: Value) -> Result<Vec<String>, String> {
+#[derive(serde::Serialize)]
+pub struct CatalogResponse {
+    pub models: Vec<String>,
+    pub code: Option<String>,
+    pub error: Option<String>,
+}
+
+fn catalog_worker(config: Value) -> CatalogResponse {
     use std::{
         io::{Read, Write},
         os::windows::process::CommandExt,
         path::PathBuf,
         process::{Command, Stdio},
         time::Instant,
+    };
+    let err = |code: &str, msg: &str| CatalogResponse {
+        models: Vec::new(),
+        code: Some(code.to_string()),
+        error: Some(msg.to_string()),
     };
     let cloud = matches!(
         config["provider"].as_str(),
@@ -577,7 +700,7 @@ fn catalog_worker(config: Value) -> Result<Vec<String>, String> {
         c.arg("-3");
         c
     };
-    let mut child = cmd
+    let Ok(mut child) = cmd
         .creation_flags(0x08000000)
         .env_remove("ARESDIVE_TOKEN")
         .env_remove("PYLAUNCHER_ALLOW_INSTALL")
@@ -587,12 +710,16 @@ fn catalog_worker(config: Value) -> Result<Vec<String>, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "No se encontró Python 3 para consultar modelos.")?;
+    else {
+        return err("unknown", "No se encontró Python 3 para consultar modelos.");
+    };
     let sent = child
         .stdin
         .take()
         .is_some_and(|mut pipe| pipe.write_all(config.to_string().as_bytes()).is_ok());
-    let stdout = child.stdout.take().ok_or("Sin salida del catálogo")?;
+    let Some(stdout) = child.stdout.take() else {
+        return err("unknown", "Sin salida del catálogo.");
+    };
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         stdout
@@ -605,38 +732,51 @@ fn catalog_worker(config: Value) -> Result<Vec<String>, String> {
         if !sent || start.elapsed() > Duration::from_secs(32) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("La consulta de modelos agotó el plazo.".into());
+            return err("network", "La consulta de modelos agotó el plazo.");
         }
-        if child
-            .try_wait()
-            .map_err(|_| "Error en la consulta de modelos")?
-            .is_some()
-        {
-            break;
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {}
+            Err(_) => return err("unknown", "Error en la consulta de modelos."),
         }
         std::thread::sleep(Duration::from_millis(60));
     }
-    let bytes = reader
-        .join()
-        .ok()
-        .and_then(Result::ok)
-        .ok_or("Catálogo no disponible")?;
-    let reply: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Respuesta de catálogo no válida")?;
+    let Ok(bytes) = reader.join().ok().and_then(Result::ok).ok_or(()) else {
+        return err("unknown", "Catálogo no disponible.");
+    };
+    let Ok(reply) = serde_json::from_slice::<Value>(&bytes) else {
+        return err("unknown", "Respuesta de catálogo no válida.");
+    };
     if let Some(msg) = reply["error"].as_str() {
-        return Err(msg.into());
+        let code = reply["code"].as_str().unwrap_or("unknown");
+        return err(code, msg);
     }
-    let mut models: Vec<String> = serde_json::from_value(reply["models"].clone())
-        .map_err(|_| "Lista de modelos no válida")?;
+    let Ok(mut models) = serde_json::from_value::<Vec<String>>(reply["models"].clone()) else {
+        return err("no_catalog", "Lista de modelos no válida.");
+    };
     models.retain(|m| !m.trim().is_empty() && m.len() <= 200 && !m.chars().any(char::is_control));
     models.sort_by_cached_key(|id| id.to_lowercase());
     models.dedup();
-    Ok(models)
+    CatalogResponse {
+        models,
+        code: None,
+        error: None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_rate_limiter_enforces_sliding_minute_window() {
+        let mut q = std::collections::VecDeque::new();
+        let t0 = std::time::Instant::now();
+        assert!(check_transcription_rate(&mut q, 2, t0).is_ok());
+        assert!(check_transcription_rate(&mut q, 2, t0 + Duration::from_secs(10)).is_ok());
+        assert!(check_transcription_rate(&mut q, 2, t0 + Duration::from_secs(20)).is_err());
+        assert!(check_transcription_rate(&mut q, 2, t0 + Duration::from_secs(61)).is_ok());
+    }
 
     #[test]
     fn voice_configuration_reports_missing_provider_model_and_key_for_voice_tab() {
@@ -660,6 +800,30 @@ mod tests {
             assert!(!err.contains("Modelos"));
         }
     }
+
+    #[test]
+    fn fallback_profile_skips_when_off_incomplete_or_same_as_primary() {
+        let mut p = Preferences::default();
+        p.provider = "Anthropic".into();
+        p.model = "claude-3-5-sonnet".into();
+        p.fallback_provider = "OpenAI".into();
+        p.fallback_model = "gpt-4o-mini".into();
+        p.fallback_mode = "off".into();
+        assert!(fallback_profile(&p).is_none());
+
+        p.fallback_mode = "auto".into();
+        p.fallback_model.clear();
+        assert!(fallback_profile(&p).is_none());
+
+        p.fallback_model = "gpt-4o-mini".into();
+        p.fallback_provider = "Anthropic".into();
+        assert!(fallback_profile(&p).is_none());
+
+        p.fallback_provider = "OpenAI".into();
+        let fb = fallback_profile(&p).expect("should produce distinct fallback");
+        assert_eq!(fb.provider, "OpenAI");
+        assert_eq!(fb.model, "gpt-4o-mini");
+    }
 }
 
 #[tauri::command]
@@ -667,7 +831,7 @@ pub async fn list_provider_models(
     window: tauri::WebviewWindow,
     profile: Preferences,
     key: Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<CatalogResponse, String> {
     if window.label() != "settings" {
         return Err("Consulta los modelos en Configuración.".into());
     }
@@ -690,5 +854,5 @@ pub async fn list_provider_models(
     let config = json!({"provider":profile.provider,"endpoint":profile.endpoint,"default":default,"region":profile.region,"project":profile.project,"key":key});
     tauri::async_runtime::spawn_blocking(move || catalog_worker(config))
         .await
-        .map_err(|_| "Error al consultar modelos")?
+        .map_err(|_| "Error al consultar modelos".to_string())
 }

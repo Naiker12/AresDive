@@ -5,6 +5,8 @@ import { AnimatePresence, m } from "motion/react";
 import { Mic, Settings, Square, X, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVoice } from "./use-voice";
+import { useListenSession } from "./use-listen-session";
+import { routeSessionPhrase } from "./listen-rules";
 import { VOICE_BANDS } from "./voice-meter";
 import { playCue } from "./sound-manager";
 import { playCloudTts, stopCloudTts } from "./tts-player";
@@ -17,6 +19,50 @@ import type {
 import { AgentMark } from "@/components/agent-mark";
 import { decisionMatches } from "./actions-guards";
 import { updateTarget, updateResult, type TaskStep } from "./task-steps";
+import type { ProviderStatusInfo } from "./actions";
+
+const LOCAL_PROVIDERS = new Set(["Ollama", "LM Studio", "vLLM", "llama.cpp"]);
+
+function deriveProviderStatus(
+  profile: Preferences,
+  lastLatencyMs: number | null,
+  lastError: string | null,
+): ProviderStatusInfo {
+  if (!profile.provider.trim()) {
+    return { state: "unconfigured", label: "Sin proveedor" };
+  }
+  const shortModel = profile.model ? ` · ${profile.model}` : "";
+  if (LOCAL_PROVIDERS.has(profile.provider)) {
+    return {
+      state: lastError ? "down" : "local",
+      label: lastError
+        ? `${profile.provider} · Sin conexión`
+        : `${profile.provider} · local${shortModel}`,
+      latencyMs: lastLatencyMs,
+    };
+  }
+  if (lastError) {
+    const quota = /cuota|quota|rate.?limit|429/i.test(lastError);
+    return {
+      state: quota ? "slow" : "down",
+      label: quota ? `${profile.provider} · Límite de cuota` : `${profile.provider} · Sin conexión`,
+    };
+  }
+  if (lastLatencyMs !== null) {
+    const slow = lastLatencyMs > 5000;
+    return {
+      state: slow ? "slow" : "connected",
+      label: slow
+        ? `${profile.provider} · Respuesta lenta (${lastLatencyMs} ms)`
+        : `${profile.provider}${shortModel} · ${lastLatencyMs} ms`,
+      latencyMs: lastLatencyMs,
+    };
+  }
+  return {
+    state: "connected",
+    label: `${profile.provider}${shortModel}`,
+  };
+}
 
 type Event =
   | Message
@@ -93,18 +139,54 @@ export function CommandBar() {
   const [clipboardText, setClipboardText] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [remaining, setRemaining] = useState(0);
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [lastProviderError, setLastProviderError] = useState<string | null>(null);
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
   const meter = useRef<HTMLDivElement>(null);
   const micButton = useRef<HTMLButtonElement>(null);
   const toggleRef = useRef<() => void>(() => undefined);
+  const sessionEventRef = useRef<(cmd: string) => void>(() => undefined);
   const closeRef = useRef<() => void>(() => undefined);
   const confirmRef = useRef<() => void>(() => undefined);
   const modeRef=useRef<()=>void>(()=>undefined);
   const deadline = useRef(0);
   const current = useRef(profile);
   current.current = profile;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const confirmStateRef = useRef(confirmation);
+  confirmStateRef.current = confirmation;
+  const consentStateRef = useRef(consentPrompt);
+  consentStateRef.current = consentPrompt;
+  const speakingStateRef = useRef(speaking);
+  speakingStateRef.current = speaking;
   const replies = useRef<string[]>([]);
   const holdRef = useRef((_: boolean) => {});
+  const onVoiceError = (message: string) => {
+    const setup = parseSetupError(message, "voice");
+    if (setup) {
+      setSetupPrompt(null);
+      setExpanded(false);
+      setActivity(setup.title);
+      setNotice(setup.message);
+      void invoke("show_notice", { text: setup.title, action: "open-settings:voice", kind: "warning", key: "voice-error" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
+      playCue("error", current.current);
+      return;
+    }
+    const consent = parseConsentError(message);
+    if (consent) {
+      setConsentPrompt(consent);
+      setActivity("Consentimiento requerido");
+      setNotice(`Autoriza el envío de datos a ${consent.provider} antes de continuar.`);
+      setExpanded(true);
+      return;
+    }
+    setSetupPrompt(null);
+    playCue("error", current.current);
+    setActivity("Error de voz");
+    setNotice(message);
+    void invoke("show_notice", { text: message, action: "retry-voice", secondaryAction: "open-settings:voice", kind: "error", key: "voice-error" }).catch(() => setExpanded(true));
+  };
   const voice = useVoice({
     meter,
     profile,
@@ -114,37 +196,101 @@ export function CommandBar() {
       setTranscript(text);
       void submit(text);
     },
-    onError: (message) => {
-      const setup = parseSetupError(message, "voice");
-      if (setup) {
-        setSetupPrompt(null);
-        setExpanded(false);
-        setActivity(setup.title);
-        setNotice(setup.message);
-        void invoke("show_notice", { text: setup.title, action: "open-settings:voice" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
-        playCue("error", profile);
-        return;
+    onError: onVoiceError,
+  });
+  const listenSession = useListenSession({
+    meter,
+    profile,
+    speaking,
+    onPhrase: (text) => {
+      const decision = routeSessionPhrase(text, {
+        busy: busyRef.current,
+        confirmationPending: !!confirmStateRef.current,
+        consentPending: !!consentStateRef.current,
+        speaking: speakingStateRef.current,
+      });
+      if (decision.action === "submit") {
+        setTranscript(decision.text);
+        void submit(decision.text);
+      } else if (decision.action === "control") {
+        if (decision.command === "pause" && busyRef.current) {
+          void invoke("toggle_pause");
+        } else if (decision.command === "cancel" && confirmStateRef.current) {
+          void respond(false);
+        } else if (decision.command === "stop" || decision.command === "cancel") {
+          if (confirmStateRef.current) void respond(false);
+          else if (consentStateRef.current) { setConsentPrompt(null); setNotice("Envío cancelado."); }
+          else if (busyRef.current) void invoke("stop_task").catch(() => undefined);
+          else listenSession.stop("manual", "Sesión detenida.");
+        }
+      } else if (decision.reason === "confirm_only_manual") {
+        void invoke("show_notice", { text: "Aprobación solo manual (clic o Ctrl+Enter)", kind: "warning", key: "session-rule" }).catch(() => undefined);
+      } else if (decision.reason === "busy") {
+        void invoke("show_notice", { text: "Ignorado: hay una tarea en curso", kind: "info", key: "session-rule" }).catch(() => undefined);
       }
-      const consent = parseConsentError(message);
-      if (consent) {
-        setConsentPrompt(consent);
-        setActivity("Consentimiento requerido");
-        setNotice(`Autoriza el envío de datos a ${consent.provider} antes de continuar.`);
-        setExpanded(true);
-        return;
-      }
-      setSetupPrompt(null);
-      playCue("error", profile);
-      setActivity("Error de voz");
-      setNotice(message);
-      setExpanded(true);
+    },
+    onNotice: (text, kind = "info") => {
+      void invoke("show_notice", { text, kind, key: "session-info" }).catch(() => undefined);
+    },
+    onError: onVoiceError,
+    onStopped: (reason, message) => {
+      playCue("stop", current.current);
+      if (reason === "error") return;
+      const text =
+        message ||
+        (reason === "lock"
+          ? "Sesión cerrada al bloquear el equipo."
+          : reason === "esc"
+            ? "Sesión detenida con Esc Esc."
+            : "Sesión de escucha terminada.");
+      setActivity("Sesión detenida");
+      setNotice(text);
+      void invoke("show_notice", {
+        text,
+        action: "resume-session",
+        kind: reason === "idle" || reason === "quota_duration" ? "warning" : "info",
+        key: "session-state",
+      }).catch(() => undefined);
     },
   });
+  const isSessionMode = profile.listen_mode === "session";
+  const isListeningWave = voice.phase === "recording" || listenSession.state === "capturing";
+  const isTranscribing = voice.phase === "transcribing" || listenSession.state === "transcribing";
+  const isRequesting = voice.phase === "requesting" || listenSession.state === "requesting";
+  const anyVoiceActive = voice.phase !== "idle" || listenSession.active;
+  sessionEventRef.current = (cmd) => {
+    if (cmd === "stop") {
+      listenSession.stop("esc");
+    } else if (cmd === "lock") {
+      listenSession.stop("lock");
+    } else if (cmd === "start") {
+      if (!listenSession.active) {
+        const p = current.current;
+        const local = !p.voice_provider || p.voice_provider === "Whisper local";
+        void listenSession.start();
+        void invoke("show_notice", {
+          text: local
+            ? "Sesión iniciada · Esc Esc para detener"
+            : `Sesión iniciada · Frases a ${p.voice_provider}`,
+          action: "stop-session",
+          kind: "info",
+          key: "session-state",
+        }).catch(() => undefined);
+      }
+    } else if (cmd === "toggle") {
+      if (listenSession.active) listenSession.stop("manual");
+      else sessionEventRef.current("start");
+    }
+  };
   holdRef.current = (pressed) => {
-    if (!pressed || (!busy && !confirmation)) voice.hold(pressed);
+    if (!isSessionMode && (!pressed || (!busy && !confirmation))) voice.hold(pressed);
   };
   toggleRef.current = () => {
-    if (!busy && !confirmation) voice.toggle();
+    if (isSessionMode) {
+      sessionEventRef.current("toggle");
+    } else if (!busy && !confirmation) {
+      voice.toggle();
+    }
   };
   modeRef.current=()=>{
     if(busy || confirmation || voice.phase!=="idle"){setNotice("Espera a terminar la tarea para cambiar de modo.");setExpanded(true);return;}
@@ -173,11 +319,11 @@ export function CommandBar() {
   closeRef.current = () => {
     voice.cancel();
     setPartial("");
-    if (!busy) {
+    if (!busy && !listenSession.active) {
       stopCloudTts();
       void invoke("stop_speech");
     }
-    if (current.current.on_hide === "bubble") setBubble(true);
+    if (current.current.on_hide === "bubble" || listenSession.active) setBubble(true);
     else { setBubble(false); setOpen(false); }
   };
 
@@ -219,6 +365,16 @@ export function CommandBar() {
         }),
         listen<boolean>("voice:hold", (e) => holdRef.current(e.payload)),
         listen("voice:toggle", () => toggleRef.current()),
+        listen("provider:switch-back", () => {
+          setLastProviderError(null);
+          setNotice("Volviendo al proveedor principal.");
+          void invoke("show_notice", {
+            text: `Proveedor principal: ${current.current.provider || "sin configurar"}`,
+            kind: "info",
+            key: "provider-switch",
+          }).catch(() => undefined);
+        }),
+        listen<string>("voice:session", (e) => sessionEventRef.current(e.payload)),
         listen("task:confirm", () => confirmRef.current()),
         listen("task:cycle-mode",()=>modeRef.current()),
         listen("shortcut:sound", () =>
@@ -306,6 +462,7 @@ export function CommandBar() {
             const text = replies.current.join(" ");
             setActivity("Tarea terminada");
             setNotice(text || "Tarea terminada.");
+            setLastProviderError(null);
             setExpanded(true);
             try {
               const comp =
@@ -329,6 +486,7 @@ export function CommandBar() {
                   ? Math.round(e.timings_ms.inference_to_first_command)
                   : 0;
               if (firstCmdMs > 0) {
+                setLastLatencyMs(firstCmdMs);
                 const rawLat = localStorage.getItem("aresdive.apiLatencyHistory");
                 const latList: number[] = rawLat ? JSON.parse(rawLat) : [];
                 const nextLat = [...(Array.isArray(latList) ? latList : []).slice(-19), firstCmdMs];
@@ -355,6 +513,7 @@ export function CommandBar() {
             setExpanded(true);
             setBusy(false);
             setConfirmation(null);
+            setLastProviderError(e.message);
             playCue("error", current.current);
             setActivity("Error");
             setNotice(e.message);
@@ -386,33 +545,45 @@ export function CommandBar() {
   }, []);
   useEffect(() => {
     if (isTauri())
-      void invoke("resize_command_bar", { expanded: false, bubble, listening: voice.phase === "recording" || voice.phase === "transcribing" }).catch(() => undefined);
-  }, [profile.bar_width, profile.bar_position, voice.phase, bubble]);
+      void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing }).catch(() => undefined);
+  }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, bubble]);
+  const providerStatus = deriveProviderStatus(profile, lastLatencyMs, lastProviderError);
+  useEffect(() => {
+    if (!isTauri()) return;
+    if (voice.phase === "recording" && partial.trim()) {
+      void invoke("show_notice", { text: partial.trim(), kind: "live", key: "live-voice" }).catch(() => undefined);
+    } else if (voice.phase !== "recording") {
+      void invoke("dismiss_notice", { key: "live-voice" }).catch(() => undefined);
+    }
+  }, [voice.phase, partial]);
   useEffect(() => {
     if (!isTauri()) return;
     const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,
       consentToken: String(consentSerial.current), setup: setupPrompt, clipboard: clipboardText,
       clipboardToken: String(clipboardSerial.current), busy, paused, speaking, mode,
-      provider: profile.provider, model: profile.model, executable: appCtx?.executable ?? "", elapsedMs };
+      provider: profile.provider, model: profile.model, executable: appCtx?.executable ?? "", elapsedMs,
+      providerStatus };
     void invoke("actions_update", { revision: ++snapshotRevision.current, snapshot }).catch(() => undefined);
-  }, [activity, notice, transcript, steps, confirmation, remaining, consentPrompt, setupPrompt, clipboardText, busy, paused, speaking, mode, profile.provider, profile.model, appCtx, elapsedMs]);
+  }, [activity, notice, transcript, steps, confirmation, remaining, consentPrompt, setupPrompt, clipboardText, busy, paused, speaking, mode, profile.provider, profile.model, appCtx, elapsedMs, lastLatencyMs, lastProviderError]);
   useEffect(() => {
     if (isTauri()) void invoke("actions_visibility", { visible: expanded, focus: expanded && !!(confirmation || consentPrompt) }).catch(() => undefined);
   }, [expanded, confirmation?.id, consentPrompt]);
   useEffect(() => {
     if (!isTauri()) return;
     const mapped =
-      voice.phase === "recording"
+      isListeningWave
         ? "listening"
-        : voice.phase === "transcribing"
+        : isTranscribing
           ? "transcribing"
-          : voice.phase === "idle" && !busy && !confirmation
-            ? "idle"
-            : null;
+          : listenSession.active && !busy && !confirmation
+            ? "session"
+            : !anyVoiceActive && !busy && !confirmation
+              ? "idle"
+              : null;
     if (mapped) {
       void invoke("report_phase", { phase: mapped, detail: null }).catch(() => undefined);
     }
-  }, [voice.phase, busy, confirmation]);
+  }, [isListeningWave, isTranscribing, listenSession.active, anyVoiceActive, busy, confirmation]);
   const recording = useRef(false);
   useEffect(() => {
     const next = voice.phase === "recording";
@@ -430,13 +601,13 @@ export function CommandBar() {
       consentPrompt ||
       expanded ||
       speaking ||
-      voice.phase !== "idle"
+      anyVoiceActive
     )
       return;
     const blur = () => closeRef.current();
     window.addEventListener("blur", blur);
     return () => window.removeEventListener("blur", blur);
-  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, voice.phase]);
+  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, anyVoiceActive]);
   useEffect(() => {
     if (!busy || confirmation) {
       setElapsedMs(0);
@@ -583,6 +754,27 @@ ${text}`); } break;
       case "cycle-mode": modeRef.current(); break;
       case "dismiss-setup": setSetupPrompt(null); break;
       case "open-setup": if (setupPrompt) { const tab = setupPrompt.tab; setSetupPrompt(null); void invoke("show_settings", { tab }).catch(e => setNotice(String(e))); } break;
+      case "open-models": void invoke("show_settings", { tab: "models" }).catch(e => setNotice(String(e))); break;
+      case "test-provider":
+        setNotice("Probando conexión con " + (current.current.provider || "el proveedor") + "…");
+        void invoke<{ ok: boolean; latency_ms?: number; message?: string }>("test_provider_connection", { profile: current.current, key: null })
+          .then((res) => {
+            if (res.ok) {
+              setLastProviderError(null);
+              if (typeof res.latency_ms === "number") setLastLatencyMs(res.latency_ms);
+              setNotice(`Conexión OK (${res.latency_ms ?? 0} ms).`);
+              void invoke("show_notice", { text: `Conectado (${res.latency_ms ?? 0} ms)`, kind: "success", key: "provider-test" }).catch(() => undefined);
+            } else {
+              setLastProviderError(res.message ?? "Sin conexión");
+              setNotice(res.message ?? "Sin conexión.");
+            }
+          })
+          .catch((err) => {
+            const msg = String(err);
+            setLastProviderError(msg);
+            setNotice(msg);
+          });
+        break;
     }
   };
   return (
@@ -609,14 +801,36 @@ ${text}`); } break;
             }}
           >
             {bubble ? (
-              <div className="bubble-content" data-state={busy ? (paused ? "paused" : "working") : "idle"}>
-                <button className="bubble-open" type="button" aria-label="Mostrar barra de AresDive" title="Mostrar barra" onClick={() => setBubble(false)}>
-                  <AgentMark state={busy ? (paused ? "paused" : "working") : "idle"}/>
+              <div
+                className="bubble-content"
+                data-state={listenSession.active ? "session" : busy ? (paused ? "paused" : "working") : "idle"}
+                data-session={listenSession.active ? listenSession.state : "off"}
+                data-provider-state={providerStatus.state}
+              >
+                <button
+                  className="bubble-open"
+                  type="button"
+                  aria-label="Mostrar barra de AresDive"
+                  title={`Mostrar barra · ${listenSession.active ? "Sesión de escucha activa" : providerStatus.label}`}
+                  onClick={() => setBubble(false)}
+                >
+                  <AgentMark state={listenSession.active ? "listening" : busy ? (paused ? "paused" : "working") : "idle"}/>
                   <span className="bubble-status" aria-hidden="true" />
                 </button>
-                <button className="bubble-close" type="button" aria-label="Cerrar AresDive" title="Salir de AresDive" onClick={() => void invoke("quit_app")}><X size={12}/></button>
+                <button
+                  className="bubble-close"
+                  type="button"
+                  aria-label={listenSession.active ? "Detener sesión" : "Cerrar AresDive"}
+                  title={listenSession.active ? "Detener sesión de escucha" : "Salir de AresDive"}
+                  onClick={() => {
+                    if (listenSession.active) listenSession.stop("manual");
+                    else void invoke("quit_app");
+                  }}
+                >
+                  {listenSession.active ? <Square size={10}/> : <X size={12}/>}
+                </button>
               </div>
-            ) : <div className="launcher-row" data-phase={voice.phase} data-busy={busy}>
+            ) : <div className="launcher-row" data-phase={listenSession.active ? listenSession.state : voice.phase} data-busy={busy} data-session={listenSession.active ? "on" : "off"}>
               <span
                 className="launcher-mark"
                 aria-hidden="true"
@@ -624,7 +838,7 @@ ${text}`); } break;
               >
                 <AgentMark
                   state={
-                    voice.phase === "recording"
+                    isListeningWave || listenSession.active
                       ? "listening"
                       : busy
                         ? "working"
@@ -633,22 +847,26 @@ ${text}`); } break;
                 />
               </span>
               <div className="voice-copy" data-tauri-drag-region>
-                <strong role="status" title={voice.phase === "recording" ? partial : undefined}>
+                <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
                   {voice.phase === "recording"
                     ? (partial || "Escuchando…")
-                    : voice.phase === "transcribing"
+                    : isTranscribing
                       ? "Entendiendo…"
-                      : voice.phase === "requesting"
+                      : isRequesting
                         ? "Abriendo micrófono…"
-                        : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : busy ? `${activity || "Interpretando…"}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}` : expanded ? (activity || "Detalles") : ""}
+                        : listenSession.state === "capturing"
+                          ? "Capturando frase…"
+                          : listenSession.state === "listening"
+                            ? "Escuchando…"
+                            : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : busy ? `${activity || "Interpretando…"}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}` : expanded ? (activity || "Detalles") : ""}
                 </strong>
               </div>
               <div
                 ref={meter}
                 className="voice-wave"
-                data-active={voice.phase === "recording"}
+                data-active={isListeningWave}
                 aria-hidden="true"
-                hidden={voice.phase !== "recording"}
+                hidden={!isListeningWave}
               >
                 {Array.from({ length: VOICE_BANDS }).map((_, i) => (
                   <i key={i} />
@@ -658,26 +876,39 @@ ${text}`); } break;
               <Button
                 ref={micButton}
                 type="button"
-                variant={voice.phase === "recording" ? "default" : "outline"}
+                variant={isListeningWave || listenSession.active ? "default" : "outline"}
                 size="icon"
                 className="voice-mic"
-                aria-pressed={voice.phase === "recording"}
+                data-session={listenSession.active ? "active" : "off"}
+                aria-pressed={isListeningWave || listenSession.active}
                 aria-label={
-                  voice.phase === "recording"
-                    ? "Terminar y enviar grabación"
+                  isSessionMode
+                    ? listenSession.active
+                      ? "Detener sesión de escucha"
+                      : "Iniciar sesión de escucha continua"
+                    : voice.phase === "recording"
+                      ? "Terminar y enviar grabación"
+                      : "Hablar con AresDive"
+                }
+                title={
+                  isSessionMode
+                    ? listenSession.active
+                      ? "Sesión activa · Clic o Esc Esc para detener"
+                      : "Iniciar sesión de escucha continua"
                     : "Hablar con AresDive"
                 }
                 disabled={
-                  busy ||
-                  !!confirmation ||
-                  ["requesting", "transcribing"].includes(voice.phase)
+                  isSessionMode
+                    ? isRequesting
+                    : busy ||
+                      !!confirmation ||
+                      ["requesting", "transcribing"].includes(voice.phase)
                 }
                 onClick={() => toggleRef.current()}
               >
-                {voice.phase === "transcribing" ||
-                voice.phase === "requesting" ? (
+                {isTranscribing || isRequesting ? (
                   <LoaderCircle />
-                ) : voice.phase === "recording" ? (
+                ) : voice.phase === "recording" || listenSession.active ? (
                   <Square />
                 ) : (
                   <Mic />
