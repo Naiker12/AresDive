@@ -41,7 +41,7 @@ El cerebro limita cada tarea a 40 líneas, 60 segundos, 32768 caracteres de sali
 
 ## Riesgos y trabajo pendiente
 
-- La captura usa `PrintWindow` con redacción local opcional (rostros/texto) y nunca se envía al cerebro, pero puede omitir contenido sensible visible.
+- La captura usa `PrintWindow` con redacción local opcional (rostros/texto). Por defecto no se envía al cerebro; el usuario puede activar explícitamente `send_screenshots` en **Privacidad** para adjuntar una imagen PNG (máx. 2 MB) solo en modos `background`/`drive`, manteniendo exclusiones, bloqueo de contraseñas y afinidad de pantalla. Si la captura falla, la tarea continúa solo con UI Automation.
 - El saneamiento de nombres de controles reduce exposición accidental, pero no reemplaza el consentimiento ni la aprobación por acción.
 - Un proceso malicioso con los mismos permisos de usuario puede inspeccionar memoria o variables de entorno.
 - Falta firma **Authenticode** / actualizador firmado (`bundle.active: false`) y verificación manual interactiva en múltiples escalas DPI (100/150/200 %) y distribuciones de teclado.

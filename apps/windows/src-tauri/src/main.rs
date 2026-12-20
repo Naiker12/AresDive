@@ -762,6 +762,23 @@ fn start_task(
     Ok(())
 }
 
+fn maybe_capture_screenshot<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    target: &executor::Target,
+) -> Option<String> {
+    let prefs = settings::load_preferences(app.clone()).ok()?;
+    if !prefs.send_screenshots {
+        return None;
+    }
+    let hwnd = windows::Win32::Foundation::HWND(target.hwnd as *mut std::ffi::c_void);
+    let preview = capture::capture_protected(hwnd, prefs.redact_faces, prefs.redact_text).ok()?;
+    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,") {
+        return None;
+    }
+    emit_capture_indicator(app);
+    Some(preview.data_url)
+}
+
 fn run_session<R: Runtime>(
     app: &tauri::AppHandle<R>,
     token: &str,
@@ -918,6 +935,11 @@ fn run_session<R: Runtime>(
                     target.verify().map_err(str::to_string)?;
                     task["frame_epoch"] = json!(epoch);
                     task["observation"] = json!(elements);
+                    if real_mode {
+                        if let Some(shot) = maybe_capture_screenshot(app, target) {
+                            task["screenshot"] = json!(shot);
+                        }
+                    }
                 }
                 send(&mut socket, &task)?;
             }

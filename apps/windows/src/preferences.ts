@@ -7,6 +7,7 @@ export type ExecutionMode = "dictate" | "dry-run" | "background" | "drive";
 export type Preferences = {
   redact_faces: boolean;
   redact_text: boolean;
+  send_screenshots: boolean;
   notifications: boolean;
   notify_completion: boolean;
   process_priority: string;
@@ -95,6 +96,7 @@ export type Preferences = {
 export const defaults: Preferences = {
   redact_faces: false,
   redact_text: false,
+  send_screenshots: false,
   notifications: false,
   notify_completion: true,
   process_priority: "normal",

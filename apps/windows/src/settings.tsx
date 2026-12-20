@@ -1417,7 +1417,8 @@ export function Settings() {
                 <Row label="Indicador visual al capturar pantalla"><Switch aria-label="Indicador visual al capturar pantalla" checked={draft.capture_indicator} onCheckedChange={v=>change("capture_indicator",v)}/></Row>
                 <Row label="Ocultar rostros detectados"><Switch aria-label="Ocultar rostros detectados" checked={draft.redact_faces} onCheckedChange={v=>change("redact_faces",v)}/></Row>
                 <Row label="Ocultar texto detectado"><Switch aria-label="Ocultar texto detectado" checked={draft.redact_text} onCheckedChange={v=>change("redact_text",v)}/></Row>
-                <FieldDescription>Windows oculta las zonas detectadas en la vista previa local. La detección puede omitir contenido. Si el análisis no está disponible, se cancela la captura.</FieldDescription>
+                <Row label="Enviar capturas redactadas al modelo (experimental)"><Switch aria-label="Enviar capturas redactadas al modelo" checked={draft.send_screenshots} onCheckedChange={v=>change("send_screenshots",v)}/></Row>
+                <FieldDescription>Opcional y apagado por defecto. Solo envía una imagen PNG (máx. 2 MB) en modo Segundo plano o Teclado y ratón a tu proveedor configurado, respetando exclusiones, bloqueo de contraseñas y la redacción local de rostros/texto. Si la captura falla, continúa solo con UI Automation.</FieldDescription>
                 <Row label="Captura solo a petición (bajo demanda)">
                   <Switch aria-label="Captura solo a petición" checked disabled />
                 </Row>

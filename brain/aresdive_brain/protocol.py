@@ -43,6 +43,7 @@ class TaskStart(Base):
     target: Target
     frame_epoch: int = Field(default=0, ge=0)
     observation: list[ObservedElement] = Field(default_factory=list, max_length=100)
+    screenshot: str | None = Field(default=None, max_length=2_000_000)
 
     @model_validator(mode="after")
     def require_bound_target_for_active_mode(self):
@@ -53,6 +54,8 @@ class TaskStart(Base):
             raise ValueError("Observation element IDs must be unique")
         if self.observation and self.frame_epoch < 1:
             raise ValueError("Observations require a positive epoch")
+        if self.screenshot is not None and not self.screenshot.startswith("data:image/png;base64,"):
+            raise ValueError("Screenshot must be a base64 PNG data URL")
         return self
 
 class Command(Base):
@@ -70,6 +73,13 @@ class CommandResult(Base):
     app_response_ms: float | None = None
     frame_epoch: int | None = Field(default=None, ge=0)
     observation: list[ObservedElement] | None = Field(default=None, max_length=100)
+    screenshot: str | None = Field(default=None, max_length=2_000_000)
+
+    @model_validator(mode="after")
+    def validate_screenshot(self):
+        if self.screenshot is not None and not self.screenshot.startswith("data:image/png;base64,"):
+            raise ValueError("Screenshot must be a base64 PNG data URL")
+        return self
 
 class ConfirmRequest(Base):
     type: Literal["confirm_request"] = "confirm_request"

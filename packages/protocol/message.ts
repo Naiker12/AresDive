@@ -22,6 +22,7 @@ export interface CommandResult {
   "app_response_ms"?: number | null;
   "frame_epoch"?: number | null;
   "observation"?: Array<ObservedElement> | null;
+  "screenshot"?: string | null;
 }
 
 export interface ConfirmRequest {
@@ -113,6 +114,7 @@ export interface TaskStart {
   "target": Target;
   "frame_epoch"?: number;
   "observation"?: Array<ObservedElement>;
+  "screenshot"?: string | null;
 }
 
 export type Message = Hello | TaskStart | Command | CommandResult | ConfirmRequest | ConfirmResponse | State | Error | Stop;

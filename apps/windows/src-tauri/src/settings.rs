@@ -6,6 +6,8 @@ use tauri::{Emitter, Manager};
 pub struct Preferences {
     pub redact_faces: bool,
     pub redact_text: bool,
+    #[serde(default)]
+    pub send_screenshots: bool,
     pub notifications: bool,
     pub notify_completion: bool,
     pub process_priority: String,
@@ -96,6 +98,7 @@ impl Default for Preferences {
         Self {
             redact_faces: false,
             redact_text: false,
+            send_screenshots: false,
             notifications: false,
             notify_completion: true,
             process_priority: "normal".into(),

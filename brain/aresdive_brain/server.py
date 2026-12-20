@@ -256,10 +256,11 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     selected = selected_provider or provider
     current_observation = tuple(task.observation)
     current_epoch = task.frame_epoch
+    current_screenshot = task.screenshot
     max_turns = 6 if task.mode in {'background', 'drive'} else 1
     for _turn in range(max_turns):
         reobserved = False
-        stream = (selected.stream(task.text, current_observation, task.mode)
+        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot)
                   if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
         async for chunk in cancellable_stream(ws, stream):
             if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
@@ -325,6 +326,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
                     current_observation = tuple(reply.observation)
                     current_epoch = reply.frame_epoch
+                    current_screenshot = reply.screenshot
                     reobserved = True
                     await send(ws, State(**envelope(), state='working', task=task_id))
                 if action.kind == 'done':

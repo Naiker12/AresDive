@@ -138,6 +138,19 @@
           ],
           "default": null,
           "title": "Observation"
+        },
+        "screenshot": {
+          "anyOf": [
+            {
+              "maxLength": 2000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Screenshot"
         }
       },
       "required": [
@@ -652,6 +665,19 @@
           "maxItems": 100,
           "title": "Observation",
           "type": "array"
+        },
+        "screenshot": {
+          "anyOf": [
+            {
+              "maxLength": 2000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Screenshot"
         }
       },
       "required": [
