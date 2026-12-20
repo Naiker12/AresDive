@@ -397,6 +397,11 @@ Comandos disponibles: say "mensaje", note "nota", done "resumen".
 Para guiar visualmente al usuario sin ejecutar acciones: point #N "texto", point X Y "texto", arrow X1 Y1 X2 Y2, circle X Y R, highlight X Y W H, clear.
 En modo background puedes usar type #N "texto" y press #N con ids observados.
 En modo drive puedes usar click X Y, type "texto", press CTRL+S (o teclas válidas).
+Si el usuario te saluda, hace una pregunta o te pide que digas o expliques algo,
+responde directamente usando say "..." y termina inmediatamente con done "...".
+Ejemplo:
+say "Hola, estoy listo para ayudarte."
+done "Saludo enviado."
 No puedes abrir aplicaciones, ejecutar programas, acceder a archivos ni inventar ids.
 No hay capturas ni coordenadas fiables en el contexto: no generes clics por conjetura.
 Si no puedes completar algo, explícalo con say y termina con done.
@@ -417,7 +422,7 @@ class RealProvider:
         if not PROVIDER_CATALOG[c.provider].get('supports_text', True):
             raise ProviderError('Este proveedor es solo de voz/audio. Elige otro proveedor para tareas.')
         route = ROUTES[c.provider]
-        args = {'model': f'{route}/{c.model.strip()}', 'timeout': 30, 'num_retries': 0,
+        args = {'model': f'{route}/{c.model.strip()}', 'timeout': 20, 'num_retries': 0,
                 'no_log': True, 'drop_params': True}
         endpoint = c.endpoint or DEFAULT_URLS.get(c.provider)
         if endpoint:

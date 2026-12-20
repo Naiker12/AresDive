@@ -58,6 +58,29 @@ pub enum SafeApp {
     Browser,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafeSite {
+    YouTube,
+    Gmail,
+    GitHub,
+    WhatsApp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafeKey {
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    NextTab,
+    PrevTab,
+    ReloadPage,
+    ScrollDown,
+    ScrollUp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalCommand {
     OpenSettings(Option<&'static str>),
@@ -68,7 +91,12 @@ pub enum LocalCommand {
     ClearHistory,
     ClearAnnotations,
     OpenApp(SafeApp),
+    OpenSite(SafeSite),
+    PressSafeKey(SafeKey),
+    OpenNotepadAndType(String),
     WebSearch(String),
+    WhatTime,
+    WhatDate,
 }
 
 fn percent_encode_query(input: &str) -> String {
@@ -139,6 +167,118 @@ fn launch_safe_app(app: SafeApp) -> Result<&'static str, String> {
             Ok("Abriendo navegador")
         }
     }
+}
+
+fn is_notepad_foreground(hwnd: HWND) -> bool {
+    crate::app_context::executable_for_hwnd(hwnd)
+        .map(|exe| {
+            let base = exe.rsplit(['\\', '/']).next().unwrap_or(&exe);
+            base.eq_ignore_ascii_case("notepad.exe")
+        })
+        .unwrap_or(false)
+}
+
+fn launch_notepad_and_type(text: String) -> Result<&'static str, String> {
+    std::process::Command::new("notepad.exe")
+        .spawn()
+        .map_err(|_| "No se pudo abrir el Bloc de notas.".to_string())?;
+    std::thread::spawn(move || {
+        for _ in 0..35 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let hwnd = unsafe { GetForegroundWindow() };
+            if hwnd.0.is_null() || !is_notepad_foreground(hwnd) {
+                continue;
+            }
+            // Wait briefly for the edit control inside Notepad to take focus.
+            std::thread::sleep(std::time::Duration::from_millis(180));
+            if unsafe { GetForegroundWindow() } != hwnd {
+                continue;
+            }
+            let _ = crate::input::type_unicode_text(hwnd, &text);
+            break;
+        }
+    });
+    Ok("Abriendo Bloc de notas y escribiendo")
+}
+
+fn open_safe_site(site: SafeSite) -> Result<&'static str, String> {
+    let (url, label) = match site {
+        SafeSite::YouTube => ("https://www.youtube.com", "Abriendo YouTube"),
+        SafeSite::Gmail => ("https://mail.google.com", "Abriendo Gmail"),
+        SafeSite::GitHub => ("https://github.com", "Abriendo GitHub"),
+        SafeSite::WhatsApp => ("https://web.whatsapp.com", "Abriendo WhatsApp Web"),
+    };
+    open_https_url(url)?;
+    Ok(label)
+}
+
+fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_NEXT,
+        VK_PRIOR, VK_R, VK_SHIFT, VK_TAB, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+    };
+    let k = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+    let needs_prev_window = matches!(
+        safe_key,
+        SafeKey::NextTab | SafeKey::PrevTab | SafeKey::ReloadPage | SafeKey::ScrollDown | SafeKey::ScrollUp
+    );
+    if needs_prev_window {
+        if let Some(hwnd) = previous_external_hwnd() {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    let (inputs, label): (Vec<INPUT>, &'static str) = match safe_key {
+        SafeKey::VolumeUp => (vec![k(VK_VOLUME_UP, false), k(VK_VOLUME_UP, true)], "Subiendo volumen"),
+        SafeKey::VolumeDown => (vec![k(VK_VOLUME_DOWN, false), k(VK_VOLUME_DOWN, true)], "Bajando volumen"),
+        SafeKey::VolumeMute => (vec![k(VK_VOLUME_MUTE, false), k(VK_VOLUME_MUTE, true)], "Volumen silenciado"),
+        SafeKey::PlayPause => (vec![k(VK_MEDIA_PLAY_PAUSE, false), k(VK_MEDIA_PLAY_PAUSE, true)], "Reproducción alternada"),
+        SafeKey::NextTrack => (vec![k(VK_MEDIA_NEXT_TRACK, false), k(VK_MEDIA_NEXT_TRACK, true)], "Siguiente canción"),
+        SafeKey::PrevTrack => (vec![k(VK_MEDIA_PREV_TRACK, false), k(VK_MEDIA_PREV_TRACK, true)], "Canción anterior"),
+        SafeKey::NextTab => (
+            vec![k(VK_CONTROL, false), k(VK_TAB, false), k(VK_TAB, true), k(VK_CONTROL, true)],
+            "Siguiente pestaña",
+        ),
+        SafeKey::PrevTab => (
+            vec![k(VK_CONTROL, false), k(VK_SHIFT, false), k(VK_TAB, false), k(VK_TAB, true), k(VK_SHIFT, true), k(VK_CONTROL, true)],
+            "Pestaña anterior",
+        ),
+        SafeKey::ReloadPage => (
+            vec![k(VK_CONTROL, false), k(VK_R, false), k(VK_R, true), k(VK_CONTROL, true)],
+            "Recargando página",
+        ),
+        SafeKey::ScrollDown => (vec![k(VK_NEXT, false), k(VK_NEXT, true)], "Bajando"),
+        SafeKey::ScrollUp => (vec![k(VK_PRIOR, false), k(VK_PRIOR, true)], "Subiendo"),
+    };
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        return Err("Windows no aceptó el atajo.".into());
+    }
+    Ok(label)
+}
+
+fn format_local_time() -> String {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let st = unsafe { GetLocalTime() };
+    format!("Son las {:02}:{:02}", st.wHour, st.wMinute)
+}
+
+fn format_local_date() -> String {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let st = unsafe { GetLocalTime() };
+    format!("Hoy es {:02}/{:02}/{}", st.wDay, st.wMonth, st.wYear)
 }
 
 fn normalize(raw: &str) -> String {
@@ -242,11 +382,81 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         | "abre navegador"
         | "abrir navegador"
         | "open browser" => Some(LocalCommand::OpenApp(SafeApp::Browser)),
+        "abre youtube" | "abrir youtube" | "open youtube" => Some(LocalCommand::OpenSite(SafeSite::YouTube)),
+        "abre gmail" | "abrir gmail" | "abre el correo" | "abrir el correo" | "open gmail" => {
+            Some(LocalCommand::OpenSite(SafeSite::Gmail))
+        }
+        "abre github" | "abrir github" | "open github" => Some(LocalCommand::OpenSite(SafeSite::GitHub)),
+        "abre whatsapp" | "abrir whatsapp" | "open whatsapp" => Some(LocalCommand::OpenSite(SafeSite::WhatsApp)),
+        "sube el volumen" | "subir volumen" | "sube volumen" | "volume up" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::VolumeUp))
+        }
+        "baja el volumen" | "bajar volumen" | "baja volumen" | "volume down" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::VolumeDown))
+        }
+        "silencia el volumen" | "silenciar volumen" | "silenciar" | "mute" | "unmute" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::VolumeMute))
+        }
+        "reproduce" | "reproducir" | "pausa la musica" | "pausar musica" | "play pause" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::PlayPause))
+        }
+        "siguiente cancion" | "proxima cancion" | "next track" | "next song" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::NextTrack))
+        }
+        "cancion anterior" | "previous track" | "previous song" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::PrevTrack))
+        }
+        "siguiente pestana" | "proxima pestana" | "next tab" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::NextTab))
+        }
+        "pestana anterior" | "previous tab" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::PrevTab))
+        }
+        "recarga la pagina" | "recargar pagina" | "recarga" | "recargar" | "reload page" | "refresh" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::ReloadPage))
+        }
+        "baja" | "bajar" | "desplaza abajo" | "scroll down" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::ScrollDown))
+        }
+        "sube" | "subir" | "desplaza arriba" | "scroll up" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::ScrollUp))
+        }
+        "que hora es" | "dime la hora" | "hora actual" | "what time is it" => {
+            Some(LocalCommand::WhatTime)
+        }
+        "que dia es" | "que fecha es" | "fecha de hoy" | "what date is it" => {
+            Some(LocalCommand::WhatDate)
+        }
         normalized => {
             let raw_clean = raw
                 .trim()
+                .trim_start_matches(|c: char| matches!(c, '¡' | '¿'))
                 .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ','))
                 .trim();
+            for prefix in [
+                "abre el bloc de notas y escribe ",
+                "abre el bloc de notas y di ",
+                "abrir el bloc de notas y escribe ",
+                "abrir el bloc de notas y di ",
+                "abre bloc de notas y escribe ",
+                "abre bloc de notas y di ",
+                "abrir bloc de notas y escribe ",
+                "abrir bloc de notas y di ",
+                "open notepad and type ",
+                "open notepad and say ",
+            ] {
+                if normalized.starts_with(prefix) && raw_clean.len() > prefix.len() {
+                    let message = raw_clean
+                        .char_indices()
+                        .skip(prefix.chars().count())
+                        .next()
+                        .map(|(idx, _)| raw_clean[idx..].trim())
+                        .unwrap_or("");
+                    if !message.is_empty() && message.chars().count() <= 512 {
+                        return Some(LocalCommand::OpenNotepadAndType(message.to_string()));
+                    }
+                }
+            }
             for prefix in [
                 "abre el navegador y busca ",
                 "abre navegador y busca ",
@@ -353,7 +563,7 @@ pub fn handle_dictation(
         return Err("El texto debe contener entre 1 y 4096 caracteres.".into());
     }
     if let Some(cmd) = match_local_command(trimmed) {
-        let message = match cmd {
+        let message: String = match cmd {
             LocalCommand::OpenSettings(tab) => {
                 crate::settings::show_settings(app.clone(), tab.map(str::to_string))?;
                 match tab {
@@ -364,56 +574,62 @@ pub fn handle_dictation(
                     Some("shortcuts") => "Comando local · Abriendo Atajos",
                     _ => "Comando local · Abriendo Configuración",
                 }
+                .to_string()
             }
             LocalCommand::HideBar => {
                 if let Some(bar) = app.get_webview_window("command-bar") {
                     let _ = bar.emit("command-bar:hide", ());
                 }
-                "Comando local · Ocultando la barra"
+                "Comando local · Ocultando la barra".to_string()
             }
             LocalCommand::ShowDashboard => {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.show();
                     let _ = main.set_focus();
                 }
-                "Comando local · Abriendo AresDive"
+                "Comando local · Abriendo AresDive".to_string()
             }
             LocalCommand::StopSpeech => {
                 crate::desktop::stop_speech();
-                "Comando local · Voz detenida"
+                "Comando local · Voz detenida".to_string()
             }
             LocalCommand::TogglePause => {
                 let paused = crate::toggle_pause(app.clone());
                 if paused {
-                    "Comando local · En pausa"
+                    "Comando local · En pausa".to_string()
                 } else {
-                    "Comando local · Reanudado"
+                    "Comando local · Reanudado".to_string()
                 }
             }
             LocalCommand::ClearHistory => {
                 let _ = crate::history::clear_history(app.clone())?;
-                "Comando local · Historial eliminado"
+                "Comando local · Historial eliminado".to_string()
             }
             LocalCommand::ClearAnnotations => {
                 crate::annotations::emit_clear(&app);
-                "Comando local · Anotaciones limpiadas"
+                "Comando local · Anotaciones limpiadas".to_string()
             }
-            LocalCommand::OpenApp(safe_app) => launch_safe_app(safe_app)?,
+            LocalCommand::OpenApp(safe_app) => launch_safe_app(safe_app)?.to_string(),
+            LocalCommand::OpenSite(site) => open_safe_site(site)?.to_string(),
+            LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key)?.to_string(),
+            LocalCommand::OpenNotepadAndType(text) => launch_notepad_and_type(text)?.to_string(),
             LocalCommand::WebSearch(query) => {
                 let url = format!(
                     "https://www.google.com/search?q={}",
                     percent_encode_query(&query)
                 );
                 open_https_url(&url)?;
-                "Buscando en el navegador"
+                "Buscando en el navegador".to_string()
             }
+            LocalCommand::WhatTime => format_local_time(),
+            LocalCommand::WhatDate => format_local_date(),
         };
         return Ok(DictateOutcome {
             handled: true,
             mode: "local_command",
             destination: None,
             text: None,
-            message: message.into(),
+            message,
         });
     }
 
@@ -521,6 +737,39 @@ mod tests {
             match_local_command("busca rust tauri"),
             Some(LocalCommand::WebSearch("rust tauri".into()))
         );
+        assert_eq!(
+            match_local_command("abre el bloc de notas y di hola"),
+            Some(LocalCommand::OpenNotepadAndType("hola".into()))
+        );
+        assert_eq!(
+            match_local_command("Abre el bloc de notas y escribe buenos días."),
+            Some(LocalCommand::OpenNotepadAndType("buenos días".into()))
+        );
+        assert_eq!(
+            match_local_command("open notepad and type hello world"),
+            Some(LocalCommand::OpenNotepadAndType("hello world".into()))
+        );
+        assert_eq!(
+            match_local_command("abre youtube"),
+            Some(LocalCommand::OpenSite(SafeSite::YouTube))
+        );
+        assert_eq!(
+            match_local_command("sube el volumen"),
+            Some(LocalCommand::PressSafeKey(SafeKey::VolumeUp))
+        );
+        assert_eq!(
+            match_local_command("siguiente pestaña"),
+            Some(LocalCommand::PressSafeKey(SafeKey::NextTab))
+        );
+        assert_eq!(
+            match_local_command("¿qué hora es?"),
+            Some(LocalCommand::WhatTime)
+        );
+        assert_eq!(
+            match_local_command("¿qué fecha es?"),
+            Some(LocalCommand::WhatDate)
+        );
+        assert_eq!(match_local_command("abre cmd y escribe dir"), None);
         assert_eq!(match_local_command("abre cmd"), None);
         assert_eq!(match_local_command("ejecuta powershell"), None);
     }

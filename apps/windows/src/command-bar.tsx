@@ -591,6 +591,14 @@ export function CommandBar() {
   }, [voice.phase, partial]);
   useEffect(() => {
     if (!isTauri()) return;
+    if (busy && !confirmation && !consentPrompt && !expanded) {
+      void invoke("show_notice", { text: activity || "Trabajando…", kind: "live", key: "task-working" }).catch(() => undefined);
+    } else {
+      void invoke("dismiss_notice", { key: "task-working" }).catch(() => undefined);
+    }
+  }, [busy, confirmation, consentPrompt, expanded, activity]);
+  useEffect(() => {
+    if (!isTauri()) return;
     const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,
       consentToken: String(consentSerial.current), setup: setupPrompt, clipboard: clipboardText,
       clipboardToken: String(clipboardSerial.current), busy, paused, speaking, mode,
@@ -914,6 +922,7 @@ ${text}`); } break;
                       onKeyDown={(e) => {
                         if (e.key === "Escape") {
                           e.stopPropagation();
+                          setTypedText("");
                           setTextOpen(false);
                         }
                       }}
