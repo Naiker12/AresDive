@@ -255,6 +255,12 @@
           "markdownDescription": "Enables the check_updates command without any pre-configured scope."
         },
         {
+          "description": "Enables the clear_annotations command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-annotations",
+          "markdownDescription": "Enables the clear_annotations command without any pre-configured scope."
+        },
+        {
           "description": "Enables the clear_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-clear-history",
@@ -685,6 +691,12 @@
           "type": "string",
           "const": "deny-check-updates",
           "markdownDescription": "Denies the check_updates command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_annotations command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-annotations",
+          "markdownDescription": "Denies the clear_annotations command without any pre-configured scope."
         },
         {
           "description": "Denies the clear_history command without any pre-configured scope.",

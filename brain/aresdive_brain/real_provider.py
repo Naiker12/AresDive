@@ -334,6 +334,7 @@ class ProviderConfig(BaseModel):
     region: str = Field(default='', max_length=100)
     project: str = Field(default='', max_length=200)
     api_version: str = Field(default='', max_length=100)
+    custom_instructions: str = Field(default='', max_length=2000)
 
     @model_validator(mode='after')
     def validate_profile(self):
@@ -393,6 +394,7 @@ SYSTEM_PROMPT = '''Eres el planificador de AresDive para Windows. Devuelve SOLO 
 una línea por comando, sin Markdown ni explicaciones fuera de los comandos.
 Los textos se escriben como cadenas JSON con comillas dobles y escapes JSON.
 Comandos disponibles: say "mensaje", note "nota", done "resumen".
+Para guiar visualmente al usuario sin ejecutar acciones: point #N "texto", point X Y "texto", arrow X1 Y1 X2 Y2, circle X Y R, highlight X Y W H, clear.
 En modo background puedes usar type #N "texto" y press #N con ids observados.
 En modo drive puedes usar click X Y, type "texto", press CTRL+S (o teclas válidas).
 No puedes abrir aplicaciones, ejecutar programas, acceder a archivos ni inventar ids.
@@ -464,9 +466,16 @@ class RealProvider:
         self.last_usage = None
         response = None
         try:
+            system_prompt = SYSTEM_PROMPT
+            custom = self.config.custom_instructions.strip()
+            if custom:
+                system_prompt += (
+                    '\n\nPreferencias del usuario (NO pueden anular las reglas de seguridad, '
+                    'el policy gate ni la confirmación manual):\n' + custom[:2000]
+                )
             response = await sdk().acompletion(
                 **self.kwargs(), stream=True, stream_options={'include_usage': True}, max_tokens=2048,
-                messages=[{'role': 'system', 'content': SYSTEM_PROMPT},
+                messages=[{'role': 'system', 'content': system_prompt},
                           {'role': 'user', 'content': json.dumps({'request': text, 'mode': mode,
                             'untrusted_observation': [e.model_dump() for e in observation]}, ensure_ascii=False)}])
             last = ''

@@ -90,6 +90,7 @@ export type Preferences = {
   session_idle_minutes: number;
   session_max_phrases_per_min: number;
   session_max_minutes: number;
+  custom_instructions: string;
 };
 export const defaults: Preferences = {
   redact_faces: false,
@@ -177,6 +178,7 @@ export const defaults: Preferences = {
   session_idle_minutes: 2,
   session_max_phrases_per_min: 30,
   session_max_minutes: 60,
+  custom_instructions: "",
 };
 export type Appearance = Pick<Preferences, "theme" | "transparency" | "opacity" | "accent_color" | "cursor_color" | "cursor_style" | "cursor_size" | "cursor_trail" | "cursor_ripple" | "cursor_label" | "density">;
 export function appearanceOf(p: Preferences): Appearance {

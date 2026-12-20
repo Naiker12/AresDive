@@ -543,16 +543,22 @@ export function Settings() {
           await invoke("delete_provider_key", { profile: action.profile });
         }
       }
-      await invoke("save_preferences", { preferences: draft });
+      const unavailable = await invoke<string[]>("save_preferences", { preferences: draft });
       setPendingKeys({});
       setSaved(draft);
       setCloseConfirm(false);
-      const okMsg =
+      const baseMsg =
         queuedEntries.length > 0
           ? "Cambios y claves guardados"
           : "Cambios guardados";
-      setMessage(okMsg);
-      toast.success(okMsg);
+      if (Array.isArray(unavailable) && unavailable.length > 0) {
+        const warnMsg = `${baseMsg}. Atajo ocupado en Windows: ${unavailable.join(", ")}.`;
+        setMessage(warnMsg);
+        toast.warning(warnMsg);
+      } else {
+        setMessage(baseMsg);
+        toast.success(baseMsg);
+      }
       models.refresh((v) => v + 1);
       return true;
     } catch (e) {
@@ -1635,6 +1641,41 @@ export function Settings() {
                     onValueChange={(v) => change("opacity", v[0])}
                   />
                 </Row>
+              </Section>
+              <Section title="Instrucciones personalizadas" icon={SlidersHorizontal}>
+                <textarea
+                  aria-label="Instrucciones personalizadas"
+                  placeholder="Ej.: Responde siempre en frases cortas. Usa el Bloc de notas para borradores."
+                  maxLength={2000}
+                  rows={3}
+                  value={draft.custom_instructions}
+                  onChange={(e) => change("custom_instructions", e.target.value)}
+                  style={{
+                    width: "100%",
+                    resize: "vertical",
+                    borderRadius: 8,
+                    border: "1px solid var(--border)",
+                    background: "var(--card)",
+                    color: "var(--foreground)",
+                    padding: "8px 10px",
+                    fontSize: 12.5,
+                  }}
+                />
+                <div className="option-row">
+                  <small>{draft.custom_instructions.length} / 2000</small>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!draft.custom_instructions}
+                    onClick={() => change("custom_instructions", "")}
+                  >
+                    Restablecer
+                  </Button>
+                </div>
+                <FieldDescription>
+                  Se envían al modelo de tareas como preferencias. No pueden anular las confirmaciones manuales ni las reglas de seguridad.
+                </FieldDescription>
               </Section>
               <Section title="Notificaciones" icon={AudioLines}>
                 <Row label="Mostrar notificaciones de Windows"><Switch aria-label="Mostrar notificaciones de Windows" checked={draft.notifications} onCheckedChange={v=>change("notifications",v)}/></Row>

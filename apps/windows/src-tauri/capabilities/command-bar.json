@@ -9,6 +9,7 @@
     "allow-actions-update",
     "allow-actions-take-requests",
     "allow-actions-visibility",
+    "allow-clear-annotations",
     "allow-command-bar-ready",
     "allow-confirm-action",
     "allow-grant-provider-consent",

@@ -128,11 +128,18 @@ pub fn configuration_with_fallback(
     profile: &Preferences,
 ) -> Result<Value, String> {
     let mut primary = configuration(profile)?;
+    let instructions = profile.custom_instructions.trim();
+    if !instructions.is_empty() {
+        primary["custom_instructions"] = json!(instructions.chars().take(2000).collect::<String>());
+    }
     if let Some(fb) = fallback_profile(profile) {
         let allowed = is_local_provider(&fb.provider, &fb.endpoint)
             || crate::privacy::has_consent_for(app, &fb.provider, &fb.endpoint).unwrap_or(false);
         if allowed {
-            if let Ok(fb_cfg) = configuration(&fb) {
+            if let Ok(mut fb_cfg) = configuration(&fb) {
+                if !instructions.is_empty() {
+                    fb_cfg["custom_instructions"] = json!(instructions.chars().take(2000).collect::<String>());
+                }
                 primary["fallback"] = fb_cfg;
             }
         }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod accelerators;
 mod actions;
+mod annotations;
 mod app_context;
 mod binding;
 mod brain_ipc;
@@ -228,6 +229,11 @@ fn report_phase(
     }
     emit_phase(&app, &phase, detail.as_deref());
     Ok(())
+}
+
+#[tauri::command]
+fn clear_annotations(app: tauri::AppHandle) {
+    annotations::emit_clear(&app);
 }
 
 #[tauri::command]
@@ -954,6 +960,9 @@ fn run_session<R: Runtime>(
                 let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                 let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
                 emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd);
+                if is_informational(line) {
+                    annotations::emit_from_command(app, id, line, target_rects);
+                }
                 let started = Instant::now();
                 if real_mode && !is_informational(line) {
                     emit_agent_target(app, id, "acting", line, target_rects, target_hwnd);
@@ -1524,8 +1533,12 @@ fn main() {
                     let _ = bar.set_always_on_top(prefs.always_on_top);
                     let _ = bar.set_size(tauri::LogicalSize::new(168, 52));
                 }
-                if let Err(e) = bind_keys(app.handle(), &prefs) {
-                    eprintln!("{e}");
+                match bind_keys(app.handle(), &prefs) {
+                    Ok(unavailable) if !unavailable.is_empty() => {
+                        eprintln!("Atajos no disponibles en Windows: {}", unavailable.join(", "));
+                    }
+                    Err(e) => eprintln!("{e}"),
+                    _ => {}
                 }
             }
             if let Some(overlay) = app.get_webview_window("overlay") {
@@ -1731,6 +1744,7 @@ fn main() {
             settings::hide_settings,
             settings::resize_settings,
             toggle_pause,
+            clear_annotations,
             report_phase,
             report_mic_level,
             start_task,
@@ -2019,29 +2033,29 @@ fn friendly_shortcut_label(raw: &str) -> String {
         .join(" + ")
 }
 
-fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<(), String> {
+fn bind_keys(app: &tauri::AppHandle, p: &settings::Preferences) -> Result<Vec<String>, String> {
     let next = parse_keys(p)?;
     let state = app.state::<KeyBindings>();
     let mut current = state.0.lock().map_err(|_| "Atajos bloqueados")?;
     let manager = app.global_shortcut();
-    let mut added = vec![];
-    for &key in next.iter().filter(|k| !current.0.contains(k)) {
-        if manager.register(key).is_err() {
-            for new in added {
-                let _ = manager.unregister(new);
-            }
-            return Err(format!(
-                "Atajo no disponible en Windows: {}. Otra aplicación podría estar usándolo.",
-                friendly_shortcut_label(&key.to_string())
-            ));
-        }
-        added.push(key);
-    }
     for &old in current.0.iter().filter(|k| !next.contains(k)) {
         let _ = manager.unregister(old);
     }
-    *current = (next, p.hold);
-    Ok(())
+    let mut registered = vec![];
+    let mut unavailable = vec![];
+    for &key in &next {
+        if current.0.contains(&key) {
+            registered.push(key);
+            continue;
+        }
+        if manager.register(key).is_ok() {
+            registered.push(key);
+        } else {
+            unavailable.push(friendly_shortcut_label(&key.to_string()));
+        }
+    }
+    *current = (registered, p.hold);
+    Ok(unavailable)
 }
 #[test]
 fn desktop_keys() {

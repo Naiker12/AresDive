@@ -15,6 +15,7 @@ fn main() {
                 "cancel_install",
                 "capture_foreground",
                 "check_updates",
+                "clear_annotations",
                 "clear_history",
                 "command_bar_ready",
                 "confirm_action",

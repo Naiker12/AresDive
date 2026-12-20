@@ -279,3 +279,31 @@ def test_ws_accepts_optional_fallback_provider_config(monkeypatch):
             ws.send_json(CommandResult(**envelope(), cmd_id=msg['id'], ok=True).model_dump())
             assert ws.receive_json()['state'] == 'done'
     assert captured['called'] == ['Anthropic', 'OpenAI']
+
+
+def test_custom_instructions_are_bounded_and_scoped_below_safety(monkeypatch):
+    with pytest.raises(ValidationError):
+        config(custom_instructions='x' * 2001)
+
+    sent = {}
+
+    async def fake_completion(**kwargs):
+        sent['messages'] = kwargs['messages']
+        async def gen():
+            yield SimpleNamespace(usage=None, choices=[SimpleNamespace(delta=SimpleNamespace(content='done "ok"\n'))])
+        return gen()
+
+    monkeypatch.setattr(rp, 'sdk', lambda: SimpleNamespace(acompletion=fake_completion))
+    p = rp.RealProvider(config(custom_instructions='Usa respuestas cortas.'))
+
+    async def run():
+        out = []
+        async for chunk in p.stream('hola', ()):
+            out.append(chunk)
+        return out
+
+    assert asyncio.run(run()) == ['done "ok"\n']
+    sys_msg = sent['messages'][0]['content']
+    assert 'Usa respuestas cortas.' in sys_msg
+    assert 'NO pueden anular las reglas de seguridad' in sys_msg
+    assert 'arrow X1 Y1 X2 Y2' in sys_msg

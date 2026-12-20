@@ -89,6 +89,7 @@ pub struct Preferences {
     pub session_idle_minutes: u16,
     pub session_max_phrases_per_min: u16,
     pub session_max_minutes: u16,
+    pub custom_instructions: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -178,6 +179,7 @@ impl Default for Preferences {
             session_idle_minutes: 2,
             session_max_phrases_per_min: 30,
             session_max_minutes: 60,
+            custom_instructions: String::new(),
         }
     }
 }
@@ -261,7 +263,7 @@ pub fn load_preferences<R: tauri::Runtime>(
     }
 }
 #[tauri::command]
-pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Result<(), String> {
+pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Result<Vec<String>, String> {
     crate::providers::validate_voice_profile(&preferences)?;
     if !valid_appearance(&Appearance::from(&preferences)) { return Err("Apariencia no válida".into()); }
     if !["low", "normal", "above"].contains(&preferences.process_priority.as_str()) {
@@ -305,6 +307,9 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
     if preferences.hold && preferences.listen_mode == "session" {
         return Err("No puedes activar 'Mantener pulsado' y 'Sesión continua' al mismo tiempo.".into());
     }
+    if preferences.custom_instructions.chars().count() > 2000 {
+        return Err("Las instrucciones personalizadas no pueden superar 2000 caracteres.".into());
+    }
     if preferences.provider.len() > 100
         || preferences.model.len() > 200
         || preferences.endpoint.len() > 500
@@ -331,7 +336,7 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
     let temp = dir.join("preferences.tmp");
     std::fs::write(&temp, bytes).map_err(|_| "No se pudieron guardar los ajustes")?;
     let previous = load_preferences(app.clone())?;
-    crate::bind_keys(&app, &preferences)?;
+    let unavailable_keys = crate::bind_keys(&app, &preferences)?;
     if preferences.autostart != previous.autostart {
         if let Err(error) = set_autostart(preferences.autostart) {
             let _ = crate::bind_keys(&app, &previous);
@@ -398,13 +403,24 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         current.2 = Some(Appearance::from(&preferences));
         app.emit("appearance:changed", current.2.clone()).map_err(|e| e.to_string())?;
     }
-    let saved_notice = if !preferences.provider.trim().is_empty() {
-        format!("Cambios guardados · {}", preferences.provider.trim())
-            .chars()
-            .take(60)
-            .collect::<String>()
+    let (saved_notice, saved_kind) = if !unavailable_keys.is_empty() {
+        (
+            format!("Guardado · atajo ocupado: {}", unavailable_keys.join(", "))
+                .chars()
+                .take(60)
+                .collect::<String>(),
+            "warning",
+        )
+    } else if !preferences.provider.trim().is_empty() {
+        (
+            format!("Cambios guardados · {}", preferences.provider.trim())
+                .chars()
+                .take(60)
+                .collect::<String>(),
+            "success",
+        )
     } else {
-        "Cambios guardados".into()
+        ("Cambios guardados".into(), "success")
     };
     app.emit("preferences:changed", preferences)
         .map_err(|_| "No se pudo actualizar la interfaz")?;
@@ -414,12 +430,12 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
             text: saved_notice,
             action: None,
             secondary_action: None,
-            kind: "success".into(),
+            kind: saved_kind.into(),
             key: Some("settings-saved".into()),
-            duration_ms: crate::notice::default_duration_ms("success", false),
+            duration_ms: crate::notice::default_duration_ms(saved_kind, false),
         },
     );
-    Ok(())
+    Ok(unavailable_keys)
 }
 // Select the side with enough space, shortening the panel only when needed.
 fn fit_settings_beside_bar(height: u32, below: i64, above: i64, minimum: i64) -> Option<(bool, u32)> {

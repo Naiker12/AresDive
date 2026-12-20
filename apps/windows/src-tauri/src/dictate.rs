@@ -58,6 +58,7 @@ pub enum LocalCommand {
     StopSpeech,
     TogglePause,
     ClearHistory,
+    ClearAnnotations,
 }
 
 fn normalize(raw: &str) -> String {
@@ -127,6 +128,15 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "borra el historial" | "borrar historial" | "limpiar historial" | "clear history" => {
             Some(LocalCommand::ClearHistory)
         }
+        "borra los dibujos"
+        | "borrar dibujos"
+        | "limpia la pantalla"
+        | "limpiar pantalla"
+        | "quitar dibujos"
+        | "quita los dibujos"
+        | "clear drawings"
+        | "clear screen"
+        | "clear annotations" => Some(LocalCommand::ClearAnnotations),
         _ => None,
     }
 }
@@ -250,6 +260,10 @@ pub fn handle_dictation(
                 let _ = crate::history::clear_history(app.clone())?;
                 "Comando local · Historial eliminado"
             }
+            LocalCommand::ClearAnnotations => {
+                crate::annotations::emit_clear(&app);
+                "Comando local · Anotaciones limpiadas"
+            }
         };
         return Ok(DictateOutcome {
             handled: true,
@@ -339,6 +353,10 @@ mod tests {
         assert_eq!(
             match_local_command("Borra el historial."),
             Some(LocalCommand::ClearHistory)
+        );
+        assert_eq!(
+            match_local_command("Borra los dibujos"),
+            Some(LocalCommand::ClearAnnotations)
         );
         assert_eq!(
             match_local_command("oculta la barra"),

@@ -1,6 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { rippleEnabled, trailLength } from "./pointer-options";
+
+type AnnotationItem =
+  | { kind: "arrow"; id: string; x1: number; y1: number; x2: number; y2: number; origin_x?: number; origin_y?: number; scale: number }
+  | { kind: "circle"; id: string; x: number; y: number; r: number; origin_x?: number; origin_y?: number; scale: number }
+  | { kind: "highlight"; id: string; x: number; y: number; w: number; h: number; origin_x?: number; origin_y?: number; scale: number }
+  | { kind: "point"; id: string; x: number; y: number; w?: number; h?: number; text?: string; origin_x?: number; origin_y?: number; scale: number }
+  | { kind: "note"; id: string; text: string; origin_x?: number; origin_y?: number; scale: number };
+
+type AnnotationEvent = AnnotationItem | { kind: "clear" };
+
+const ANNOTATION_TTL_MS = 20_000;
+const MAX_ANNOTATIONS = 16;
 
 type AgentTargetEvent = {
   type: "agent-target";
@@ -32,6 +44,41 @@ export function PointerLayer() {
   const rippleInnerRef = useRef<HTMLDivElement>(null);
   const trailRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const labelRef = useRef<HTMLSpanElement>(null);
+  const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let mounted = true;
+    const timers = new Map<string, number>();
+    void listen<AnnotationEvent>("agent-annotation", ({ payload }) => {
+      if (payload.kind === "clear") {
+        timers.forEach((t) => window.clearTimeout(t));
+        timers.clear();
+        setAnnotations([]);
+        return;
+      }
+      setAnnotations((prev) => {
+        const filtered = prev.filter((a) => a.id !== payload.id);
+        return [...filtered.slice(-(MAX_ANNOTATIONS - 1)), payload];
+      });
+      const prevTimer = timers.get(payload.id);
+      if (prevTimer) window.clearTimeout(prevTimer);
+      const timer = window.setTimeout(() => {
+        timers.delete(payload.id);
+        setAnnotations((prev) => prev.filter((a) => a.id !== payload.id));
+      }, ANNOTATION_TTL_MS);
+      timers.set(payload.id, timer);
+    }).then((fn) => {
+      if (mounted) dispose = fn;
+      else fn();
+    });
+    return () => {
+      mounted = false;
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+      dispose?.();
+    };
+  }, []);
 
   useEffect(() => {
     const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -207,8 +254,93 @@ export function PointerLayer() {
     };
   }, []);
 
+  const toCss = (x: number, y: number, item: AnnotationItem) => {
+    const scale = item.scale > 0 ? item.scale : window.devicePixelRatio || 1;
+    return {
+      x: (x - (item.origin_x ?? 0)) / scale,
+      y: (y - (item.origin_y ?? 0)) / scale,
+      scale,
+    };
+  };
+  const notes = annotations.filter((a): a is Extract<AnnotationItem, { kind: "note" }> => a.kind === "note");
+
   return (
     <div className="ad-pointer-layer" aria-hidden="true">
+      {annotations.length > 0 && (
+        <svg className="ad-annotation-svg" width="100%" height="100%">
+          <defs>
+            <marker id="ad-ann-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ad-cursor-color, var(--primary))" />
+            </marker>
+          </defs>
+          {annotations.map((ann) => {
+            if (ann.kind === "arrow") {
+              const p1 = toCss(ann.x1, ann.y1, ann);
+              const p2 = toCss(ann.x2, ann.y2, ann);
+              return (
+                <line
+                  key={ann.id}
+                  x1={p1.x}
+                  y1={p1.y}
+                  x2={p2.x}
+                  y2={p2.y}
+                  className="ad-ann-arrow"
+                  markerEnd="url(#ad-ann-arrow)"
+                />
+              );
+            }
+            if (ann.kind === "circle") {
+              const c = toCss(ann.x, ann.y, ann);
+              return (
+                <circle
+                  key={ann.id}
+                  cx={c.x}
+                  cy={c.y}
+                  r={Math.max(8, ann.r / c.scale)}
+                  className="ad-ann-circle"
+                />
+              );
+            }
+            if (ann.kind === "highlight") {
+              const p = toCss(ann.x, ann.y, ann);
+              return (
+                <rect
+                  key={ann.id}
+                  x={p.x}
+                  y={p.y}
+                  width={Math.max(8, ann.w / p.scale)}
+                  height={Math.max(8, ann.h / p.scale)}
+                  rx={10}
+                  className="ad-ann-highlight"
+                />
+              );
+            }
+            if (ann.kind === "point") {
+              const p = toCss(ann.x, ann.y, ann);
+              return (
+                <g key={ann.id}>
+                  <circle cx={p.x} cy={p.y} r={14} className="ad-ann-circle" />
+                  {ann.text && (
+                    <text x={p.x + 20} y={p.y + 4} className="ad-ann-point-text">
+                      {ann.text}
+                    </text>
+                  )}
+                </g>
+              );
+            }
+            return null;
+          })}
+        </svg>
+      )}
+      {notes.length > 0 && (
+        <div className="ad-ann-notes">
+          {notes.map((n) => (
+            <div key={n.id} className="ad-ann-note">
+              {n.text}
+            </div>
+          ))}
+        </div>
+      )}
       <div ref={ringRef} className="ad-target-ring">
         <span ref={labelRef} className="ad-target-label" />
       </div>

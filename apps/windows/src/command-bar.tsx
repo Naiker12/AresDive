@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, m } from "motion/react";
-import { Mic, Settings, Square, X, LoaderCircle } from "lucide-react";
+import { Mic, Settings, Square, X, LoaderCircle, Keyboard, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVoice } from "./use-voice";
 import { useListenSession } from "./use-listen-session";
@@ -142,6 +142,9 @@ export function CommandBar() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastProviderError, setLastProviderError] = useState<string | null>(null);
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
+  const [textOpen, setTextOpen] = useState(false);
+  const [typedText, setTypedText] = useState("");
+  const textInputRef = useRef<HTMLInputElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const micButton = useRef<HTMLButtonElement>(null);
   const toggleRef = useRef<() => void>(() => undefined);
@@ -554,8 +557,11 @@ export function CommandBar() {
   }, []);
   useEffect(() => {
     if (isTauri())
-      void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing }).catch(() => undefined);
-  }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, bubble]);
+      void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing || textOpen }).catch(() => undefined);
+  }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, textOpen, bubble]);
+  useEffect(() => {
+    if (textOpen) requestAnimationFrame(() => textInputRef.current?.focus());
+  }, [textOpen]);
   const providerStatus = deriveProviderStatus(profile, lastLatencyMs, lastProviderError);
   useEffect(() => {
     if (!isTauri()) return;
@@ -610,13 +616,14 @@ export function CommandBar() {
       consentPrompt ||
       expanded ||
       speaking ||
+      textOpen ||
       anyVoiceActive
     )
       return;
     const blur = () => closeRef.current();
     window.addEventListener("blur", blur);
     return () => window.removeEventListener("blur", blur);
-  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, anyVoiceActive]);
+  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, textOpen, anyVoiceActive]);
   useEffect(() => {
     if (!busy || confirmation) {
       setElapsedMs(0);
@@ -862,19 +869,61 @@ ${text}`); } break;
                 />
               </span>
               <div className="voice-copy" data-tauri-drag-region>
-                <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
-                  {voice.phase === "recording"
-                    ? (partial || "Escuchando…")
-                    : isTranscribing
-                      ? "Entendiendo…"
-                      : isRequesting
-                        ? "Abriendo micrófono…"
-                        : listenSession.state === "capturing"
-                          ? "Capturando frase…"
-                          : listenSession.state === "listening"
-                            ? "Escuchando…"
-                            : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : busy ? `${activity || "Interpretando…"}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}` : expanded ? (activity || "Detalles") : ""}
-                </strong>
+                {textOpen ? (
+                  <form
+                    className="launcher-text-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = typedText.trim();
+                      if (!value || busy) return;
+                      setTypedText("");
+                      setTextOpen(false);
+                      setTranscript(value);
+                      void submit(value);
+                    }}
+                  >
+                    <input
+                      ref={textInputRef}
+                      type="text"
+                      className="launcher-text-input"
+                      aria-label="Escribir orden para AresDive"
+                      placeholder="Escribe una orden…"
+                      maxLength={4096}
+                      value={typedText}
+                      onChange={(e) => setTypedText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setTextOpen(false);
+                        }
+                      }}
+                    />
+                    <Button
+                      type="submit"
+                      variant="ghost"
+                      size="icon"
+                      className="launcher-text-send"
+                      aria-label="Enviar orden"
+                      disabled={!typedText.trim() || busy}
+                    >
+                      <Send size={14} />
+                    </Button>
+                  </form>
+                ) : (
+                  <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
+                    {voice.phase === "recording"
+                      ? (partial || "Escuchando…")
+                      : isTranscribing
+                        ? "Entendiendo…"
+                        : isRequesting
+                          ? "Abriendo micrófono…"
+                          : listenSession.state === "capturing"
+                            ? "Capturando frase…"
+                            : listenSession.state === "listening"
+                              ? "Escuchando…"
+                              : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : busy ? `${activity || "Interpretando…"}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}` : expanded ? (activity || "Detalles") : ""}
+                  </strong>
+                )}
               </div>
               <div
                 ref={meter}
@@ -888,6 +937,17 @@ ${text}`); } break;
                 ))}
               </div>
               {(busy || speaking || expanded) && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation && !consentPrompt)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
+              <Button
+                type="button"
+                variant={textOpen ? "secondary" : "ghost"}
+                size="icon"
+                aria-label={textOpen ? "Cerrar entrada de texto" : "Escribir orden"}
+                aria-pressed={textOpen}
+                title="Escribir orden"
+                onClick={() => setTextOpen((v) => !v)}
+              >
+                <Keyboard />
+              </Button>
               <Button
                 ref={micButton}
                 type="button"
