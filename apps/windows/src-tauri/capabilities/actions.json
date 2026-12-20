@@ -1,0 +1,1 @@
+{"identifier":"actions","description":"Recepción del estado y acciones explícitas de la ventana de actividad","windows":["actions"],"permissions":["core:event:default","allow-actions-ready","allow-actions-request"]}

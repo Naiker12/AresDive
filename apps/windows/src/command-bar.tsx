@@ -15,6 +15,8 @@ import type {
   ConfirmRequest,
 } from "../../../packages/protocol/message";
 import { AgentMark } from "@/components/agent-mark";
+import { decisionMatches } from "./actions-guards";
+import { updateTarget, updateResult, type TaskStep } from "./task-steps";
 
 type Event =
   | Message
@@ -63,6 +65,7 @@ function parseConsentError(raw: string): { provider: string; endpoint: string } 
 }
 export function CommandBar() {
   const [open, setOpen] = useState(!isTauri());
+  const [bubble, setBubble] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [partial,setPartial]=useState("");
   const [expanded, setExpanded] = useState(false);
@@ -71,10 +74,20 @@ export function CommandBar() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [activity,setActivity]=useState("");
-  const [steps, setSteps] = useState<Array<{ id?: string; line: string; label?: string }>>([]);
+  const [steps, setSteps] = useState<TaskStep[]>([]);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [confirmation, setConfirmation] = useState<ConfirmRequest | null>(null);
-  const [consentPrompt, setConsentPrompt] = useState<ConsentPrompt | null>(null);
+  const [consentPrompt, updateConsentPrompt] = useState<ConsentPrompt | null>(null);
+  const consentSerial = useRef(0);
+  const setConsentPrompt = (value: ConsentPrompt | null) => { if (value) consentSerial.current++; updateConsentPrompt(value); };
+  const clipboardSerial = useRef(0);
+  const requestHandler = useRef<(request: { id: string; token: string | null }) => void>(() => undefined);
+  const requestDrainActive = useRef(false);
+  const approvalPending = useRef<string | null>(null);
+  const consentPending = useRef(false);
+  const consentConsumed = useRef<string | null>(null);
+  const clipboardConsumed = useRef<string | null>(null);
+  const snapshotRevision = useRef(Date.now() * 1000);
   const [setupPrompt, setSetupPrompt] = useState<SetupPrompt | null>(null);
   const [appCtx, setAppCtx] = useState<AppContextInfo | null>(null);
   const [clipboardText, setClipboardText] = useState<string | null>(null);
@@ -87,7 +100,6 @@ export function CommandBar() {
   const closeRef = useRef<() => void>(() => undefined);
   const confirmRef = useRef<() => void>(() => undefined);
   const modeRef=useRef<()=>void>(()=>undefined);
-  const cancelButton = useRef<HTMLButtonElement>(null);
   const deadline = useRef(0);
   const current = useRef(profile);
   current.current = profile;
@@ -105,10 +117,11 @@ export function CommandBar() {
     onError: (message) => {
       const setup = parseSetupError(message, "voice");
       if (setup) {
-        setSetupPrompt(setup);
+        setSetupPrompt(null);
+        setExpanded(false);
         setActivity(setup.title);
         setNotice(setup.message);
-        setExpanded(true);
+        void invoke("show_notice", { text: setup.title, action: "open-settings:voice" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
         playCue("error", profile);
         return;
       }
@@ -160,10 +173,12 @@ export function CommandBar() {
   closeRef.current = () => {
     voice.cancel();
     setPartial("");
-    replies.current = [];
-    stopCloudTts();
-    void invoke("stop_speech");
-    setOpen(false);
+    if (!busy) {
+      stopCloudTts();
+      void invoke("stop_speech");
+    }
+    if (current.current.on_hide === "bubble") setBubble(true);
+    else { setBubble(false); setOpen(false); }
   };
 
   useEffect(() => {
@@ -181,6 +196,7 @@ export function CommandBar() {
     const subscribe = async () => {
       const subscriptions = await Promise.all([
         listen("command-bar:show", () => {
+          setBubble(false);
           setOpen(true);
           void invoke<AppContextInfo>("active_app_context")
             .then(setAppCtx)
@@ -188,6 +204,19 @@ export function CommandBar() {
           requestAnimationFrame(() => micButton.current?.focus());
         }),
         listen("command-bar:hide", () => closeRef.current()),
+        listen("actions:request", () => {
+          if (requestDrainActive.current) return;
+          requestDrainActive.current = true;
+          void (async () => {
+            try {
+              for (;;) {
+                const requests = await invoke<Array<{ id: string; token: string | null }>>("actions_take_requests");
+                if (!requests.length) break;
+                requests.forEach(request => requestHandler.current(request));
+              }
+            } finally { requestDrainActive.current = false; }
+          })();
+        }),
         listen<boolean>("voice:hold", (e) => holdRef.current(e.payload)),
         listen("voice:toggle", () => toggleRef.current()),
         listen("task:confirm", () => confirmRef.current()),
@@ -211,6 +240,7 @@ export function CommandBar() {
         }),
         listen<string | null>("task:clipboard", (e) => {
           if (e.payload && e.payload.trim()) {
+            clipboardSerial.current++;
             setClipboardText(e.payload.trim());
             setActivity("Texto del portapapeles");
             setNotice("Revisa el texto antes de enviarlo al modelo.");
@@ -232,17 +262,13 @@ export function CommandBar() {
           setProfile(e.payload);
           setMode(e.payload.execution_mode);
         }),
-        listen<{ cmd_id: string; label?: string | null }>("agent-target", ({ payload }) => {
-          if (payload.label) {
-            setSteps((old) =>
-              old.map((s) => (s.id === payload.cmd_id ? { ...s, label: payload.label! } : s)),
-            );
-          }
+        listen<{ cmd_id: string; phase: "proposed" | "approved" | "acting" | "done" | "rejected"; label?: string | null }>("agent-target", ({ payload }) => {
+          setSteps(old => updateTarget(old, payload.cmd_id, payload.phase, payload.label));
         }),
         listen<Event>("brain-event", ({ payload: e }) => {
           if (e.type === "command") {
             if (!/^(say|done)\s/.test(e.line.trim()))
-              setSteps((old) => [...old, { id: e.id, line: e.line }]);
+              setSteps((old) => [...old, { id: e.id, line: e.line, status: "pending" }]);
             const match = /^(say|done)\s+(.+)$/.exec(e.line.trim());
             if (match && (match[1] === "say" || !replies.current.length)) {
               try {
@@ -256,6 +282,7 @@ export function CommandBar() {
             const labels:Record<string,string>={move:"Moviendo cursor",click:"Haciendo clic",double:"Haciendo doble clic",type:"Escribiendo",press:"Pulsando tecla",scroll:"Desplazando",wait:"Esperando",open:"Abriendo",say:"Preparando respuesta",done:"Finalizando"};
             setActivity(labels[kind]||"Ejecutando acción");
           } else if (e.type === "action-result") {
+            setSteps(old => updateResult(old, e.cmd_id, e.ok));
             setActivity(e.ok ? "Pensando…" : "Error en la acción");
           } else if (e.type === "confirm_request") {
             playCue("confirm", current.current);
@@ -359,8 +386,19 @@ export function CommandBar() {
   }, []);
   useEffect(() => {
     if (isTauri())
-      void invoke("resize_command_bar", { expanded, listening: voice.phase === "recording" || voice.phase === "transcribing" }).catch(() => undefined);
-  }, [expanded, profile.bar_width, voice.phase]);
+      void invoke("resize_command_bar", { expanded: false, bubble, listening: voice.phase === "recording" || voice.phase === "transcribing" }).catch(() => undefined);
+  }, [profile.bar_width, profile.bar_position, voice.phase, bubble]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,
+      consentToken: String(consentSerial.current), setup: setupPrompt, clipboard: clipboardText,
+      clipboardToken: String(clipboardSerial.current), busy, paused, speaking, mode,
+      provider: profile.provider, model: profile.model, executable: appCtx?.executable ?? "", elapsedMs };
+    void invoke("actions_update", { revision: ++snapshotRevision.current, snapshot }).catch(() => undefined);
+  }, [activity, notice, transcript, steps, confirmation, remaining, consentPrompt, setupPrompt, clipboardText, busy, paused, speaking, mode, profile.provider, profile.model, appCtx, elapsedMs]);
+  useEffect(() => {
+    if (isTauri()) void invoke("actions_visibility", { visible: expanded, focus: expanded && !!(confirmation || consentPrompt) }).catch(() => undefined);
+  }, [expanded, confirmation?.id, consentPrompt]);
   useEffect(() => {
     if (!isTauri()) return;
     const mapped =
@@ -386,8 +424,11 @@ export function CommandBar() {
   useEffect(() => {
     if (
       !profile.hide_blur ||
+      bubble ||
       busy ||
       confirmation ||
+      consentPrompt ||
+      expanded ||
       speaking ||
       voice.phase !== "idle"
     )
@@ -395,7 +436,7 @@ export function CommandBar() {
     const blur = () => closeRef.current();
     window.addEventListener("blur", blur);
     return () => window.removeEventListener("blur", blur);
-  }, [profile.hide_blur, busy, confirmation, speaking, voice.phase]);
+  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, voice.phase]);
   useEffect(() => {
     if (!busy || confirmation) {
       setElapsedMs(0);
@@ -407,7 +448,6 @@ export function CommandBar() {
   }, [busy, confirmation]);
   useEffect(() => {
     if (!confirmation) return;
-    cancelButton.current?.focus();
     const timer = window.setInterval(
       () =>
         setRemaining(
@@ -458,7 +498,7 @@ export function CommandBar() {
       }
     }
     replies.current = [];
-    setExpanded(false);
+    setExpanded(true);
     setActivity("Conectando…");
     setSteps([]);
     setNotice("Conectando con el modelo…");
@@ -492,7 +532,8 @@ export function CommandBar() {
     }
   }
   async function respond(accepted: boolean, rememberForTask = false) {
-    if (!confirmation) return;
+    if (!confirmation || (accepted && Date.now() >= deadline.current) || approvalPending.current === confirmation.id) return;
+    approvalPending.current = confirmation.id;
     try {
       await invoke("confirm_action", {
         requestId: confirmation.id,
@@ -509,8 +550,41 @@ export function CommandBar() {
       );
     } catch (e) {
       setNotice(String(e));
+    } finally {
+      approvalPending.current = null;
     }
   }
+  requestHandler.current = ({ id, token }) => {
+    const decision = decisionMatches(id, token, { confirmationId: confirmation?.id ?? null,
+      consentToken: consentPrompt ? String(consentSerial.current) : null, deadline: deadline.current, now: Date.now() });
+    switch (id) {
+      case "close": if (!confirmation && !consentPrompt) setExpanded(false); break;
+      case "cancel-confirm": if (decision) void respond(false); break;
+      case "approve-confirm": if (decision) void respond(true); break;
+      case "approve-task": if (decision) void respond(true, true); break;
+      case "cancel-consent":
+        if (decision && consentPrompt && !consentPending.current && consentConsumed.current !== token) { consentConsumed.current = token; setConsentPrompt(null); setNotice("Envío cancelado."); }
+        break;
+      case "approve-consent":
+        if (decision && consentPrompt && !consentPending.current && consentConsumed.current !== token) {
+          const pending = consentPrompt; consentPending.current = true; consentConsumed.current = token;
+          void invoke("grant_provider_consent", { provider: pending.provider, endpoint: pending.endpoint })
+            .then(() => { setConsentPrompt(null); if (pending.pendingText) void submit(pending.pendingText); else setNotice("Consentimiento guardado. Vuelve a hablar para continuar."); })
+            .catch(err => { consentConsumed.current = null; setNotice(String(err)); }).finally(() => { consentPending.current = false; });
+        }
+        break;
+      case "discard-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token) { clipboardConsumed.current = token; setClipboardText(null); } break;
+      case "submit-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token && !busy && !confirmation) { clipboardConsumed.current = token; const text = clipboardText; setClipboardText(null); setTranscript(text); void submit(`Analiza este texto:
+
+${text}`); } break;
+      case "pause": if (busy) void invoke("toggle_pause"); break;
+      case "stop": if (busy) void invoke("stop_task").catch(e => setNotice(String(e))); break;
+      case "stop-speech": stopCloudTts(); void invoke("stop_speech"); break;
+      case "cycle-mode": modeRef.current(); break;
+      case "dismiss-setup": setSetupPrompt(null); break;
+      case "open-setup": if (setupPrompt) { const tab = setupPrompt.tab; setSetupPrompt(null); void invoke("show_settings", { tab }).catch(e => setNotice(String(e))); } break;
+    }
+  };
   return (
     <div className="command-host launcher-host">
       <AnimatePresence
@@ -520,7 +594,7 @@ export function CommandBar() {
       >
         {open && (
           <m.section
-            className="command-card launcher"
+            className={`command-card launcher${bubble ? " launcher-bubble" : ""}`}
             variants={variants.floatIn}
             initial="hidden"
             animate="visible"
@@ -534,7 +608,15 @@ export function CommandBar() {
               }
             }}
           >
-            <div className="launcher-row" data-phase={voice.phase} data-busy={busy}>
+            {bubble ? (
+              <div className="bubble-content" data-state={busy ? (paused ? "paused" : "working") : "idle"}>
+                <button className="bubble-open" type="button" aria-label="Mostrar barra de AresDive" title="Mostrar barra" onClick={() => setBubble(false)}>
+                  <AgentMark state={busy ? (paused ? "paused" : "working") : "idle"}/>
+                  <span className="bubble-status" aria-hidden="true" />
+                </button>
+                <button className="bubble-close" type="button" aria-label="Cerrar AresDive" title="Salir de AresDive" onClick={() => void invoke("quit_app")}><X size={12}/></button>
+              </div>
+            ) : <div className="launcher-row" data-phase={voice.phase} data-busy={busy}>
               <span
                 className="launcher-mark"
                 aria-hidden="true"
@@ -572,7 +654,7 @@ export function CommandBar() {
                   <i key={i} />
                 ))}
               </div>
-              {(busy || speaking || expanded) && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
+              {(busy || speaking || expanded) && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation && !consentPrompt)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
               <Button
                 ref={micButton}
                 type="button"
@@ -614,260 +696,9 @@ export function CommandBar() {
               >
                 <Settings />
               </Button>
-            </div>
-            {expanded && (
-              <div className="launcher-details">
-                <div className="launcher-context">
-                  <span>
-                    {mode === "dictate"
-                      ? `Sin LLM${appCtx?.executable ? ` · ${appCtx.executable}` : " · Local / Voz"}`
-                      : profile.provider
-                        ? `${profile.provider}${profile.model ? ` · ${profile.model}` : ""}`
-                        : "Sin proveedor configurado"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => modeRef.current()}
-                    title="Cambiar modo (Ctrl+Alt+M)"
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: "inherit",
-                      font: "inherit",
-                      cursor: "pointer",
-                      padding: 0,
-                    }}
-                  >
-                    Modo ·{" "}
-                    {mode === "dictate"
-                      ? "Dictado"
-                      : mode === "dry-run"
-                        ? "Ensayo"
-                        : mode === "background"
-                          ? "UI Automation"
-                          : "Drive"}
-                  </button>
-                </div>
-                {setupPrompt ? (
-                  <section
-                    className="launcher-confirm"
-                    role="alert"
-                    aria-label={setupPrompt.title}
-                  >
-                    <strong>{setupPrompt.title}</strong>
-                    <p>{setupPrompt.message}</p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        onClick={() => setSetupPrompt(null)}
-                      >
-                        Cerrar
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          const targetTab = setupPrompt.tab;
-                          setSetupPrompt(null);
-                          void invoke("show_settings", { tab: targetTab }).catch(
-                            (e) => setNotice(String(e)),
-                          );
-                        }}
-                      >
-                        {setupPrompt.tab === "voice"
-                          ? "Configurar voz y API key"
-                          : "Configurar modelo y API key"}
-                      </Button>
-                    </div>
-                  </section>
-                ) : (
-                  <p className="launcher-status" role="status">
-                    {notice || "Habla para iniciar una tarea."}
-                  </p>
-                )}
-                {transcript && (
-                  <blockquote className="voice-transcript">
-                    <span>Tu petición</span>
-                    <p>{transcript}</p>
-                  </blockquote>
-                )}
-                {mode !== "dry-run" && mode !== "dictate" && (
-                  <p className="launcher-hint">
-                    Selecciona la ventana al iniciar. Cada acción requiere tu
-                    aprobación. Esc dos veces detiene la tarea.
-                  </p>
-                )}
-                {steps.length > 0 && (
-                  <ol className="launcher-steps flex flex-wrap gap-1.5 list-none p-0">
-                    {steps.map((s, i) => (
-                      <li key={s.id ?? i} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
-                        <code>{s.line}</code>
-                        {s.label && <span className="opacity-70">· {s.label}</span>}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                {clipboardText && !busy && !confirmation && (
-                  <section
-                    className="launcher-confirm"
-                    aria-label="Analizar portapapeles"
-                  >
-                    <strong>Texto del portapapeles</strong>
-                    <p style={{ maxHeight: 80, overflow: "auto", whiteSpace: "pre-wrap" }}>
-                      {clipboardText.slice(0, 320)}
-                      {clipboardText.length > 320 ? "…" : ""}
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        onClick={() => setClipboardText(null)}
-                      >
-                        Descartar
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          const text = clipboardText;
-                          setClipboardText(null);
-                          setTranscript(text);
-                          void submit(`Analiza este texto:\n\n${text}`);
-                        }}
-                      >
-                        Analizar texto
-                      </Button>
-                    </div>
-                  </section>
-                )}
-                {consentPrompt && (
-                  <section
-                    className="launcher-confirm"
-                    aria-label="Consentimiento de datos remotos"
-                  >
-                    <strong>Envío externo · {consentPrompt.provider}</strong>
-                    <p>
-                      Este proveedor no es local. Se enviará tu petición transcrita
-                      {mode !== "dry-run" ? " y nombres saneados de controles" : ""}
-                      {consentPrompt.endpoint ? ` a ${consentPrompt.endpoint}` : ""}.
-                      Puedes revocar este permiso en Configuración → Privacidad.
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          setConsentPrompt(null);
-                          setNotice("Envío cancelado.");
-                        }}
-                      >
-                        Cancelar
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          const pending = consentPrompt;
-                          void invoke("grant_provider_consent", {
-                            provider: pending.provider,
-                            endpoint: pending.endpoint,
-                          })
-                            .then(() => {
-                              setConsentPrompt(null);
-                              if (pending.pendingText) {
-                                void submit(pending.pendingText);
-                              } else {
-                                setNotice("Consentimiento guardado. Vuelve a hablar para continuar.");
-                              }
-                            })
-                            .catch((err) => setNotice(String(err)));
-                        }}
-                      >
-                        Permitir este proveedor
-                      </Button>
-                    </div>
-                  </section>
-                )}
-                {confirmation && (
-                  <section
-                    className="launcher-confirm"
-                    aria-label="Confirmación requerida"
-                  >
-                    <strong>Revisa esta acción · {confirmation.risk}</strong>
-                    <p>{confirmation.reason}</p>
-                    <code>{confirmation.action}</code>
-                    <p>
-                      Destino:{" "}
-                      {confirmation.target.app ?? confirmation.target.device} ·{" "}
-                      {remaining} s para responder
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        ref={cancelButton}
-                        variant="outline"
-                        onClick={() => void respond(false)}
-                      >
-                        Cancelar
-                      </Button>
-                      <Button
-                        onClick={() => void respond(true, false)}
-                        disabled={remaining === 0}
-                      >
-                        Aprobar acción
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => void respond(true, true)}
-                        disabled={remaining === 0}
-                        title="Aprobar acciones en esta misma ventana hasta terminar la tarea"
-                      >
-                        Aprobar esta tarea
-                      </Button>
-                    </div>
-                  </section>
-                )}
-                {speaking && (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      stopCloudTts();
-                      void invoke("stop_speech");
-                    }}
-                  >
-                    Detener voz
-                  </Button>
-                )}
-                {busy ? (
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      onClick={() => void invoke("toggle_pause")}
-                    >
-                      {paused ? "Reanudar" : "Pausar"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setNotice("Deteniendo…");
-                        void invoke("stop_task").catch((e) =>
-                          setNotice(String(e)),
-                        );
-                      }}
-                    >
-                      <Square data-icon="inline-start" />
-                      Detener tarea
-                    </Button>
-                  </div>
-                ) : null}
-                <div className="launcher-bottom">
-                  <span>
-                    {voice.phase === "recording"
-                      ? "Micrófono activo"
-                      : "Micrófono apagado"}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => closeRef.current()}
-                  >
-                    <X data-icon="inline-start" />
-                    Ocultar
-                  </Button>
-                </div>
-              </div>
-            )}
+              <Button type="button" variant="ghost" size="icon" aria-label="Ocultar barra" title="Ocultar barra" onClick={() => closeRef.current()}><X /></Button>
+            </div>}
+
           </m.section>
         )}
       </AnimatePresence>

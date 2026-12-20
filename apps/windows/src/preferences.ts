@@ -31,6 +31,17 @@ export type Preferences = {
   mode_key: string;
   confirm_key: string;
   tray_start: boolean;
+  tray_left_click: "toggle-bar" | "open-panel";
+  on_hide: "bubble" | "tray-only";
+  bar_position: "top" | "bottom";
+  accent_color: string;
+  cursor_color: string;
+  cursor_style: "arrow" | "dot" | "ring" | "crosshair";
+  cursor_size: number;
+  cursor_trail: "off" | "short" | "long";
+  cursor_ripple: boolean;
+  cursor_label: boolean;
+  density: "compact" | "normal";
   hide_blur: boolean;
   bar_width: number;
   sounds: boolean;
@@ -98,6 +109,17 @@ export const defaults: Preferences = {
   mode_key: "Ctrl+Alt+KeyM",
   confirm_key: "Ctrl+Enter",
   tray_start: false,
+  tray_left_click: "toggle-bar",
+  on_hide: "bubble",
+  bar_position: "top",
+  accent_color: "#c8102e",
+  cursor_color: "accent",
+  cursor_style: "arrow",
+  cursor_size: 22,
+  cursor_trail: "short",
+  cursor_ripple: true,
+  cursor_label: true,
+  density: "normal",
   hide_blur: false,
   bar_width: 390,
   sounds: false,
@@ -137,45 +159,52 @@ export const defaults: Preferences = {
   pointer_speed: 100,
   fallback_local: false,
 };
+export type Appearance = Pick<Preferences, "theme" | "transparency" | "opacity" | "accent_color" | "cursor_color" | "cursor_style" | "cursor_size" | "cursor_trail" | "cursor_ripple" | "cursor_label" | "density">;
+export function appearanceOf(p: Preferences): Appearance {
+  return { theme: p.theme, transparency: p.transparency, opacity: p.opacity, accent_color: p.accent_color, cursor_color: p.cursor_color, cursor_style: p.cursor_style, cursor_size: p.cursor_size, cursor_trail: p.cursor_trail, cursor_ripple: p.cursor_ripple, cursor_label: p.cursor_label, density: p.density };
+}
+export function applyAppearance(p: Appearance) {
+  const root = document.documentElement;
+  root.dataset.theme = p.theme;
+  root.classList.toggle("dark", p.theme === "dark" || (p.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches));
+  root.dataset.transparency = p.transparency ? "on" : "off";
+  root.dataset.cursorStyle = p.cursor_style;
+  root.dataset.cursorTrail = p.cursor_trail;
+  root.dataset.cursorRipple = p.cursor_ripple ? "on" : "off";
+  root.dataset.cursorLabel = p.cursor_label ? "on" : "off";
+  root.dataset.density = p.density;
+  root.style.setProperty("--ad-surface-opacity", String(p.opacity / 100));
+  root.style.setProperty("--primary", p.accent_color);
+  const channels = [1, 3, 5].map(index => parseInt(p.accent_color.slice(index, index + 2), 16) / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  root.style.setProperty("--primary-foreground", luminance > 0.179 ? "#000000" : "#ffffff");
+  root.style.setProperty("--ring", p.accent_color);
+  root.style.setProperty("--ad-cursor-color", p.cursor_color === "accent" ? p.accent_color : p.cursor_color);
+  root.style.setProperty("--ad-cursor-size", `${p.cursor_size}px`);
+}
 export function applyPreferences(p: Preferences) {
-  document.documentElement.dataset.theme = p.theme;
-  document.documentElement.classList.toggle(
-    "dark",
-    p.theme === "dark" ||
-      (p.theme === "system" &&
-        matchMedia("(prefers-color-scheme: dark)").matches),
-  );
-  document.documentElement.dataset.transparency = p.transparency ? "on" : "off";
-  document.documentElement.style.setProperty(
-    "--ad-surface-opacity",
-    String(p.opacity / 100),
-  );
-  if (p.ui_language && i18n.language !== p.ui_language) {
-    void i18n.changeLanguage(p.ui_language);
-  }
+  applyAppearance(appearanceOf(p));
+  if (p.ui_language && i18n.language !== p.ui_language) void i18n.changeLanguage(p.ui_language);
 }
 export function usePreferences() {
   useEffect(() => {
-    if (!isTauri()) {
-      applyPreferences(defaults);
-      return;
-    }
-    let dispose: (() => void) | undefined;
+    if (!isTauri()) { applyPreferences(defaults); return; }
     let active = true;
-    void invoke<Preferences>("load_preferences")
-      .then((p) => {
-        if (active) applyPreferences(p);
-      })
-      .catch(() => applyPreferences(defaults));
-    void listen<Preferences>("preferences:changed", (e) =>
-      applyPreferences(e.payload),
-    ).then((fn) => {
-      if (active) dispose = fn;
-      else fn();
-    });
-    return () => {
-      active = false;
-      dispose?.();
-    };
+    const disposers: Array<() => void> = [];
+    let appearanceEventReceived = false;
+    void invoke<Preferences>("load_preferences").then(p => { if (active && !appearanceEventReceived) applyPreferences(p); }).catch(() => { if (active && !appearanceEventReceived) applyPreferences(defaults); });
+    void listen<Preferences>("preferences:changed", e => { appearanceEventReceived = true; applyPreferences(e.payload); }).then(fn => { if (active) disposers.push(fn); else fn(); });
+    void listen<Appearance>("appearance:changed", e => { appearanceEventReceived = true; applyAppearance(e.payload); }).then(fn => { if (active) disposers.push(fn); else fn(); });
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const changed = () => { if (document.documentElement.dataset.theme === "system") document.documentElement.classList.toggle("dark", media.matches); };
+    media.addEventListener("change", changed);
+    return () => { active = false; disposers.forEach(fn => fn()); media.removeEventListener("change", changed); };
+  }, []);
+}
+export function useVisualEvents() {
+  useEffect(() => {
+    let active = true; let dispose: (() => void) | undefined;
+    void listen<Appearance>("appearance:changed", e => applyAppearance(e.payload)).then(fn => { if (active) dispose = fn; else fn(); });
+    return () => { active = false; dispose?.(); };
   }, []);
 }

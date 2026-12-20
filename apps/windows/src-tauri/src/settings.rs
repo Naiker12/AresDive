@@ -31,6 +31,17 @@ pub struct Preferences {
     pub mode_key: String,
     pub confirm_key: String,
     pub tray_start: bool,
+    pub tray_left_click: String,
+    pub on_hide: String,
+    pub bar_position: String,
+    pub accent_color: String,
+    pub cursor_color: String,
+    pub cursor_style: String,
+    pub cursor_size: u8,
+    pub cursor_trail: String,
+    pub cursor_ripple: bool,
+    pub cursor_label: bool,
+    pub density: String,
     pub hide_blur: bool,
     pub bar_width: u32,
     pub sounds: bool,
@@ -100,6 +111,17 @@ impl Default for Preferences {
             mode_key: "Ctrl+Alt+KeyM".into(),
             confirm_key: "Ctrl+Enter".into(),
             tray_start: false,
+            tray_left_click: "toggle-bar".into(),
+            on_hide: "bubble".into(),
+            bar_position: "top".into(),
+            accent_color: "#c8102e".into(),
+            cursor_color: "accent".into(),
+            cursor_style: "arrow".into(),
+            cursor_size: 22,
+            cursor_trail: "short".into(),
+            cursor_ripple: true,
+            cursor_label: true,
+            density: "normal".into(),
             hide_blur: false,
             bar_width: 390,
             sounds: false,
@@ -141,6 +163,60 @@ impl Default for Preferences {
         }
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Appearance {
+    pub theme: String,
+    pub transparency: bool,
+    pub opacity: u8,
+    pub accent_color: String,
+    pub cursor_color: String,
+    pub cursor_style: String,
+    pub cursor_size: u8,
+    pub cursor_trail: String,
+    pub cursor_ripple: bool,
+    pub cursor_label: bool,
+    pub density: String,
+}
+impl From<&Preferences> for Appearance {
+    fn from(p: &Preferences) -> Self { Self { theme: p.theme.clone(), transparency: p.transparency, opacity: p.opacity, accent_color: p.accent_color.clone(), cursor_color: p.cursor_color.clone(), cursor_style: p.cursor_style.clone(), cursor_size: p.cursor_size, cursor_trail: p.cursor_trail.clone(), cursor_ripple: p.cursor_ripple, cursor_label: p.cursor_label, density: p.density.clone() } }
+}
+fn hex_color(value: &str) -> bool { value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|c| c.is_ascii_hexdigit()) }
+fn valid_appearance(a: &Appearance) -> bool {
+    ["dark", "light", "system"].contains(&a.theme.as_str()) && (70..=100).contains(&a.opacity)
+        && hex_color(&a.accent_color) && (a.cursor_color == "accent" || hex_color(&a.cursor_color))
+        && ["arrow", "dot", "ring", "crosshair"].contains(&a.cursor_style.as_str()) && (16..=40).contains(&a.cursor_size)
+        && ["off", "short", "long"].contains(&a.cursor_trail.as_str()) && ["compact", "normal"].contains(&a.density.as_str())
+}
+#[derive(Default)]
+pub struct AppearanceState(std::sync::Mutex<(bool, u64, Option<Appearance>)>);
+fn accept_preview(current: &mut (bool, u64, Option<Appearance>), revision: u64, appearance: Appearance) -> bool {
+    if !current.0 || revision <= current.1 { return false; }
+    current.1 = revision;
+    current.2 = Some(appearance);
+    true
+}
+
+#[tauri::command]
+pub fn preview_appearance(app: tauri::AppHandle, state: tauri::State<'_, AppearanceState>, revision: u64, appearance: Appearance) -> Result<(), String> {
+    if !valid_appearance(&appearance) { return Err("Apariencia no válida".into()); }
+    let mut current = state.0.lock().map_err(|e| e.to_string())?;
+    if !accept_preview(&mut current, revision, appearance.clone()) { return Ok(()); }
+    app.emit("appearance:changed", appearance).map_err(|e| e.to_string())
+}
+pub fn emit_appearance<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Ok(current) = app.state::<AppearanceState>().0.lock() {
+        if let Some(appearance) = &current.2 { let _ = app.emit("appearance:changed", appearance); }
+    }
+}
+pub fn reset_appearance(app: &tauri::AppHandle, active: bool) -> Result<(), String> {
+    let preferences = load_preferences(app.clone())?;
+    let appearance = Appearance::from(&preferences);
+    let state = app.state::<AppearanceState>();
+    let mut current = state.0.lock().map_err(|e| e.to_string())?;
+    *current = (active, 0, Some(appearance.clone()));
+    app.emit("appearance:changed", appearance).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn load_preferences<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -169,6 +245,7 @@ pub fn load_preferences<R: tauri::Runtime>(
 #[tauri::command]
 pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Result<(), String> {
     crate::providers::validate_voice_profile(&preferences)?;
+    if !valid_appearance(&Appearance::from(&preferences)) { return Err("Apariencia no válida".into()); }
     if !["low", "normal", "above"].contains(&preferences.process_priority.as_str()) {
         return Err("Prioridad no válida".into());
     }
@@ -188,6 +265,9 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
     }
     if !["auto", "es", "en"].contains(&preferences.language.as_str())
         || ![0, 1, 7, 30].contains(&preferences.history_days)
+        || !["toggle-bar", "open-panel"].contains(&preferences.tray_left_click.as_str())
+        || !["bubble", "tray-only"].contains(&preferences.on_hide.as_str())
+        || !["top", "bottom"].contains(&preferences.bar_position.as_str())
         || ![390, 480, 560].contains(&preferences.bar_width)
         || !(-10..=10).contains(&preferences.rate)
         || !(0..=100).contains(&preferences.volume)
@@ -286,14 +366,33 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         bar.set_always_on_top(preferences.always_on_top)
             .map_err(|_| "No se pudo actualizar la ventana")?;
     }
+    {
+        let state = app.state::<AppearanceState>();
+        let mut current = state.0.lock().map_err(|e| e.to_string())?;
+        current.2 = Some(Appearance::from(&preferences));
+        app.emit("appearance:changed", current.2.clone()).map_err(|e| e.to_string())?;
+    }
     app.emit("preferences:changed", preferences)
         .map_err(|_| "No se pudo actualizar la interfaz".into())
 }
+// Select the side with enough space, shortening the panel only when needed.
+fn fit_settings_beside_bar(height: u32, below: i64, above: i64, minimum: i64) -> Option<(bool, u32)> {
+    let place_below = below >= i64::from(height)
+        || (above < i64::from(height) && below >= above);
+    let room = if place_below { below } else { above };
+    if room < minimum { return None; }
+    Some((place_below, height.min(room as u32)))
+}
+
 #[tauri::command]
 pub fn show_settings(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
     let window = app
         .get_webview_window("settings")
         .ok_or("Ajustes no disponibles")?;
+    if !window.is_visible().unwrap_or(false) {
+        reset_appearance(&app, true)?;
+        let _ = window.emit("settings:opened", load_preferences(app.clone())?);
+    }
     let command_bar = app.get_webview_window("command-bar");
     let monitor = command_bar
         .as_ref()
@@ -303,39 +402,48 @@ pub fn show_settings(app: tauri::AppHandle, tab: Option<String>) -> Result<(), S
     if let Some(monitor) = monitor {
         let work = monitor.work_area();
         let scale = monitor.scale_factor();
-        let px = |n: f64| (n * scale).round() as i32;
-        let left = work.position.x + px(6.);
-        let top = work.position.y + px(6.);
-        let right = left + work.size.width as i32 - px(12.);
-        let bottom = top + work.size.height as i32 - px(12.);
-        let width = px(620.).min(right - left);
-        let anchor = command_bar
-            .as_ref()
-            .filter(|b| b.is_visible().unwrap_or(false))
-            .and_then(|b| Some((b.outer_position().ok()?, b.outer_size().ok()?)));
-        let (x, y) = anchor.map_or(
-            ((left + right - width) / 2, (top + bottom - px(568.)) / 2),
-            |(p, s)| (p.x + s.width as i32 / 2, p.y + s.height as i32),
-        );
-        let x = x.clamp(left, (right - width).max(left));
-        let y = y.clamp(top, (bottom - px(340.)).max(top));
-        let height = px(568.).min(bottom - y);
-        window
-            .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
-            .map_err(|e| e.to_string())?;
-        window
-            .set_position(tauri::PhysicalPosition::new(x, y))
-            .map_err(|e| e.to_string())?;
-        let pointer = anchor
-            .filter(|(p, s)| p.y + s.height as i32 == y)
-            .map(|(p, s)| {
-                p.x + s.width as i32 - px(if s.width as i32 <= px(390.) { 31. } else { 40. }) - x
-            })
-            .filter(|v| *v > px(18.) && *v < width - px(18.))
-            .unwrap_or(0);
-        window
-            .emit("settings:pointer", pointer as f64 / scale)
-            .map_err(|e| e.to_string())?;
+        let margin = (12.0 * scale).round() as i32;
+        let available_width = (i64::from(work.size.width) - i64::from(margin) * 2).max(1) as u32;
+        let available_height = (i64::from(work.size.height) - i64::from(margin) * 2).max(1) as u32;
+        let current = window.outer_size().map_err(|e| e.to_string())?;
+        let width = current.width.min(available_width);
+        let mut height = current.height.min(available_height);
+        let left = i64::from(work.position.x) + i64::from(margin);
+        let top = i64::from(work.position.y) + i64::from(margin);
+        let right = i64::from(work.position.x) + i64::from(work.size.width) - i64::from(margin);
+        let bottom = i64::from(work.position.y) + i64::from(work.size.height) - i64::from(margin);
+        let px = |value: f64| (value * scale).round() as i64;
+        let anchor = command_bar.as_ref().filter(|bar| bar.is_visible().unwrap_or(false))
+            .and_then(|bar| Some((bar.outer_position().ok()?, bar.outer_size().ok()?)))
+            .filter(|(_, size)| i64::from(size.width) >= px(120.0));
+        let mut x = left + (i64::from(available_width) - i64::from(width)) / 2;
+        let mut y = top;
+        let mut pointer = 0.0;
+        if let Some((position, size)) = anchor {
+            // The gear is followed by the hide button; measure from the right edge
+            // so the pointer remains aligned for all configured bar widths and DPI.
+            let gear_x = i64::from(position.x) + i64::from(size.width) - px(63.0);
+            x = (gear_x - px(36.0)).clamp(left, (right - i64::from(width)).max(left));
+            let below = i64::from(position.y) + i64::from(size.height);
+            let room_below = (bottom - below).max(0);
+            let room_above = (i64::from(position.y) - top).max(0);
+            let minimum = px(340.0).min(i64::from(available_height));
+            let side = if let Some((place_below, fitted)) = fit_settings_beside_bar(height, room_below, room_above, minimum) {
+                height = fitted;
+                y = if place_below { below } else { i64::from(position.y) - i64::from(height) };
+                if place_below { 1.0 } else { -1.0 }
+            } else {
+                y = below.clamp(top, (bottom - i64::from(height)).max(top));
+                0.0
+            };
+            let offset = gear_x - x;
+            if offset >= px(18.0) && offset <= i64::from(width) - px(18.0) {
+                pointer = side * offset as f64 / scale;
+            }
+        }
+        window.set_size(tauri::PhysicalSize::new(width, height)).map_err(|e| e.to_string())?;
+        window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32)).map_err(|e| e.to_string())?;
+        window.emit("settings:pointer", pointer).map_err(|e| e.to_string())?;
     }
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
@@ -346,6 +454,14 @@ pub fn show_settings(app: tauri::AppHandle, tab: Option<String>) -> Result<(), S
     }
     Ok(())
 }
+#[tauri::command]
+pub fn resize_settings(app: tauri::AppHandle, compact: bool) -> Result<(), String> {
+    let window = app.get_webview_window("settings").ok_or("Ajustes no disponibles")?;
+    let (width, height) = if compact { (540, 520) } else { (600, 720) };
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+    show_settings(app, None)
+}
+
 #[tauri::command]
 pub fn toggle_settings(app: tauri::AppHandle) -> Result<(), String> {
     let window = app
@@ -359,6 +475,7 @@ pub fn toggle_settings(app: tauri::AppHandle) -> Result<(), String> {
 }
 #[tauri::command]
 pub fn hide_settings(app: tauri::AppHandle) -> Result<(), String> {
+    reset_appearance(&app, false)?;
     app.get_webview_window("settings")
         .ok_or("Ajustes no disponibles")?
         .hide()
@@ -445,6 +562,51 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn appearance_preview_validates_and_rejects_stale_or_closed_updates() {
+    let appearance = Appearance::from(&Preferences::default());
+    assert!(valid_appearance(&appearance));
+    let mut invalid = appearance.clone();
+    invalid.accent_color = "red;".into();
+    assert!(!valid_appearance(&invalid));
+    invalid = appearance.clone();
+    invalid.cursor_size = 255;
+    assert!(!valid_appearance(&invalid));
+    invalid = appearance.clone();
+    invalid.cursor_trail = "unknown".into();
+    assert!(!valid_appearance(&invalid));
+    invalid = appearance.clone();
+    invalid.density = "unknown".into();
+    assert!(!valid_appearance(&invalid));
+    let mut state = (true, 0, None);
+    assert!(accept_preview(&mut state, 2, appearance.clone()));
+    assert!(!accept_preview(&mut state, 1, appearance.clone()));
+    state.0 = false;
+    assert!(!accept_preview(&mut state, 3, appearance));
+}
+
+#[test]
+fn settings_panel_fits_around_the_bar() {
+    assert_eq!(fit_settings_beside_bar(720, 800, 20, 340), Some((true, 720)));
+    assert_eq!(fit_settings_beside_bar(720, 630, 20, 340), Some((true, 630)));
+    assert_eq!(fit_settings_beside_bar(720, 20, 800, 340), Some((false, 720)));
+    assert_eq!(fit_settings_beside_bar(720, 20, 500, 340), Some((false, 500)));
+    assert_eq!(fit_settings_beside_bar(720, 100, 200, 340), None);
+}
+
+#[test]
+fn old_preferences_default_to_toggling_the_bar_from_tray() {
+    let preferences: Preferences = serde_json::from_str("{}").expect("legacy preferences");
+    assert_eq!(preferences.tray_left_click, "toggle-bar");
+    assert_eq!(preferences.on_hide, "bubble");
+    assert_eq!(preferences.bar_position, "top");
+    assert_eq!(preferences.cursor_trail, "short");
+    assert!(preferences.cursor_ripple && preferences.cursor_label);
+    assert_eq!(preferences.density, "normal");
+    let restored: Preferences = serde_json::from_str(&serde_json::to_string(&preferences).unwrap()).unwrap();
+    assert_eq!(restored.tray_left_click, "toggle-bar");
 }
 
 #[test]

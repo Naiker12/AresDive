@@ -1,15 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod accelerators;
+mod actions;
 mod app_context;
 mod binding;
 mod brain_ipc;
 mod capture;
 mod desktop;
+mod dock;
 mod dictate;
 mod executor;
 mod history;
 mod input;
 mod notifications;
+mod notice;
 mod observe;
 mod privacy;
 mod providers;
@@ -44,6 +47,7 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static INSPECTING: AtomicBool = AtomicBool::new(false);
 static INSPECT_CANCELLED: AtomicBool = AtomicBool::new(false);
+static BAR_BUBBLE: AtomicBool = AtomicBool::new(false);
 
 fn envelope(kind: &str) -> Value {
     json!({"v": 1, "type": kind, "id": format!("win-{}", IDS.fetch_add(1, Ordering::Relaxed)),
@@ -302,6 +306,7 @@ fn emit_agent_target<R: Runtime>(
         "rect": rect,
         "label": label,
     });
+    settings::emit_appearance(app);
     if let Some(layer) = app.get_webview_window("pointer-layer") {
         if matches!(phase, "proposed" | "approved" | "acting") {
             if layer.is_visible().ok() == Some(false) {
@@ -1260,6 +1265,7 @@ fn show_command_bar(app: tauri::AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("command-bar")
         .ok_or_else(|| "No se encontró la barra de comandos.".to_string())?;
+    dock::position_bar(&window, true)?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     window
@@ -1267,19 +1273,48 @@ fn show_command_bar(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn should_collapse_bar(visible: bool, bubble: bool) -> bool {
+    visible && !bubble
+}
+
+fn toggle_command_bar(app: &tauri::AppHandle) -> Result<(), String> {
+    let window = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
+    if should_collapse_bar(window.is_visible().map_err(|error| error.to_string())?, BAR_BUBBLE.load(Ordering::SeqCst)) {
+        window.emit("command-bar:hide", ()).map_err(|error| error.to_string())
+    } else {
+        show_command_bar(app.clone())
+    }
+}
+
+fn exit_from_tray(app: &tauri::AppHandle) {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
+    let active = app.state::<Session>().0.lock().map(|session| session.is_some()).unwrap_or(true);
+    if active {
+        let answer = unsafe {
+            MessageBoxW(None,
+                windows::core::w!("Hay una tarea en curso. ¿Quieres detenerla y salir de AresDive?"),
+                windows::core::w!("AresDive"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)
+        };
+        if answer != IDYES { return; }
+        CANCELLED.store(true, Ordering::SeqCst);
+        if let Ok(session) = app.state::<Session>().0.lock() {
+            if let Some(sender) = session.as_ref() { let _ = sender.send(Control::Stop); }
+        }
+    }
+    app.exit(0);
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    exit_from_tray(&app);
+}
+
 #[tauri::command]
 fn command_bar_ready(app: tauri::AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("command-bar")
         .ok_or("Barra no disponible")?;
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let size = window.outer_size().map_err(|e| e.to_string())?;
-        let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
-        let y = monitor.position().y + (32.0 * monitor.scale_factor()) as i32;
-        window
-            .set_position(tauri::PhysicalPosition::new(x, y))
-            .map_err(|e| e.to_string())?;
-    }
+    dock::position_bar(&window, true)?;
     if settings::load_preferences(app.clone())
         .unwrap_or_default()
         .tray_start
@@ -1294,26 +1329,29 @@ fn resize_command_bar(
     app: tauri::AppHandle,
     expanded: bool,
     listening: bool,
+    bubble: bool,
 ) -> Result<(), String> {
     let preferred = settings::load_preferences(app.clone())
         .unwrap_or_default()
         .bar_width;
-    let width = if expanded {
+    let width = if bubble {
+        64
+    } else if expanded {
         preferred.max(390)
     } else if listening {
         preferred
     } else {
         match preferred {
-            480 => 300,
-            560 => 350,
-            _ => 240,
+            480 => 180,
+            560 => 190,
+            _ => 168,
         }
     };
-    let height = if expanded { 440 } else { 54 };
-    app.get_webview_window("command-bar")
-        .ok_or("Barra no disponible")?
-        .set_size(tauri::LogicalSize::new(width, height))
-        .map_err(|e| e.to_string())
+    let height = if bubble { 56 } else if expanded { 440 } else { 52 };
+    let window = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+    BAR_BUBBLE.store(bubble, Ordering::SeqCst);
+    dock::position_bar(&window, false)
 }
 
 fn main() {
@@ -1324,6 +1362,9 @@ fn main() {
     stop_hook::start();
     tauri::Builder::default()
         .manage(KeyBindings::default())
+        .manage(notice::NoticeState::default())
+        .manage(actions::ActionsState::default())
+        .manage(settings::AppearanceState::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -1429,19 +1470,13 @@ fn main() {
                         Some(1) if pressed => {}
                         _ => return,
                     }
-                    if let Some(window) = app.get_webview_window("command-bar") {
-                        if window.is_visible().unwrap_or(false) {
-                            let _ = window.emit("command-bar:hide", ());
-                        } else if window.show().is_ok() {
-                            dictate::remember_foreground();
-                            let _ = window.set_focus();
-                            let _ = window.emit("command-bar:show", ());
-                        }
-                    }
+                    let _ = toggle_command_bar(app);
+
                 })
                 .build(),
         )
         .setup(move |app| {
+            let _ = settings::reset_appearance(app.handle(), false);
             if let Ok(prefs) = settings::load_preferences(app.handle().clone()) {
                 let _ = history::purge_for_preferences(
                     app.handle(),
@@ -1459,7 +1494,7 @@ fn main() {
                 }
                 if let Some(bar) = app.get_webview_window("command-bar") {
                     let _ = bar.set_always_on_top(prefs.always_on_top);
-                    let _ = bar.set_size(tauri::LogicalSize::new(240, 54));
+                    let _ = bar.set_size(tauri::LogicalSize::new(168, 52));
                 }
                 if let Err(e) = bind_keys(app.handle(), &prefs) {
                     eprintln!("{e}");
@@ -1476,6 +1511,18 @@ fn main() {
                     };
                 }
             }
+            for label in ["notice", "actions"] {
+                if let Some(window) = app.get_webview_window(label) {
+                if let Ok(hwnd) = window.hwnd() {
+                    let _ = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
+                            hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE,
+                        )
+                    };
+                }
+                }
+            }
             if let Some(layer) = app.get_webview_window("pointer-layer") {
                 let _ = layer.set_ignore_cursor_events(true);
                 let (vx, vy, vw, vh) = virtual_screen_bounds();
@@ -1490,11 +1537,13 @@ fn main() {
                     };
                 }
             }
-            let show = MenuItem::with_id(app, "show", "Abrir AresDive", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle-bar", "Mostrar u ocultar barra", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Abrir panel", true, None::<&str>)?;
             let command = MenuItem::with_id(app, "command", "Nueva tarea", true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "settings", "Configuración", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &command, &separator, &quit])?;
+            let menu = Menu::with_items(app, &[&toggle, &command, &show, &settings_item, &separator, &quit])?;
             let brand_icon = app_icon_image();
             for label in ["main", "command-bar", "settings"] {
                 if let Some(win) = app.get_webview_window(label) {
@@ -1508,11 +1557,10 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_tray_window(app, "show"),
-                    "command" => {
-                        show_tray_window(app, "command");
-                        let _ = app.emit("command-bar:show", ());
-                    }
-                    "quit" => app.exit(0),
+                    "toggle-bar" => { let _ = toggle_command_bar(app); }
+                    "settings" => { let _ = settings::show_settings(app.clone(), None); }
+                    "command" => { let _ = show_command_bar(app.clone()); }
+                    "quit" => exit_from_tray(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -1524,7 +1572,12 @@ fn main() {
                             ..
                         }
                     ) {
-                        show_tray_window(tray.app_handle(), "show");
+                        let app = tray.app_handle();
+                        if settings::load_preferences(app.clone()).unwrap_or_default().tray_left_click == "open-panel" {
+                            show_tray_window(app, "show");
+                        } else {
+                            let _ = toggle_command_bar(app);
+                        }
                     }
                 })
                 .build(app)?;
@@ -1537,21 +1590,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "settings" && matches!(event, WindowEvent::Focused(false)) {
-                let settings = window.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                    if settings.is_visible().unwrap_or(false)
-                        && !settings.is_focused().unwrap_or(false)
-                    {
-                        let _ = settings.hide();
-                    }
-                });
-            }
             if window.label() == "main" || window.label() == "settings" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    if window.label() == "settings" { let _ = settings::hide_settings(window.app_handle().clone()); }
+                    else { let _ = window.hide(); }
                 }
             }
         })
@@ -1598,9 +1641,11 @@ fn main() {
             telemetry::set_perf_streaming,
             settings::load_preferences,
             settings::save_preferences,
+            settings::preview_appearance,
             settings::show_settings,
             settings::toggle_settings,
             settings::hide_settings,
+            settings::resize_settings,
             toggle_pause,
             report_phase,
             report_mic_level,
@@ -1611,6 +1656,15 @@ fn main() {
             capture_foreground,
             cancel_inspection,
             stop_shortcut_available,
+            actions::actions_update,
+            actions::actions_ready,
+            actions::actions_request,
+            actions::actions_take_requests,
+            actions::actions_visibility,
+            quit_app,
+            notice::show_notice,
+            notice::notice_ready,
+            notice::notice_action,
             hide_command_bar,
             show_dashboard,
             show_command_bar,
@@ -1631,6 +1685,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_toggle_collapses_bar_and_restores_bubble_or_hidden_bar() {
+        assert!(should_collapse_bar(true, false));
+        assert!(!should_collapse_bar(true, true));
+        assert!(!should_collapse_bar(false, false));
+        assert!(!should_collapse_bar(false, true));
+    }
 
     #[test]
     fn tray_actions_open_the_expected_windows() {
@@ -1714,6 +1776,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn notice_capability_only_allows_notice_commands() {
+        let parsed: Value = serde_json::from_str(include_str!("../capabilities/notice.json")).unwrap();
+        let commands: Vec<_> = parsed["permissions"].as_array().unwrap().iter()
+            .filter_map(Value::as_str).filter(|s| s.starts_with("allow-")).collect();
+        assert_eq!(commands, ["allow-notice-ready", "allow-notice-action"]);
+    }
+
+    #[test]
+    fn actions_capability_is_limited_to_the_bridge() {
+        let parsed: Value = serde_json::from_str(include_str!("../capabilities/actions.json")).unwrap();
+        let commands: Vec<_> = parsed["permissions"].as_array().unwrap().iter()
+            .filter_map(Value::as_str).filter(|s| s.starts_with("allow-")).collect();
+        assert_eq!(commands, ["allow-actions-ready", "allow-actions-request"]);
     }
 
     #[test]

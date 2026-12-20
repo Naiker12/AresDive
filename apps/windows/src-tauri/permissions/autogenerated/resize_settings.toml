@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resize-settings"
+description = "Enables the resize_settings command without any pre-configured scope."
+commands.allow = ["resize_settings"]
+
+[[permission]]
+identifier = "deny-resize-settings"
+description = "Denies the resize_settings command without any pre-configured scope."
+commands.deny = ["resize_settings"]

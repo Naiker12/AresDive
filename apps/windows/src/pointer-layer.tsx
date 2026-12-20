@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { rippleEnabled, trailLength } from "./pointer-options";
 
 type AgentTargetEvent = {
   type: "agent-target";
@@ -15,7 +16,7 @@ type AgentTargetEvent = {
 };
 
 type Vec2 = { x: number; y: number };
-const TRAIL_LEN = 8;
+const TRAIL_LEN = 16;
 const RIPPLE_MS = 480;
 
 /**
@@ -33,7 +34,7 @@ export function PointerLayer() {
   const labelRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let rafId = 0;
     let active = false;
     let pos: Vec2 = { x: -120, y: -120 };
@@ -48,6 +49,8 @@ export function PointerLayer() {
     let lastLabel: string | null = null;
 
     const triggerRipple = (center: Vec2) => {
+      if (!rippleEnabled(document.documentElement.dataset.cursorRipple)) { rippleEndAt = 0; return; }
+      const reducedMotion = motionPreference.matches;
       rippleEndAt = performance.now() + RIPPLE_MS;
       for (const [el, cls] of [
         [rippleOuterRef.current, reducedMotion ? "ad-ripple-flash" : "ad-ripple-outer"],
@@ -79,14 +82,17 @@ export function PointerLayer() {
         cursorRef.current.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`;
         cursorRef.current.style.opacity = visible ? "1" : "0";
       }
+      const trailSetting = document.documentElement.dataset.cursorTrail;
+      const length = trailLength(trailSetting, motionPreference.matches);
+      const shownTrail = length ? trail.slice(-length) : [];
       trailRefs.current.forEach((dot, idx) => {
         if (!dot) return;
-        const p = trail[idx];
-        if (!visible || reducedMotion || !p) {
+        const p = shownTrail[idx];
+        if (!visible || motionPreference.matches || idx >= length || !p) {
           dot.style.opacity = "0";
           return;
         }
-        const ratio = (idx + 1) / TRAIL_LEN;
+        const ratio = (idx + 1) / length;
         dot.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) scale(${(0.35 + ratio * 0.55).toFixed(2)})`;
         dot.style.opacity = (ratio * 0.4).toFixed(2);
       });
@@ -178,7 +184,7 @@ export function PointerLayer() {
         return;
       }
 
-      if (pos.x < -50 || reducedMotion) {
+      if (pos.x < -50 || motionPreference.matches) {
         pos = { ...center };
         vel = { x: 0, y: 0 };
         trail = [];
@@ -213,20 +219,22 @@ export function PointerLayer() {
             trailRefs.current[i] = el;
           }}
           className="ad-pointer-trail"
+          data-index={i}
         />
       ))}
       <div ref={rippleOuterRef} className="ad-click-ripple" />
       <div ref={rippleInnerRef} className="ad-click-ripple ad-click-ripple-inner" />
       <div ref={cursorRef} className="ad-pointer-cursor">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+        <svg viewBox="0 0 24 24" fill="none" className="ad-cursor-arrow">
           <path
             d="M4.5 3.5L19.5 11.2L12.6 13.1L9.9 20L4.5 3.5Z"
-            fill="#ef4444"
+            fill="var(--ad-cursor-color, #c8102e)"
             stroke="#ffffff"
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
         </svg>
+        <span className="ad-cursor-dot"/><span className="ad-cursor-ring"/><span className="ad-cursor-crosshair">⊕</span>
       </div>
     </div>
   );

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-actions-visibility"
+description = "Enables the actions_visibility command without any pre-configured scope."
+commands.allow = ["actions_visibility"]
+
+[[permission]]
+identifier = "deny-actions-visibility"
+description = "Denies the actions_visibility command without any pre-configured scope."
+commands.deny = ["actions_visibility"]

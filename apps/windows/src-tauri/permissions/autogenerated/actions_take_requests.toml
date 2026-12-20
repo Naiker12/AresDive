@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-actions-take-requests"
+description = "Enables the actions_take_requests command without any pre-configured scope."
+commands.allow = ["actions_take_requests"]
+
+[[permission]]
+identifier = "deny-actions-take-requests"
+description = "Denies the actions_take_requests command without any pre-configured scope."
+commands.deny = ["actions_take_requests"]

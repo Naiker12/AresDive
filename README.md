@@ -95,6 +95,12 @@ El brain escucha en `127.0.0.1:8765`. En **Configuración → Modelos**, selecci
 
 En **Voz y audio**, configura por separado el motor de reconocimiento y sus credenciales. El motor de voz y el modelo de tareas pueden ser distintos. Las claves se guardan en el Administrador de credenciales de Windows.
 
+### Bandeja y funcionamiento en segundo plano
+
+Al ocultar la barra, AresDive sigue ejecutándose y muestra una burbuja flotante. Un clic en ella restaura la barra; la X visible al pasar el cursor cierra la aplicación. En **Configuración → General → Apariencia de la barra** puedes elegir dejar solo el icono de bandeja. Por defecto, un clic izquierdo en ese icono alterna la barra y la burbuja; el menú contextual permite abrir el panel, iniciar una tarea, abrir Configuración o salir. Si hay una tarea activa, Salir pide confirmación antes de detenerla.
+
+En **Configuración → General** puedes elegir la posición superior o inferior de la barra y la burbuja, qué hace el clic izquierdo, iniciar directamente en la bandeja y, por separado, iniciar AresDive con Windows. Configuración se abre junto a la barra como un panel vertical independiente y ofrece un botón para alternar entre tamaño amplio y compacto. Permanecer en la bandeja es independiente del modo de ejecución **Segundo plano**, que determina cómo actúa el agente durante una tarea.
+
 ### Whisper local y Ollama
 
 En **Voz y audio → Reconocimiento de voz** selecciona **Whisper local** y uno de los modelos disponibles. El botón **Instalar** crea un entorno aislado y descarga el motor y el modelo. Requiere Python de 64 bits, el lanzador `py`, acceso a PyPI y Hugging Face y espacio libre. La transcripción local usa CPU. Seleccionar el motor no descarga el modelo.
@@ -118,23 +124,23 @@ Las operaciones de observación y UI Automation se ejecutan en un trabajador lim
 
 ## Landing web
 
-El sitio de presentación vive en pps/landing/ y es estático: no necesita servidor ni backend.
+El sitio de presentación vive en `apps/landing/` y es estático: no necesita servidor ni backend.
 
 - **Stack:** React 19, Vite 6, TypeScript, Tailwind CSS v4 y motion.
 - **Secciones:** Hero interactivo, proveedores compatibles (28 reales extraídos de packages/protocol/providers.json), captura real del panel de configuración, cómo funciona, estados del agente, casos de uso, historias, comparativa, código abierto, FAQ e instalación.
 - **Plataformas:** Windows 10/11 está disponible hoy. macOS, Linux y Android figuran como próximamente en el selector de descarga y no tienen instalador publicado.
-- **Descarga:** el botón del instalador está deshabilitado hasta publicar una release. Para activarlo, pega la URL directa del .exe o .msi en WINDOWS_DOWNLOAD_URL, dentro de pps/landing/src/data/landing-content.ts.
+- **Descarga:** el botón del instalador está deshabilitado hasta publicar una release. Para activarlo, pega la URL directa del .exe o .msi en WINDOWS_DOWNLOAD_URL, dentro de `apps/landing/src/data/landing-content.ts`.
 - **Diseño:** Liquid Glass con refracción SVG y respaldo para prefers-reduced-transparency, logos oficiales de [SVGL](https://svgl.app/), fondos pintados y animaciones que respetan prefers-reduced-motion.
 
-`powershell
+```powershell
 Set-Location apps/landing
 npm ci
 npm run dev      # http://127.0.0.1:5173
 npm run build    # genera dist/ listo para Cloudflare Pages, Vercel, Netlify o GitHub Pages
-`
+```
 
-Para publicarla en un hosting estático usa pps/landing como directorio raíz, 
-pm run build como comando y dist como salida.
+Para publicarla en un hosting estático usa `apps/landing` como directorio raíz,
+`npm run build` como comando y dist como salida.
 ## Comprobaciones
 
 Desde la raíz del repositorio:

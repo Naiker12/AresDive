@@ -103,19 +103,19 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px; bac
 .agent-overlay[data-phase="verifying"] .agent-overlay-mark { background: var(--ad-success, #16a34a); }
 .agent-overlay-mark.paused { background: var(--ad-warning); }
 .ad-pointer-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; background: transparent; }
-.ad-target-ring { position: fixed; top: 0; left: 0; border-radius: 10px; border: 2px solid rgb(239 68 68 / .9); box-shadow: 0 0 0 3px rgb(239 68 68 / .22), 0 0 18px rgb(239 68 68 / .28); opacity: 0; pointer-events: none; will-change: transform, opacity; transition: opacity 160ms ease; }
+.ad-target-ring { position: fixed; top: 0; left: 0; border-radius: 10px; border: 2px solid color-mix(in srgb, var(--ad-cursor-color, #c8102e) 90%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 22%, transparent), 0 0 18px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 28%, transparent); opacity: 0; pointer-events: none; will-change: transform, opacity; transition: opacity 160ms ease; }
 .ad-target-ring[data-phase="proposed"], .ad-target-ring[data-phase="approved"] { animation: ad-ring-pulse 1.6s ease-in-out infinite; }
 .ad-target-label { position: absolute; top: -24px; left: 0; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; white-space: nowrap; background: rgb(24 24 27 / .92); color: #fafafa; box-shadow: 0 2px 8px rgb(0 0 0 / .35); opacity: 0; transition: opacity 120ms ease; }
-.ad-pointer-trail { position: fixed; top: -4px; left: -4px; width: 8px; height: 8px; border-radius: 50%; background: rgb(239 68 68 / .85); opacity: 0; pointer-events: none; will-change: transform, opacity; }
-.ad-click-ripple { position: fixed; top: -22px; left: -22px; width: 44px; height: 44px; border-radius: 50%; border: 3px solid rgb(239 68 68 / .92); box-shadow: 0 0 18px rgb(239 68 68 / .55); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+.ad-pointer-trail { position: fixed; top: -4px; left: -4px; width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--ad-cursor-color, #c8102e) 85%, transparent); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+.ad-click-ripple { position: fixed; top: -22px; left: -22px; width: 44px; height: 44px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--ad-cursor-color, #c8102e) 92%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 55%, transparent); opacity: 0; pointer-events: none; will-change: transform, opacity; }
 .ad-click-ripple-inner { border-width: 2px; border-color: rgb(255 255 255 / .9); }
 .ad-ripple-outer { animation: ad-wave-expand 460ms cubic-bezier(.16, 1, .3, 1) forwards; }
 .ad-ripple-inner { animation: ad-wave-expand 380ms cubic-bezier(.16, 1, .3, 1) 70ms forwards; }
 .ad-ripple-flash { animation: ad-wave-flash 260ms ease-out forwards; }
-.ad-pointer-cursor { position: fixed; top: -3px; left: -3px; opacity: 0; pointer-events: none; will-change: transform, opacity; filter: drop-shadow(0 2px 8px rgb(239 68 68 / .55)); transition: opacity 160ms ease; }
+.ad-pointer-cursor { position: fixed; top: -3px; left: -3px; opacity: 0; pointer-events: none; will-change: transform, opacity; filter: drop-shadow(0 2px 8px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 55%, transparent)); transition: opacity 160ms ease; }
 .ad-cursor-press svg { animation: ad-cursor-tap 160ms ease-out; }
 @keyframes ad-ring-pulse {
-  0%, 100% { box-shadow: 0 0 0 3px rgb(239 68 68 / .22), 0 0 16px rgb(239 68 68 / .28); }
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 22%, transparent), 0 0 16px color-mix(in srgb, var(--ad-cursor-color, #c8102e) 28%, transparent); }
   50% { box-shadow: 0 0 0 7px rgb(239 68 68 / .08), 0 0 24px rgb(239 68 68 / .42); }
 }
 @keyframes ad-wave-expand {
@@ -266,3 +266,16 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px; bac
   .launcher-mark { color:Highlight; filter:none; }
   .voice-wave i { background:Highlight; }
 }
+
+.ad-pointer-cursor svg { width:var(--ad-cursor-size, 22px); height:var(--ad-cursor-size, 22px); }
+.ad-cursor-dot, .ad-cursor-ring, .ad-cursor-crosshair { display:none; width:var(--ad-cursor-size, 22px); height:var(--ad-cursor-size, 22px); color:var(--ad-cursor-color, #c8102e); }
+:root[data-cursor-style="dot"] .ad-cursor-arrow, :root[data-cursor-style="ring"] .ad-cursor-arrow, :root[data-cursor-style="crosshair"] .ad-cursor-arrow { display:none; }
+:root[data-cursor-style="dot"] .ad-cursor-dot { display:block; border-radius:50%; background:var(--ad-cursor-color, #c8102e); border:2px solid white; }
+:root[data-cursor-style="ring"] .ad-cursor-ring { display:block; border-radius:50%; border:3px solid var(--ad-cursor-color, #c8102e); }
+:root[data-cursor-style="crosshair"] .ad-cursor-crosshair { display:grid; place-items:center; font-size:var(--ad-cursor-size, 22px); line-height:1; }
+
+:root[data-cursor-trail="off"] .ad-pointer-trail { opacity:0 !important; }
+:root[data-cursor-trail="short"] .ad-pointer-trail:is([data-index="8"],[data-index="9"],[data-index="10"],[data-index="11"],[data-index="12"],[data-index="13"],[data-index="14"],[data-index="15"]) { opacity:0 !important; }
+:root[data-cursor-ripple="off"] .ad-click-ripple { animation:none !important; opacity:0 !important; }
+:root[data-cursor-label="off"] .ad-target-label { opacity:0 !important; }
+@media (prefers-reduced-motion:reduce) { .ad-pointer-trail { opacity:0 !important; } }

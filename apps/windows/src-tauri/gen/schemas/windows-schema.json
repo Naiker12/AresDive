@@ -183,6 +183,36 @@
           "markdownDescription": "Enables the accelerator_sample command without any pre-configured scope."
         },
         {
+          "description": "Enables the actions_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-ready",
+          "markdownDescription": "Enables the actions_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the actions_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-request",
+          "markdownDescription": "Enables the actions_request command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the actions_take_requests command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-take-requests",
+          "markdownDescription": "Enables the actions_take_requests command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the actions_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-update",
+          "markdownDescription": "Enables the actions_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the actions_visibility command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-actions-visibility",
+          "markdownDescription": "Enables the actions_visibility command without any pre-configured scope."
+        },
+        {
           "description": "Enables the active_app_context command without any pre-configured scope.",
           "type": "string",
           "const": "allow-active-app-context",
@@ -321,6 +351,18 @@
           "markdownDescription": "Enables the load_preferences command without any pre-configured scope."
         },
         {
+          "description": "Enables the notice_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notice-action",
+          "markdownDescription": "Enables the notice_action command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notice_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notice-ready",
+          "markdownDescription": "Enables the notice_ready command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_app_link command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-app-link",
@@ -333,6 +375,12 @@
           "markdownDescription": "Enables the open_provider_portal command without any pre-configured scope."
         },
         {
+          "description": "Enables the preview_appearance command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-preview-appearance",
+          "markdownDescription": "Enables the preview_appearance command without any pre-configured scope."
+        },
+        {
           "description": "Enables the privacy_summary command without any pre-configured scope.",
           "type": "string",
           "const": "allow-privacy-summary",
@@ -343,6 +391,12 @@
           "type": "string",
           "const": "allow-process-sample",
           "markdownDescription": "Enables the process_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quit-app",
+          "markdownDescription": "Enables the quit_app command without any pre-configured scope."
         },
         {
           "description": "Enables the report_mic_level command without any pre-configured scope.",
@@ -361,6 +415,12 @@
           "type": "string",
           "const": "allow-resize-command-bar",
           "markdownDescription": "Enables the resize_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the resize_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resize-settings",
+          "markdownDescription": "Enables the resize_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the revoke_provider_consent command without any pre-configured scope.",
@@ -409,6 +469,12 @@
           "type": "string",
           "const": "allow-show-dashboard",
           "markdownDescription": "Enables the show_dashboard command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_notice command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-notice",
+          "markdownDescription": "Enables the show_notice command without any pre-configured scope."
         },
         {
           "description": "Enables the show_settings command without any pre-configured scope.",
@@ -517,6 +583,36 @@
           "type": "string",
           "const": "deny-accelerator-sample",
           "markdownDescription": "Denies the accelerator_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the actions_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-ready",
+          "markdownDescription": "Denies the actions_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the actions_request command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-request",
+          "markdownDescription": "Denies the actions_request command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the actions_take_requests command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-take-requests",
+          "markdownDescription": "Denies the actions_take_requests command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the actions_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-update",
+          "markdownDescription": "Denies the actions_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the actions_visibility command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-actions-visibility",
+          "markdownDescription": "Denies the actions_visibility command without any pre-configured scope."
         },
         {
           "description": "Denies the active_app_context command without any pre-configured scope.",
@@ -657,6 +753,18 @@
           "markdownDescription": "Denies the load_preferences command without any pre-configured scope."
         },
         {
+          "description": "Denies the notice_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notice-action",
+          "markdownDescription": "Denies the notice_action command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notice_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notice-ready",
+          "markdownDescription": "Denies the notice_ready command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_app_link command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-app-link",
@@ -669,6 +777,12 @@
           "markdownDescription": "Denies the open_provider_portal command without any pre-configured scope."
         },
         {
+          "description": "Denies the preview_appearance command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-preview-appearance",
+          "markdownDescription": "Denies the preview_appearance command without any pre-configured scope."
+        },
+        {
           "description": "Denies the privacy_summary command without any pre-configured scope.",
           "type": "string",
           "const": "deny-privacy-summary",
@@ -679,6 +793,12 @@
           "type": "string",
           "const": "deny-process-sample",
           "markdownDescription": "Denies the process_sample command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quit-app",
+          "markdownDescription": "Denies the quit_app command without any pre-configured scope."
         },
         {
           "description": "Denies the report_mic_level command without any pre-configured scope.",
@@ -697,6 +817,12 @@
           "type": "string",
           "const": "deny-resize-command-bar",
           "markdownDescription": "Denies the resize_command_bar command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resize_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resize-settings",
+          "markdownDescription": "Denies the resize_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the revoke_provider_consent command without any pre-configured scope.",
@@ -745,6 +871,12 @@
           "type": "string",
           "const": "deny-show-dashboard",
           "markdownDescription": "Denies the show_dashboard command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_notice command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-notice",
+          "markdownDescription": "Denies the show_notice command without any pre-configured scope."
         },
         {
           "description": "Denies the show_settings command without any pre-configured scope.",

@@ -1,0 +1,23 @@
+:root[data-surface="actions"], :root[data-surface="actions"] body, :root[data-surface="actions"] #root { width:100%; height:100%; min-height:0; overflow:hidden; background:transparent; }
+.actions-window { display:flex; flex-direction:column; height:calc(100% - 8px); margin:4px; overflow:hidden; color:var(--foreground); background:var(--ad-surface-solid); border:1px solid var(--border); border-radius:16px; box-shadow:0 10px 30px #0006; font-size:12px; }
+.actions-window header { display:flex; justify-content:space-between; align-items:flex-start; padding:12px 14px; border-bottom:1px solid var(--border); }
+.actions-window header div { min-width:0; display:grid; gap:3px; }
+.actions-window header small { color:var(--muted-foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.actions-window header button { width:26px; height:26px; color:inherit; background:transparent; border:0; font-size:20px; cursor:pointer; }
+.actions-body { overflow:auto; padding:12px 14px; }
+.actions-body p { margin:6px 0 10px; line-height:1.4; overflow-wrap:anywhere; }
+.actions-body blockquote { margin:8px 0; padding:8px 10px; border-left:2px solid var(--primary); background:var(--muted); }
+.actions-steps { margin:10px 0; padding:0; list-style:none; }
+.actions-steps li { display:flex; gap:9px; padding:7px 0; overflow-wrap:anywhere; border-bottom:1px solid var(--border); }
+.actions-steps li > span:last-child { display:grid; gap:2px; min-width:0; }
+.actions-steps small { color:var(--muted-foreground); }
+.actions-steps code { font-size:10px; color:var(--muted-foreground); white-space:pre-wrap; }
+.step-icon { display:grid; place-items:center; flex:none; width:21px; height:21px; border-radius:50%; border:1px solid var(--border); }
+.actions-steps [data-status="done"] .step-icon { color:var(--ad-success); }
+.actions-steps [data-status="failed"] .step-icon { color:var(--destructive); }
+.actions-steps [data-status="running"] .step-icon { color:var(--primary); }
+.actions-decision { margin:10px 0; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--secondary); }
+.actions-decision code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; }
+.actions-decision > div, .actions-controls { display:flex; flex-wrap:wrap; gap:6px; }
+.actions-decision button, .actions-controls button { min-height:28px; height:auto; font-size:11px; }
+.actions-clipboard { max-height:80px; overflow:auto; white-space:pre-wrap; }

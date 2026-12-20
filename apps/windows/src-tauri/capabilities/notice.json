@@ -1,0 +1,1 @@
+{"identifier":"notice","description":"Acciones limitadas de la pastilla de aviso","windows":["notice"],"permissions":["core:event:default","allow-notice-ready","allow-notice-action"]}

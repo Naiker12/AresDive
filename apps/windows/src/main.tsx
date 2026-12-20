@@ -7,8 +7,10 @@ import { Toaster } from "sonner";
 import { Mic, Settings2, ScanSearch, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CommandBar } from "./command-bar";
+import { Notice } from "./notice";
+import { Actions } from "./actions";
 import { Settings } from "./settings";
-import { defaults, type Preferences, usePreferences } from "./preferences";
+import { defaults, type Preferences, usePreferences, useVisualEvents } from "./preferences";
 import { AgentOverlay } from "./agent-overlay";
 import { PointerLayer } from "./pointer-layer";
 import appLogo from "@/assets/brand/aresdive-logo.svg";
@@ -102,19 +104,23 @@ function App() {
 }
 
 function PreferencesRoot() { usePreferences(); return null; }
+function VisualEventsRoot() { useVisualEvents(); return null; }
+const isActions = new URLSearchParams(window.location.search).get("surface") === "actions";
+const isNotice = new URLSearchParams(window.location.search).get("surface") === "notice";
 const isSettings = new URLSearchParams(window.location.search).get("surface") === "settings";
 const isCommandBar = new URLSearchParams(window.location.search).get("surface") === "command-bar";
 const isOverlay = new URLSearchParams(window.location.search).get("surface") === "overlay";
 const isPointerLayer = new URLSearchParams(window.location.search).get("surface") === "pointer-layer";
-document.documentElement.dataset.surface = isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isOverlay ? "overlay" : isSettings ? "settings" : "dashboard";
+document.documentElement.dataset.surface = isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isOverlay ? "overlay" : isSettings ? "settings" : "dashboard";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domAnimation}>
-      {!isPointerLayer && <PreferencesRoot />}
-      {isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : isOverlay ? <AgentOverlay /> : <App />}
-      {!isCommandBar && !isOverlay && !isPointerLayer && <Toaster position="bottom-right" />}
+      {!isPointerLayer && !isNotice && !isActions && <PreferencesRoot />}
+      {(isPointerLayer || isNotice || isActions) && <VisualEventsRoot />}
+      {isActions ? <Actions /> : isNotice ? <Notice /> : isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : isOverlay ? <AgentOverlay /> : <App />}
+      {!isActions && !isNotice && !isCommandBar && !isOverlay && !isPointerLayer && <Toaster position="bottom-right" />}
       </LazyMotion>
     </MotionConfig>
   </React.StrictMode>,
