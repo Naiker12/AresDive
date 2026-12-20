@@ -46,6 +46,13 @@ export interface ConfirmResponse {
   "accepted": boolean;
 }
 
+export interface ElementRect {
+  "x": number;
+  "y": number;
+  "w": number;
+  "h": number;
+}
+
 export interface Error {
   "v"?: 1;
   "id": string;
@@ -69,6 +76,7 @@ export interface ObservedElement {
   "id": number;
   "name": string;
   "control_type": number;
+  "rect"?: ElementRect | null;
 }
 
 export interface State {

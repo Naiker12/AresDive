@@ -22,11 +22,19 @@ class Hello(Base):
     platform: Literal["windows"] = "windows"
     capabilities: list[str] = []
 
+class ElementRect(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    x: int = Field(ge=-16384, le=16384)
+    y: int = Field(ge=-16384, le=16384)
+    w: int = Field(gt=0, le=16384)
+    h: int = Field(gt=0, le=16384)
+
 class ObservedElement(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     id: int = Field(gt=0)
     name: str = Field(max_length=256)
     control_type: int
+    rect: ElementRect | None = None
 
 class TaskStart(Base):
     type: Literal["task_start"] = "task_start"

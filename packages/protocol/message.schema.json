@@ -260,6 +260,43 @@
       "title": "ConfirmResponse",
       "type": "object"
     },
+    "ElementRect": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "title": "Y",
+          "type": "integer"
+        },
+        "w": {
+          "exclusiveMinimum": 0,
+          "maximum": 16384,
+          "title": "W",
+          "type": "integer"
+        },
+        "h": {
+          "exclusiveMinimum": 0,
+          "maximum": 16384,
+          "title": "H",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "title": "ElementRect",
+      "type": "object"
+    },
     "Error": {
       "additionalProperties": false,
       "properties": {
@@ -371,6 +408,17 @@
         "control_type": {
           "title": "Control Type",
           "type": "integer"
+        },
+        "rect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

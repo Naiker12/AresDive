@@ -669,11 +669,15 @@ fn start_task(
                         .iter()
                         .filter(|e| mapping.contains_key(&e.id))
                         .map(|e| {
-                            json!({
+                            let mut item = json!({
                                 "id": e.id,
                                 "name": observe::sanitize_element_name(&e.name),
                                 "control_type": e.control_type
-                            })
+                            });
+                            if let Some(r) = e.rect {
+                                item["rect"] = json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
+                            }
+                            item
                         })
                         .collect();
                     let rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
@@ -1018,11 +1022,15 @@ fn run_session<R: Runtime>(
                                     .iter()
                                     .filter(|e| new_map.contains_key(&e.id))
                                     .map(|e| {
-                                        json!({
+                                        let mut item = json!({
                                             "id": e.id,
                                             "name": observe::sanitize_element_name(&e.name),
                                             "control_type": e.control_type
-                                        })
+                                        });
+                                        if let Some(r) = e.rect {
+                                            item["rect"] = json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
+                                        }
+                                        item
                                     })
                                     .collect();
                                 let new_rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
