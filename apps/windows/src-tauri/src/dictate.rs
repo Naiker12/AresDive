@@ -77,6 +77,8 @@ pub enum SafeKey {
     NextTab,
     PrevTab,
     ReloadPage,
+    CloseTab,
+    CloseWindow,
     ScrollDown,
     ScrollUp,
 }
@@ -98,24 +100,6 @@ pub enum LocalCommand {
     WebSearch(String),
     WhatTime,
     WhatDate,
-}
-
-fn percent_encode_query(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            b' ' => out.push('+'),
-            _ => {
-                out.push('%');
-                out.push(char::from_digit((b >> 4) as u32, 16).unwrap_or('0').to_ascii_uppercase());
-                out.push(char::from_digit((b & 0x0f) as u32, 16).unwrap_or('0').to_ascii_uppercase());
-            }
-        }
-    }
-    out
 }
 
 fn open_https_url(url: &str) -> Result<(), String> {
@@ -216,8 +200,9 @@ fn open_safe_site(site: SafeSite) -> Result<&'static str, String> {
 fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_NEXT,
-        VK_PRIOR, VK_R, VK_SHIFT, VK_TAB, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+        VK_CONTROL, VK_F4, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MENU,
+        VK_NEXT, VK_PRIOR, VK_R, VK_SHIFT, VK_TAB, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+        VK_W,
     };
     let k = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -231,7 +216,13 @@ fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
     };
     let needs_prev_window = matches!(
         safe_key,
-        SafeKey::NextTab | SafeKey::PrevTab | SafeKey::ReloadPage | SafeKey::ScrollDown | SafeKey::ScrollUp
+        SafeKey::NextTab
+            | SafeKey::PrevTab
+            | SafeKey::ReloadPage
+            | SafeKey::CloseTab
+            | SafeKey::CloseWindow
+            | SafeKey::ScrollDown
+            | SafeKey::ScrollUp
     );
     if needs_prev_window {
         if let Some(hwnd) = previous_external_hwnd() {
@@ -260,6 +251,14 @@ fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
             vec![k(VK_CONTROL, false), k(VK_R, false), k(VK_R, true), k(VK_CONTROL, true)],
             "Recargando página",
         ),
+        SafeKey::CloseTab => (
+            vec![k(VK_CONTROL, false), k(VK_W, false), k(VK_W, true), k(VK_CONTROL, true)],
+            "Cerrando pestaña",
+        ),
+        SafeKey::CloseWindow => (
+            vec![k(VK_MENU, false), k(VK_F4, false), k(VK_F4, true), k(VK_MENU, true)],
+            "Cerrando ventana",
+        ),
         SafeKey::ScrollDown => (vec![k(VK_NEXT, false), k(VK_NEXT, true)], "Bajando"),
         SafeKey::ScrollUp => (vec![k(VK_PRIOR, false), k(VK_PRIOR, true)], "Subiendo"),
     };
@@ -268,6 +267,102 @@ fn send_safe_key(safe_key: SafeKey) -> Result<&'static str, String> {
         return Err("Windows no aceptó el atajo.".into());
     }
     Ok(label)
+}
+
+fn is_browser_foreground(hwnd: HWND) -> bool {
+    crate::app_context::executable_for_hwnd(hwnd)
+        .map(|exe| {
+            let base = exe.rsplit(['\\', '/']).next().unwrap_or(&exe);
+            matches!(
+                base.to_ascii_lowercase().as_str(),
+                "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe"
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn spawn_visible_browser_search(query: String) {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        VK_BACK, VK_CONTROL, VK_L, VK_RETURN,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, SetCursorPos};
+
+    let vk_input = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+
+    std::thread::spawn(move || {
+        for _ in 0..45 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let hwnd = unsafe { GetForegroundWindow() };
+            if hwnd.0.is_null() || !is_browser_foreground(hwnd) {
+                continue;
+            }
+            // Wait briefly for the incognito window & address bar to settle.
+            std::thread::sleep(std::time::Duration::from_millis(450));
+            if unsafe { GetForegroundWindow() } != hwnd {
+                continue;
+            }
+
+            // Smoothly glide the real mouse cursor to the browser address bar.
+            let mut cur = POINT::default();
+            let mut rect = RECT::default();
+            let has_cur = unsafe { GetCursorPos(&mut cur) }.is_ok();
+            let has_rect = unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok();
+            if has_cur && has_rect && rect.right > rect.left + 120 && rect.bottom > rect.top + 120 {
+                let target_x = f64::from(rect.left + (rect.right - rect.left) / 2);
+                let target_y = f64::from(rect.top + 60);
+                let pts = crate::input::path(
+                    crate::input::P { x: f64::from(cur.x), y: f64::from(cur.y) },
+                    crate::input::P { x: target_x, y: target_y },
+                    12,
+                    100,
+                );
+                for pt in pts {
+                    let _ = unsafe { SetCursorPos(pt.x.round() as i32, pt.y.round() as i32) };
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+
+            // Focus the address bar reliably via Ctrl+L, clear it, and type visibly.
+            let focus_bar = [
+                vk_input(VK_CONTROL, false),
+                vk_input(VK_L, false),
+                vk_input(VK_L, true),
+                vk_input(VK_CONTROL, true),
+                vk_input(VK_BACK, false),
+                vk_input(VK_BACK, true),
+            ];
+            let _ = unsafe { SendInput(&focus_bar, std::mem::size_of::<INPUT>() as i32) };
+            std::thread::sleep(std::time::Duration::from_millis(120));
+
+            for ch in query.chars() {
+                if unsafe { GetForegroundWindow() } != hwnd {
+                    return;
+                }
+                let mut buf = [0u8; 4];
+                let s = ch.encode_utf8(&mut buf);
+                let _ = crate::input::type_unicode_text(hwnd, s);
+                std::thread::sleep(std::time::Duration::from_millis(32));
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            if unsafe { GetForegroundWindow() } == hwnd {
+                let enter = [vk_input(VK_RETURN, false), vk_input(VK_RETURN, true)];
+                let _ = unsafe { SendInput(&enter, std::mem::size_of::<INPUT>() as i32) };
+            }
+            break;
+        }
+    });
 }
 
 fn open_incognito_browser(url: &str) -> Result<&'static str, String> {
@@ -467,6 +562,17 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "recarga la pagina" | "recargar pagina" | "recarga" | "recargar" | "reload page" | "refresh" => {
             Some(LocalCommand::PressSafeKey(SafeKey::ReloadPage))
         }
+        "cierra la pestana" | "cerrar pestana" | "cierra pestana" | "close tab" => {
+            Some(LocalCommand::PressSafeKey(SafeKey::CloseTab))
+        }
+        "cierra la ventana"
+        | "cerrar ventana"
+        | "cierra el navegador"
+        | "cerrar navegador"
+        | "cierra chrome"
+        | "cerrar chrome"
+        | "close window"
+        | "close browser" => Some(LocalCommand::PressSafeKey(SafeKey::CloseWindow)),
         "baja" | "bajar" | "desplaza abajo" | "scroll down" => {
             Some(LocalCommand::PressSafeKey(SafeKey::ScrollDown))
         }
@@ -687,22 +793,18 @@ pub fn handle_dictation(
             LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key)?.to_string(),
             LocalCommand::OpenNotepadAndType(text) => launch_notepad_and_type(text)?.to_string(),
             LocalCommand::OpenIncognitoBrowser(query) => {
-                let url = match query {
-                    Some(q) => format!(
-                        "https://www.google.com/search?q={}",
-                        percent_encode_query(&q)
-                    ),
-                    None => "https://www.google.com".to_string(),
-                };
-                open_incognito_browser(&url)?.to_string()
+                let msg = open_incognito_browser("https://www.google.com")?;
+                if let Some(q) = query {
+                    spawn_visible_browser_search(q);
+                    "Abriendo navegador en incógnito y escribiendo búsqueda".to_string()
+                } else {
+                    msg.to_string()
+                }
             }
             LocalCommand::WebSearch(query) => {
-                let url = format!(
-                    "https://www.google.com/search?q={}",
-                    percent_encode_query(&query)
-                );
-                open_https_url(&url)?;
-                "Buscando en el navegador".to_string()
+                open_https_url("https://www.google.com")?;
+                spawn_visible_browser_search(query);
+                "Abriendo navegador y escribiendo búsqueda".to_string()
             }
             LocalCommand::WhatTime => format_local_time(),
             LocalCommand::WhatDate => format_local_date(),
@@ -863,6 +965,14 @@ mod tests {
         assert_eq!(
             match_local_command("busca en incógnito tauri rust"),
             Some(LocalCommand::OpenIncognitoBrowser(Some("tauri rust".into())))
+        );
+        assert_eq!(
+            match_local_command("cierra el navegador"),
+            Some(LocalCommand::PressSafeKey(SafeKey::CloseWindow))
+        );
+        assert_eq!(
+            match_local_command("cierra la pestaña"),
+            Some(LocalCommand::PressSafeKey(SafeKey::CloseTab))
         );
         assert_eq!(match_local_command("abre cmd y escribe dir"), None);
         assert_eq!(match_local_command("abre cmd"), None);
