@@ -59,8 +59,8 @@ function deriveProviderStatus(
     };
   }
   return {
-    state: "connected",
-    label: `${profile.provider}${shortModel}`,
+    state: "untested",
+    label: `${profile.provider}${shortModel} · Sin probar`,
   };
 }
 
@@ -408,11 +408,20 @@ export function CommandBar() {
           setExpanded(true);
         }),
         listen<Preferences>("preferences:changed", (e) => {
+          const prev = current.current;
           if (
-            current.current.hold &&
+            prev.provider !== e.payload.provider ||
+            prev.model !== e.payload.model ||
+            prev.endpoint !== e.payload.endpoint
+          ) {
+            setLastLatencyMs(null);
+            setLastProviderError(null);
+          }
+          if (
+            prev.hold &&
             (!e.payload.hold ||
               !e.payload.shortcuts ||
-              e.payload.talk_key !== current.current.talk_key)
+              e.payload.talk_key !== prev.talk_key)
           )
             closeRef.current();
           setProfile(e.payload);
@@ -833,6 +842,7 @@ ${text}`); } break;
             ) : <div className="launcher-row" data-phase={listenSession.active ? listenSession.state : voice.phase} data-busy={busy} data-session={listenSession.active ? "on" : "off"}>
               <span
                 className="launcher-mark"
+                title={providerStatus.label}
                 aria-hidden="true"
                 data-tauri-drag-region
               >
@@ -844,6 +854,11 @@ ${text}`); } break;
                         ? "working"
                         : "idle"
                   }
+                />
+                <span
+                  className="launcher-provider-dot"
+                  data-state={providerStatus.state}
+                  aria-hidden="true"
                 />
               </span>
               <div className="voice-copy" data-tauri-drag-region>

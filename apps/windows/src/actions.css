@@ -12,6 +12,7 @@
 .provider-chip span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .provider-dot { width:7px; height:7px; border-radius:50%; flex:none; background:var(--muted-foreground); }
 .provider-chip[data-state="connected"] .provider-dot { background:var(--ad-success); }
+.provider-chip[data-state="untested"] .provider-dot { background:var(--muted-foreground); opacity:0.85; }
 .provider-chip[data-state="slow"] .provider-dot { background:var(--ad-warning); }
 .provider-chip[data-state="down"] .provider-dot { background:var(--destructive); }
 .provider-chip[data-state="local"] .provider-dot { background:#3b82f6; }

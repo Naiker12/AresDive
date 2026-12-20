@@ -398,8 +398,28 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         current.2 = Some(Appearance::from(&preferences));
         app.emit("appearance:changed", current.2.clone()).map_err(|e| e.to_string())?;
     }
+    let saved_notice = if !preferences.provider.trim().is_empty() {
+        format!("Cambios guardados · {}", preferences.provider.trim())
+            .chars()
+            .take(60)
+            .collect::<String>()
+    } else {
+        "Cambios guardados".into()
+    };
     app.emit("preferences:changed", preferences)
-        .map_err(|_| "No se pudo actualizar la interfaz".into())
+        .map_err(|_| "No se pudo actualizar la interfaz")?;
+    let _ = crate::notice::push_notice(
+        &app,
+        crate::notice::Notice {
+            text: saved_notice,
+            action: None,
+            secondary_action: None,
+            kind: "success".into(),
+            key: Some("settings-saved".into()),
+            duration_ms: crate::notice::default_duration_ms("success", false),
+        },
+    );
+    Ok(())
 }
 // Select the side with enough space, shortening the panel only when needed.
 fn fit_settings_beside_bar(height: u32, below: i64, above: i64, minimum: i64) -> Option<(bool, u32)> {

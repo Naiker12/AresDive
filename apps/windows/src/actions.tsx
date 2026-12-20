@@ -8,7 +8,7 @@ import type { ConfirmRequest } from "../../../packages/protocol/message";
 import { stepDescription, type TaskStep } from "./task-steps";
 import "./actions.css";
 
-export type ProviderHealthState = "connected" | "slow" | "down" | "unconfigured" | "local";
+export type ProviderHealthState = "connected" | "untested" | "slow" | "down" | "unconfigured" | "local";
 
 export type ProviderStatusInfo = {
   state: ProviderHealthState;
