@@ -197,8 +197,9 @@ pub fn emit_from_command<R: Runtime>(
     if payload["kind"] != "clear" {
         crate::settings::emit_appearance(app);
         if let Some(layer) = app.get_webview_window("pointer-layer") {
+            let _ = layer.set_ignore_cursor_events(true);
             if layer.is_visible().ok() == Some(false) {
-                let _ = layer.show();
+                let _ = crate::visual_windows::show_without_activation(&layer);
             }
         }
     }

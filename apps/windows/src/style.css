@@ -3,7 +3,8 @@
 html, body, #root { min-height: 100%; }
 body { margin: 0; background: var(--ad-app-canvas); color: var(--foreground); }
 :root[data-surface="command-bar"], :root[data-surface="command-bar"] body,
-:root[data-surface="overlay"], :root[data-surface="overlay"] body { background: transparent; }
+:root[data-surface="overlay"], :root[data-surface="overlay"] body,
+:root[data-surface="pointer-layer"], :root[data-surface="pointer-layer"] body, :root[data-surface="pointer-layer"] #root { background: transparent; }
 button, input, textarea { font: inherit; }
 button { color: inherit; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }

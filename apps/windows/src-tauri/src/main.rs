@@ -332,8 +332,9 @@ fn emit_agent_target<R: Runtime>(
     settings::emit_appearance(app);
     if let Some(layer) = app.get_webview_window("pointer-layer") {
         if matches!(phase, "proposed" | "approved" | "acting") {
+            let _ = layer.set_ignore_cursor_events(true);
             if layer.is_visible().ok() == Some(false) {
-                let _ = layer.show();
+                let _ = visual_windows::show_without_activation(&layer);
             }
         }
     }
@@ -367,8 +368,9 @@ fn emit_capture_indicator<R: Runtime>(app: &tauri::AppHandle<R>) {
         return;
     }
     if let Some(layer) = app.get_webview_window("pointer-layer") {
+        let _ = layer.set_ignore_cursor_events(true);
         if layer.is_visible().ok() == Some(false) {
-            let _ = layer.show();
+            let _ = visual_windows::show_without_activation(&layer);
         }
     }
     let _ = app.emit("capture-indicator", json!({ "duration_ms": 750 }));
