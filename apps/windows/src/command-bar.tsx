@@ -296,7 +296,11 @@ export function CommandBar() {
     }
   };
   modeRef.current=()=>{
-    if(busy || confirmation || voice.phase!=="idle"){setNotice("Espera a terminar la tarea para cambiar de modo.");setExpanded(true);return;}
+    if(busy || confirmation || voice.phase!=="idle"){
+      setNotice("Espera a terminar la tarea para cambiar de modo.");
+      void invoke("show_notice", { text: "Espera a terminar para cambiar de modo", kind: "warning", key: "mode" }).catch(() => undefined);
+      return;
+    }
     const next: ExecutionMode =
       mode === "dictate"
         ? "dry-run"
@@ -316,7 +320,7 @@ export function CommandBar() {
             ? "Segundo plano"
             : "Teclado y ratón";
     setNotice("Modo temporal · " + label);
-    setExpanded(true);
+    void invoke("show_notice", { text: `Modo: ${label}`, kind: "info", key: "mode" }).catch(() => undefined);
   };
   confirmRef.current = () => { if(confirmation && remaining>0) void respond(true); };
   closeRef.current = () => {
@@ -392,9 +396,10 @@ export function CommandBar() {
           if (e.payload) {
             setActivity("En pausa");
             setNotice("Tarea en pausa. Pulsa el atajo o el botón para reanudar.");
-            setExpanded(true);
+            void invoke("show_notice", { text: "Tarea en pausa", kind: "warning", key: "task-paused" }).catch(() => undefined);
           } else {
             setActivity("Pensando…");
+            void invoke("dismiss_notice", { key: "task-paused" }).catch(() => undefined);
           }
         }),
         listen<string | null>("task:clipboard", (e) => {
@@ -403,12 +408,13 @@ export function CommandBar() {
             setClipboardText(e.payload.trim());
             setActivity("Texto del portapapeles");
             setNotice("Revisa el texto antes de enviarlo al modelo.");
+            setExpanded(true);
           } else {
             setClipboardText(null);
             setActivity("Portapapeles vacío");
             setNotice("No hay texto en el portapapeles para analizar.");
+            void invoke("show_notice", { text: "Portapapeles vacío", kind: "info", key: "clipboard" }).catch(() => undefined);
           }
-          setExpanded(true);
         }),
         listen<Preferences>("preferences:changed", (e) => {
           const prev = current.current;
@@ -475,7 +481,11 @@ export function CommandBar() {
             setActivity("Tarea terminada");
             setNotice(text || "Tarea terminada.");
             setLastProviderError(null);
-            setExpanded(true);
+            if (text) {
+              void invoke("show_notice", { text, kind: "success", key: "task-done" }).catch(() => undefined);
+            } else {
+              void invoke("show_notice", { text: "Tarea terminada", kind: "success", key: "task-done" }).catch(() => undefined);
+            }
             try {
               const comp =
                 typeof e.usage?.completion_tokens === "number"
@@ -522,13 +532,20 @@ export function CommandBar() {
                 .finally(() => setSpeaking(false));
             }
           } else if (e.type === "error" || e.type === "client_error") {
-            setExpanded(true);
             setBusy(false);
             setConfirmation(null);
             setLastProviderError(e.message);
             playCue("error", current.current);
             setActivity("Error");
             setNotice(e.message);
+            const modelIssue = /modelo|endpoint|api key|clave|proveedor|404|401|403|cuota|rate.?limit/i.test(e.message);
+            setExpanded(false);
+            void invoke("show_notice", {
+              text: e.message,
+              action: modelIssue ? "open-settings:models" : "retry-voice",
+              kind: "error",
+              key: "task-error",
+            }).catch(() => setExpanded(true));
           } else if (
             e.type === "stopped" ||
             (e.type === "state" && e.state === "idle")
@@ -539,8 +556,9 @@ export function CommandBar() {
             stopCloudTts();
             void invoke("stop_speech");
             setActivity("Tarea detenida");
-            setExpanded(true);
             setNotice("Tarea detenida.");
+            setExpanded(false);
+            void invoke("show_notice", { text: "Tarea detenida", kind: "info", key: "task-stopped" }).catch(() => undefined);
           }
         }),
       ]);
@@ -672,7 +690,7 @@ export function CommandBar() {
               : "Copiado al portapapeles",
         );
         setNotice(outcome.message);
-        setExpanded(true);
+        void invoke("show_notice", { text: outcome.message, kind: "success", key: "dictation" }).catch(() => undefined);
         return;
       }
     } catch (e) {
@@ -680,12 +698,11 @@ export function CommandBar() {
         playCue("error", current.current);
         setActivity("Dictado");
         setNotice(String(e));
-        setExpanded(true);
+        void invoke("show_notice", { text: String(e), kind: "error", key: "dictation-error" }).catch(() => undefined);
         return;
       }
     }
     replies.current = [];
-    setExpanded(true);
     setActivity("Conectando…");
     setSteps([]);
     setNotice("Conectando con el modelo…");
@@ -702,19 +719,22 @@ export function CommandBar() {
       const setup = parseSetupError(msg, "models");
       const consent = parseConsentError(msg);
       if (setup) {
-        setSetupPrompt(setup);
+        setSetupPrompt(null);
         setActivity(setup.title);
         setNotice(setup.message);
+        void invoke("show_notice", { text: setup.title, action: "open-settings:models", kind: "warning", key: "task-error" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
       } else if (consent) {
         setConsentPrompt({ ...consent, pendingText: trimmed });
         setActivity("Consentimiento requerido");
         setNotice(`Autoriza el envío de datos a ${consent.provider} antes de continuar.`);
+        setExpanded(true);
       } else {
         setSetupPrompt(null);
         setNotice(msg);
         setActivity("Error");
+        setExpanded(false);
+        void invoke("show_notice", { text: msg, action: "open-settings:models", kind: "error", key: "task-error" }).catch(() => setExpanded(true));
       }
-      setExpanded(true);
       setBusy(false);
     }
   }

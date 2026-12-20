@@ -291,7 +291,7 @@ _SUGGESTED_MODELS: dict[str, dict[str, list[str]]] = {
         'tts': [],
     },
     'Google Gemini': {
-        'text': ['gemini-2.0-flash', 'gemini-1.5-pro'],
+        'text': ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
         'stt': [],
         'tts': [],
     },
@@ -368,7 +368,7 @@ def safe_error(exc: Exception) -> str:
     if status in (401, 403):
         return 'Credenciales rechazadas o sin permiso para este modelo.'
     if status == 404:
-        return 'Modelo o endpoint no encontrado.'
+        return 'Modelo o endpoint no encontrado. Elige otro modelo en Configuración → Modelos.'
     if status == 429:
         return 'Cuota agotada o límite de peticiones del proveedor.'
     if status and status >= 500:

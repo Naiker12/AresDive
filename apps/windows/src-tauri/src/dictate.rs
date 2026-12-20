@@ -50,6 +50,14 @@ pub fn previous_external_hwnd() -> Option<HWND> {
     Some(hwnd)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafeApp {
+    Notepad,
+    Calculator,
+    Explorer,
+    Browser,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalCommand {
     OpenSettings(Option<&'static str>),
@@ -59,6 +67,78 @@ pub enum LocalCommand {
     TogglePause,
     ClearHistory,
     ClearAnnotations,
+    OpenApp(SafeApp),
+    WebSearch(String),
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push(char::from_digit((b >> 4) as u32, 16).unwrap_or('0').to_ascii_uppercase());
+                out.push(char::from_digit((b & 0x0f) as u32, 16).unwrap_or('0').to_ascii_uppercase());
+            }
+        }
+    }
+    out
+}
+
+fn open_https_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Solo se permiten enlaces HTTPS seguros.".into());
+    }
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide_op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(wide_op.as_ptr()),
+            PCWSTR(wide_url.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (res.0 as isize) <= 32 {
+        return Err("No se pudo abrir el navegador predeterminado.".into());
+    }
+    Ok(())
+}
+
+fn launch_safe_app(app: SafeApp) -> Result<&'static str, String> {
+    match app {
+        SafeApp::Notepad => {
+            std::process::Command::new("notepad.exe")
+                .spawn()
+                .map_err(|_| "No se pudo abrir el Bloc de notas.".to_string())?;
+            Ok("Abriendo Bloc de notas")
+        }
+        SafeApp::Calculator => {
+            std::process::Command::new("calc.exe")
+                .spawn()
+                .map_err(|_| "No se pudo abrir la Calculadora.".to_string())?;
+            Ok("Abriendo Calculadora")
+        }
+        SafeApp::Explorer => {
+            std::process::Command::new("explorer.exe")
+                .spawn()
+                .map_err(|_| "No se pudo abrir el Explorador.".to_string())?;
+            Ok("Abriendo Explorador")
+        }
+        SafeApp::Browser => {
+            open_https_url("https://www.google.com")?;
+            Ok("Abriendo navegador")
+        }
+    }
 }
 
 fn normalize(raw: &str) -> String {
@@ -137,7 +217,61 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         | "clear drawings"
         | "clear screen"
         | "clear annotations" => Some(LocalCommand::ClearAnnotations),
-        _ => None,
+        "abre el bloc de notas"
+        | "abrir el bloc de notas"
+        | "abre bloc de notas"
+        | "abrir bloc de notas"
+        | "bloc de notas"
+        | "open notepad"
+        | "notepad" => Some(LocalCommand::OpenApp(SafeApp::Notepad)),
+        "abre la calculadora"
+        | "abrir la calculadora"
+        | "abre calculadora"
+        | "abrir calculadora"
+        | "calculadora"
+        | "open calculator"
+        | "calculator" => Some(LocalCommand::OpenApp(SafeApp::Calculator)),
+        "abre el explorador"
+        | "abrir el explorador"
+        | "abre explorador"
+        | "abrir explorador"
+        | "explorador de archivos"
+        | "open explorer" => Some(LocalCommand::OpenApp(SafeApp::Explorer)),
+        "abre el navegador"
+        | "abrir el navegador"
+        | "abre navegador"
+        | "abrir navegador"
+        | "open browser" => Some(LocalCommand::OpenApp(SafeApp::Browser)),
+        normalized => {
+            let raw_clean = raw
+                .trim()
+                .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ','))
+                .trim();
+            for prefix in [
+                "abre el navegador y busca ",
+                "abre navegador y busca ",
+                "abrir el navegador y busca ",
+                "abrir navegador y busca ",
+                "busca en google ",
+                "buscar en google ",
+                "busca ",
+                "buscar ",
+                "search ",
+            ] {
+                if normalized.starts_with(prefix) && raw_clean.len() > prefix.len() {
+                    let query = raw_clean
+                        .char_indices()
+                        .skip(prefix.chars().count())
+                        .next()
+                        .map(|(idx, _)| raw_clean[idx..].trim())
+                        .unwrap_or("");
+                    if !query.is_empty() && query.chars().count() <= 200 {
+                        return Some(LocalCommand::WebSearch(query.to_string()));
+                    }
+                }
+            }
+            None
+        }
     }
 }
 
@@ -264,6 +398,15 @@ pub fn handle_dictation(
                 crate::annotations::emit_clear(&app);
                 "Comando local · Anotaciones limpiadas"
             }
+            LocalCommand::OpenApp(safe_app) => launch_safe_app(safe_app)?,
+            LocalCommand::WebSearch(query) => {
+                let url = format!(
+                    "https://www.google.com/search?q={}",
+                    percent_encode_query(&query)
+                );
+                open_https_url(&url)?;
+                "Buscando en el navegador"
+            }
         };
         return Ok(DictateOutcome {
             handled: true,
@@ -362,6 +505,24 @@ mod tests {
             match_local_command("oculta la barra"),
             Some(LocalCommand::HideBar)
         );
+        assert_eq!(
+            match_local_command("abre el bloc de notas"),
+            Some(LocalCommand::OpenApp(SafeApp::Notepad))
+        );
+        assert_eq!(
+            match_local_command("abre la calculadora"),
+            Some(LocalCommand::OpenApp(SafeApp::Calculator))
+        );
+        assert_eq!(
+            match_local_command("abre el navegador y busca naiker.codes"),
+            Some(LocalCommand::WebSearch("naiker.codes".into()))
+        );
+        assert_eq!(
+            match_local_command("busca rust tauri"),
+            Some(LocalCommand::WebSearch("rust tauri".into()))
+        );
+        assert_eq!(match_local_command("abre cmd"), None);
+        assert_eq!(match_local_command("ejecuta powershell"), None);
     }
 
     #[test]

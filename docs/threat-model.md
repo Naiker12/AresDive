@@ -29,7 +29,7 @@ El policy gate del cerebro clasifica de forma conservadora las acciones de inter
 
 `drive` admite un clic sencillo dentro del área útil de la ventana seleccionada, texto literal JSON de hasta 512 caracteres y teclas de una lista acotada. Verifica el proceso y el foco antes de enviar entradas. Esc dos veces, el botón Detener o una entrada física sobre el proceso objetivo detienen la tarea. La detección de intervención humana depende de los hooks de teclado y ratón de Windows.
 
-`run_program` y comandos que quedan fuera de las capacidades de cada modo se rechazan. No existe un ejecutor para shell, archivos, API, red externa o programas.
+`run_program` y comandos que quedan fuera de las capacidades de cada modo se rechazan. No existe un ejecutor genérico para shell, archivos, API, red externa o programas arbitrarios. El carril local sin LLM (`dictate.rs`) admite únicamente una lista blanca cerrada de utilidades (`notepad.exe`, `calc.exe`, `explorer.exe`) y búsquedas `https://` en el navegador predeterminado mediante `ShellExecuteW`, sin pasar por consola ni permitir argumentos arbitrarios.
 
 ## Aislamiento y límites
 

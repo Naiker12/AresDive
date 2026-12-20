@@ -107,6 +107,11 @@ pub fn actions_request(
     id: String,
     token: Option<String>,
 ) -> Result<(), String> {
+    if id == "close" {
+        if let Some(window) = app.get_webview_window("actions") {
+            let _ = window.hide();
+        }
+    }
     if !valid_request(&id) || token.as_ref().is_some_and(|t| t.len() > 512) {
         return Err("Acción no permitida".into());
     }
