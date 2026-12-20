@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+
+  /* Brand — AresDive crimson & graphite */
+  --ad-crimson: #c8102e;
+  --ad-crimson-hi: #e2657c;
+  --ad-crimson-lo: #a61d35;
+  --ad-crimson-text: #9d1229;
+  --ad-crimson-wash: #ffeef2;
+  --ad-crimson-glow: rgba(200, 16, 46, 0.22);
+
+  /* Editorial surfaces (Freefall architecture + AresDive warmth) */
+  --bg: #fcfbf8;
+  --surface: #ffffff;
+  --paper: #ffffff;
+  --panel: #f5f3ee;
+  --panel-alt: #f3f5fa;
+  --tint-slate: #edf2fa;
+  --tint-wine: #fff0f3;
+
+  /* Ink */
+  --ink: #111015;
+  --ink-surface: #202020;
+  --ink-2: #383942;
+  --muted: #5d6270;
+  --faint: #8e95a3;
+  --night-ink: #fcfbf8;
+  --night-ink-2: rgba(252, 251, 248, 0.72);
+  --night-line: rgba(252, 251, 248, 0.12);
+
+  /* Structural drafting lines */
+  --line: rgba(17, 16, 21, 0.1);
+  --line-2: rgba(17, 16, 21, 0.16);
+  --line-strong: #c8cbd2;
+  --dot: #111015;
+
+  /* Semantic states (aligned with apps/windows/src/theme.css) */
+  --ad-success: #1b9a5c;
+  --ad-success-bright: #6ccb5f;
+  --ad-success-wash: #e9f8ef;
+  --ad-warning: #d99b00;
+  --ad-warning-bright: #fce100;
+  --ad-warning-wash: #fff8df;
+  --ad-danger: #c8102e;
+  --ad-danger-wash: #ffedf0;
+  --ad-info: #1f5ca8;
+  --ad-info-wash: #edf4ff;
+
+  /* shadcn / Tailwind v4 semantic mapping */
+  --radius: 0.5rem;
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: rgba(255, 255, 255, 0.96);
+  --popover-foreground: var(--ink);
+  --primary: var(--ad-crimson);
+  --primary-foreground: #ffffff;
+  --secondary: rgba(17, 16, 21, 0.06);
+  --secondary-foreground: var(--ink);
+  --muted-foreground: var(--muted);
+  --accent: rgba(200, 16, 46, 0.07);
+  --accent-foreground: var(--ink);
+  --destructive: var(--ad-danger);
+  --border: var(--line);
+  --input: var(--line-2);
+  --ring: var(--ad-crimson);
+
+  /* Typography */
+  --font-sans: "Geist", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --font-serif: "Newsreader", Georgia, Cambria, serif;
+
+  /* Layout metrics */
+  --frame-max: 1392px;
+  --edge: 24px;
+  --section-y: 112px;
+  --pad-x: 84px;
+  --nav-h: 68px;
+
+  /* Radii */
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 24px;
+  --r-xl: 32px;
+  --r-2xl: 40px;
+  --r-sq: 64px;
+  --r-sq-sm: 50px;
+
+  /* Shadows */
+  --sh-sm: 0 4px 5px rgba(17, 16, 21, 0.03), 0 6px 14px rgba(17, 16, 21, 0.05);
+  --sh-md: 0 2px 4px rgba(17, 16, 21, 0.03), 0 10px 26px -6px rgba(17, 16, 21, 0.08);
+  --sh-lg: 0 4px 10px rgba(17, 16, 21, 0.04), 0 22px 48px -12px rgba(17, 16, 21, 0.14);
+  --sh-win: 0 0 0 1px rgba(17, 16, 21, 0.08), 0 2px 6px rgba(17, 16, 21, 0.05), 0 26px 56px -18px rgba(17, 16, 21, 0.28);
+  --sh-crimson: 0 14px 36px -10px rgba(200, 16, 46, 0.28), 0 0 0 1px rgba(200, 16, 46, 0.16);
+  --sh-glass: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 18px 42px -12px rgba(17, 16, 21, 0.14);
+
+  /* Motion (matching apps/windows/src/theme.css + Freefall ease-out) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--panel);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-serif: var(--font-serif);
+}

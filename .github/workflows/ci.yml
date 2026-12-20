@@ -8,11 +8,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -e 'brain[dev]'
+      - run: python -m pip install --require-hashes -r brain/requirements.lock
+      - run: python -m pip install --no-deps -e brain
       - run: python tools/generate_protocol.py
-      - run: git diff --exit-code -- packages/protocol/message.schema.json packages/protocol/message.ts
+      - run: git diff --exit-code -- packages/protocol/message.schema.json packages/protocol/message.ts packages/protocol/providers.json
       - run: python -m pytest brain/tests
-
+      - name: Audit Python dependencies (advisory)
+        continue-on-error: true
+        run: |
+          python -m pip install pip-audit
+          pip-audit --desc
+      - name: Generate Python dependency SBOM
+        shell: pwsh
+        run: python -m pip freeze | Out-File -Encoding utf8 sbom-python.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-python
+          path: sbom-python.txt
 
   windows-client:
     runs-on: windows-latest
@@ -30,3 +42,33 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Audit Rust dependencies (advisory)
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file src-tauri/Cargo.lock
+      - name: Audit npm production dependencies (advisory)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Generate Rust dependency SBOM
+        shell: pwsh
+        run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps | Out-File -Encoding utf8 sbom-rust.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-rust
+          path: apps/windows/sbom-rust.json
+
+  landing:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/landing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/landing/package-lock.json
+      - run: npm ci
+      - run: npm run build

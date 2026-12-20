@@ -116,6 +116,25 @@ packages/fixtures/        Aplicaciones de prueba
 
 Las operaciones de observación y UI Automation se ejecutan en un trabajador limitado por tiempo. El cliente valida el destino y las confirmaciones antes de ejecutar acciones. Las respuestas del proveedor y los textos de la ventana se consideran datos no confiables.
 
+## Landing web
+
+El sitio de presentación vive en pps/landing/ y es estático: no necesita servidor ni backend.
+
+- **Stack:** React 19, Vite 6, TypeScript, Tailwind CSS v4 y motion.
+- **Secciones:** Hero interactivo, proveedores compatibles (28 reales extraídos de packages/protocol/providers.json), captura real del panel de configuración, cómo funciona, estados del agente, casos de uso, historias, comparativa, código abierto, FAQ e instalación.
+- **Plataformas:** Windows 10/11 está disponible hoy. macOS, Linux y Android figuran como próximamente en el selector de descarga y no tienen instalador publicado.
+- **Descarga:** el botón del instalador está deshabilitado hasta publicar una release. Para activarlo, pega la URL directa del .exe o .msi en WINDOWS_DOWNLOAD_URL, dentro de pps/landing/src/data/landing-content.ts.
+- **Diseño:** Liquid Glass con refracción SVG y respaldo para prefers-reduced-transparency, logos oficiales de [SVGL](https://svgl.app/), fondos pintados y animaciones que respetan prefers-reduced-motion.
+
+`powershell
+Set-Location apps/landing
+npm ci
+npm run dev      # http://127.0.0.1:5173
+npm run build    # genera dist/ listo para Cloudflare Pages, Vercel, Netlify o GitHub Pages
+`
+
+Para publicarla en un hosting estático usa pps/landing como directorio raíz, 
+pm run build como comando y dist como salida.
 ## Comprobaciones
 
 Desde la raíz del repositorio:
