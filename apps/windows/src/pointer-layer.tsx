@@ -280,6 +280,9 @@ export function PointerLayer() {
     };
   };
   const notes = annotations.filter((a): a is Extract<AnnotationItem, { kind: "note" }> => a.kind === "note");
+  const pointCallouts = annotations.filter(
+    (a): a is Extract<AnnotationItem, { kind: "point" }> => a.kind === "point" && Boolean(a.text),
+  );
 
   return (
     <div className="ad-pointer-layer" aria-hidden="true">
@@ -335,20 +338,25 @@ export function PointerLayer() {
             if (ann.kind === "point") {
               const p = toCss(ann.x, ann.y, ann);
               return (
-                <g key={ann.id}>
-                  <circle cx={p.x} cy={p.y} r={14} className="ad-ann-circle" />
-                  {ann.text && (
-                    <text x={p.x + 20} y={p.y + 4} className="ad-ann-point-text">
-                      {ann.text}
-                    </text>
-                  )}
-                </g>
+                <circle key={ann.id} cx={p.x} cy={p.y} r={14} className="ad-ann-circle" />
               );
             }
             return null;
           })}
         </svg>
       )}
+      {pointCallouts.map((ann) => {
+        const p = toCss(ann.x, ann.y, ann);
+        return (
+          <div
+            key={`bubble-${ann.id}`}
+            className="ad-ann-point-bubble"
+            style={{ transform: `translate3d(${(p.x + 20).toFixed(1)}px, ${(p.y - 16).toFixed(1)}px, 0)` }}
+          >
+            {ann.text}
+          </div>
+        );
+      })}
       {notes.length > 0 && (
         <div className="ad-ann-notes">
           {notes.map((n) => (
