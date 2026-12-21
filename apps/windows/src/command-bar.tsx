@@ -631,21 +631,21 @@ export function CommandBar() {
       void invoke("dismiss_notice", { key: "live-voice" }).catch(() => undefined);
     }
   }, [voice.phase, partial]);
-  const waitingSeconds = Math.floor(elapsedMs / 1000);
+  const isSlow = elapsedMs >= 6000;
   useEffect(() => {
     if (!isTauri()) return;
     if (busy && !confirmation && !consentPrompt && !expanded) {
       const slow =
-        waitingSeconds >= 6 &&
+        isSlow &&
         (activity === "Conectando…" || activity === "Pensando…" || !activity);
       const text = slow
-        ? `El modelo está tardando · ${waitingSeconds} s`
+        ? "El modelo está tardando…"
         : activity || "Trabajando…";
       void invoke("show_notice", { text, kind: "live", key: "task" }).catch(() => undefined);
     } else if (busy || consentPrompt || confirmation) {
       void invoke("dismiss_notice", { key: "task" }).catch(() => undefined);
     }
-  }, [busy, confirmation, consentPrompt, expanded, activity, waitingSeconds >= 6 ? waitingSeconds : 0]);
+  }, [busy, confirmation, consentPrompt, expanded, activity, isSlow]);
   useEffect(() => {
     if (!isTauri()) return;
     const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,
@@ -998,7 +998,7 @@ ${text}`); } break;
                             ? "Capturando frase…"
                             : listenSession.state === "listening"
                               ? "Escuchando…"
-                              : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : `${activity || uiLabels[uiState]}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}`}
+                              : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : (activity || uiLabels[uiState])}
                   </strong>
                 ) : (
                   <form
