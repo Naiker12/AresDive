@@ -3,8 +3,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, m } from "motion/react";
-import { Mic, Settings, Square, X, LoaderCircle, Send } from "lucide-react";
+import { Mic, Square, X, LoaderCircle, Send, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isBarSettingsClick } from "./pointer-options";
 import { useVoice } from "./use-voice";
 import { useListenSession } from "./use-listen-session";
 import { routeSessionPhrase } from "./listen-rules";
@@ -19,7 +20,7 @@ import type {
 } from "../../../packages/protocol/message";
 import { AgentMark } from "@/components/agent-mark";
 import { uiLabels, validUiState, type UiState } from "./ui-state";
-import { noticeFor } from "./human-notice";
+import { noticeFor, voiceSummary } from "./human-notice";
 import { decisionMatches } from "./actions-guards";
 import { updateTarget, updateResult, type TaskStep } from "./task-steps";
 import type { ProviderStatusInfo } from "./actions";
@@ -88,7 +89,7 @@ function parseSetupError(
   defaultTab: "voice" | "models",
 ): SetupPrompt | null {
   for (const [prefix, title] of [
-    ["NO_API_KEY:", "Falta API key"],
+    ["NO_API_KEY:", defaultTab === "voice" ? "Falta la clave de voz" : "Falta la clave del modelo"],
     ["NO_PROVIDER:", defaultTab === "voice" ? "Sin proveedor de voz" : "Sin proveedor de IA"],
     ["NO_MODEL:", defaultTab === "voice" ? "Falta modelo de voz" : "Falta modelo de IA"],
   ] as const) {
@@ -182,6 +183,10 @@ export function CommandBar() {
   const [lastProviderError, setLastProviderError] = useState<string | null>(null);
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
   const [typedText, setTypedText] = useState("");
+  const gearRef = useRef<HTMLButtonElement>(null);
+  const gearCursor = useRef<HTMLSpanElement>(null);
+  const gearMotion = useRef<Animation | null>(null);
+  useEffect(() => () => gearMotion.current?.cancel(), []);
   const textInputRef = useRef<HTMLInputElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const micButton = useRef<HTMLButtonElement>(null);
@@ -203,14 +208,19 @@ export function CommandBar() {
   speakingStateRef.current = speaking;
   const replies = useRef<string[]>([]);
   const holdRef = useRef((_: boolean) => {});
+  const [guideVisible, setGuideVisible] = useState(false);
+  const [voiceIssue, setVoiceIssue] = useState("");
+  const [inlineError, setInlineError] = useState("");
   const onVoiceError = (message: string) => {
+    setPartial("");
+    setExpanded(false);
     const setup = parseSetupError(message, "voice");
     if (setup) {
       setSetupPrompt(null);
-      setExpanded(false);
       setActivity(setup.title);
+      setVoiceIssue(setup.title);
       setNotice(setup.message);
-      void invoke("show_notice", { text: setup.title, action: "open-settings:voice", kind: "warning", key: "voice-error" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
+      void invoke("show_notice", { text: setup.title, action: "open-settings:voice", kind: "warning", key: "voice-error" }).catch(() => setInlineError(setup.title));
       playCue("error", current.current);
       return;
     }
@@ -225,8 +235,11 @@ export function CommandBar() {
     setSetupPrompt(null);
     playCue("error", current.current);
     setActivity("Error de voz");
-    setNotice(message);
-    void invoke("show_notice", { text: /permiso|denegad/i.test(message) ? "Sin permiso de micrófono" : /micrófono|dispositivo/i.test(message) ? "Micrófono no disponible" : message, action: "retry-voice", kind: "error", key: "voice-error" }).catch(() => setExpanded(true));
+    const short = voiceSummary(message);
+    setVoiceIssue(short);
+    setNotice(short);
+    void invoke("show_notice", { text: short, action: "retry-voice", kind: "error", key: "voice-error" })
+      .catch(() => setInlineError(short));
   };
   const voice = useVoice({
     meter,
@@ -260,7 +273,7 @@ export function CommandBar() {
           void respond(false);
         } else if (decision.command === "stop" || decision.command === "cancel") {
           if (confirmStateRef.current) void respond(false);
-          else if (consentStateRef.current) { setConsentPrompt(null); setNotice("Envío cancelado."); }
+          else if (consentStateRef.current) { setConsentPrompt(null); setExpanded(false); setNotice("Envío cancelado."); }
           else if (busyRef.current) void invoke("stop_task").catch(() => undefined);
           else listenSession.stop("manual", "Sesión detenida.");
         }
@@ -324,12 +337,19 @@ export function CommandBar() {
     }
   };
   holdRef.current = (pressed) => {
-    if (!isSessionMode && (!pressed || (!busy && !confirmation))) voice.hold(pressed);
+    if (!isSessionMode && (!pressed || (!busy && !confirmation && !consentPrompt && !submitting.current))) voice.hold(pressed);
   };
   toggleRef.current = () => {
+    setInlineError("");
+    setVoiceIssue("");
+    if (!isSessionMode && (isTranscribing || isRequesting)) {
+      voice.cancel();
+      setPartial("");
+      return;
+    }
     if (isSessionMode) {
       sessionEventRef.current("toggle");
-    } else if (!busy && !confirmation && !submitting.current) {
+    } else if (!busy && !confirmation && !consentPrompt && !submitting.current) {
       void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
       voice.toggle();
     }
@@ -363,8 +383,15 @@ export function CommandBar() {
   };
   confirmRef.current = () => { if(confirmation && remaining>0) void respond(true); };
   closeRef.current = () => {
+    gearMotion.current?.cancel();
     voice.cancel();
     setPartial("");
+    setInlineError("");
+    setVoiceIssue("");
+    if (!confirmation && !consentPrompt) setExpanded(false);
+    for (const key of ["voice-error", "live-voice", "task"]) {
+      void invoke("dismiss_notice", { key }).catch(() => undefined);
+    }
     if (!busy && !listenSession.active) {
       stopCloudTts();
       void invoke("stop_speech");
@@ -395,6 +422,7 @@ export function CommandBar() {
             .catch(() => setAppCtx(null));
           requestAnimationFrame(() => textInputRef.current?.focus());
         }),
+        listen<boolean>("guide-visible", ({ payload }) => setGuideVisible(payload)),
         listen("command-bar:hide", () => closeRef.current()),
         listen<{ state: string }>("ui:event", ({ payload }) => { if (validUiState(payload.state)) setUiState(payload.state); }),
 
@@ -590,7 +618,7 @@ export function CommandBar() {
               action: human.action ?? null,
               kind: "error",
               key: "task",
-            }).catch(() => setExpanded(true));
+            }).catch(() => setInlineError("No se pudo mostrar el aviso"));
           } else if (
             e.type === "stopped" ||
             (e.type === "state" && e.state === "idle")
@@ -622,6 +650,18 @@ export function CommandBar() {
     if (isTauri())
       void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing || busy || localPending || typedText.trim().length > 0 }).catch(() => undefined);
   }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, bubble, busy, localPending, typedText.trim().length > 0]);
+  useEffect(() => {
+    if (voice.phase !== "requesting" && listenSession.state !== "requesting") return;
+    void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
+    void invoke("dismiss_notice", { key: "task" }).catch(() => undefined);
+  }, [voice.phase, listenSession.state]);
+  useEffect(() => {
+    if (!busy && !localPending && !bubble && !confirmation && !consentPrompt &&
+        voice.phase === "idle" && !listenSession.active && document.hasFocus() &&
+        document.activeElement === document.body) {
+      textInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [busy, localPending, bubble, confirmation, consentPrompt, voice.phase, listenSession.active, speaking]);
   const providerStatus = deriveProviderStatus(profile, lastLatencyMs, lastProviderError);
   useEffect(() => {
     if (!isTauri()) return;
@@ -631,21 +671,17 @@ export function CommandBar() {
       void invoke("dismiss_notice", { key: "live-voice" }).catch(() => undefined);
     }
   }, [voice.phase, partial]);
-  const isSlow = elapsedMs >= 6000;
+  const isSlow = elapsedMs >= 5000;
   useEffect(() => {
     if (!isTauri()) return;
-    if (busy && !confirmation && !consentPrompt && !expanded) {
-      const slow =
-        isSlow &&
-        (activity === "Conectando…" || activity === "Pensando…" || !activity);
-      const text = slow
-        ? "El modelo está tardando…"
-        : activity || "Trabajando…";
-      void invoke("show_notice", { text, kind: "live", key: "task" }).catch(() => undefined);
+    // The bar already announces the current step. Only add context when the wait is long.
+    if (busy && !confirmation && !consentPrompt && !expanded && !paused && isSlow &&
+        (activity === "Conectando…" || activity === "Pensando…" || !activity)) {
+      void invoke("show_notice", { text: "El modelo está tardando…", kind: "live", key: "task" }).catch(() => undefined);
     } else if (busy || consentPrompt || confirmation) {
       void invoke("dismiss_notice", { key: "task" }).catch(() => undefined);
     }
-  }, [busy, confirmation, consentPrompt, expanded, activity, isSlow]);
+  }, [busy, confirmation, consentPrompt, expanded, activity, isSlow, paused]);
   useEffect(() => {
     if (!isTauri()) return;
     const snapshot = { activity, notice, transcript, steps, confirmation, remaining, consent: consentPrompt,
@@ -737,25 +773,57 @@ export function CommandBar() {
 
   async function submit(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || busyRef.current || submitting.current) return;
+    if (!trimmed || busyRef.current || submitting.current || confirmStateRef.current) return;
     submitting.current = true;
+    setInlineError("");
+    setVoiceIssue("");
     setLocalPending(true);
     setExpanded(false);
     setActivity("Procesando…");
     void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
+    if (mode === "drive" && isBarSettingsClick(trimmed)) {
+      const gear = gearRef.current;
+      const cursor = gearCursor.current;
+      try {
+        if (!gear || gear.disabled || !cursor) throw new Error("Configuración no disponible");
+        setActivity("Configuración");
+        void invoke("dismiss_notice", { key: "task" }).catch(() => undefined);
+        if (current.current.visual_effects && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const animation = cursor.animate([
+            { transform: "translateX(-135px)", opacity: 0 },
+            { transform: "translateX(-128px)", opacity: 1, offset: 0.12 },
+            { transform: "translateX(0)", opacity: 1, offset: 0.82 },
+            { transform: "scale(.85)", opacity: 1 },
+          ], { duration: 740, easing: "ease-in-out" });
+          gearMotion.current = animation;
+          await animation.finished;
+        }
+        if (!gear.isConnected || gear.disabled || !document.hasFocus()) return;
+        gear.click();
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          setInlineError("No se pudo activar Configuración");
+        }
+      } finally {
+        gearMotion.current = null;
+        submitting.current = false;
+        setLocalPending(false);
+      }
+      return;
+    }
     const progress = window.setTimeout(() => {
       void invoke("show_notice", { text: "Comprobando resultado…", kind: "live", key: "task" }).catch(() => undefined);
     }, 300);
     try {
       const outcome = await invoke<{
         handled: boolean;
-        mode: "local_command" | "dictated" | "ignored";
+        mode: "local_command" | "dictated" | "ignored" | "simulated";
         destination: "typed" | "clipboard" | null;
         text: string | null;
         message: string;
       }>("handle_dictation", {
         text: trimmed,
-        onlyLocalCommand: mode !== "dictate",
+        executionMode: mode,
       });
       if (outcome.handled) {
         playCue("done", current.current);
@@ -763,14 +831,15 @@ export function CommandBar() {
         setConsentPrompt(null);
         if (outcome.text) setTranscript(outcome.text);
         setActivity(
-          outcome.mode === "local_command"
+          outcome.mode === "simulated" ? "Ensayo" : outcome.mode === "local_command"
             ? "Comando local"
             : outcome.destination === "typed"
               ? "Dictado escrito"
               : "Copiado al portapapeles",
         );
         setNotice(outcome.message);
-        void invoke("show_notice", { text: outcome.message, kind: /^(Abriendo|Cambi[oó]|Comando local)/.test(outcome.message) ? "info" : "success", key: "task" }).catch(() => undefined);
+        const informational = outcome.mode === "simulated" || /^(Abriendo|Cambi[oó]|Comando local)/.test(outcome.message);
+        void invoke("show_notice", { text: outcome.message, kind: informational ? "info" : "success", key: "task" }).catch(() => undefined);
         return;
       }
     } catch (e) {
@@ -778,7 +847,7 @@ export function CommandBar() {
       playCue("error", current.current);
       setActivity("Error");
       setNotice(String(e));
-      void invoke("show_notice", { text: String(e), kind: "error", key: "task" }).catch(() => setExpanded(true));
+      void invoke("show_notice", { text: String(e), kind: "error", key: "task" }).catch(() => setInlineError("No se pudo mostrar el aviso"));
       return;
     } finally {
       window.clearTimeout(progress);
@@ -805,7 +874,7 @@ export function CommandBar() {
         setSetupPrompt(null);
         setActivity(setup.title);
         setNotice(setup.message);
-        void invoke("show_notice", { text: setup.title, action: "open-settings:models", kind: "warning", key: "task" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
+        void invoke("show_notice", { text: setup.title, action: "open-settings:models", kind: "warning", key: "task" }).catch(() => setInlineError(setup.title));
       } else if (consent) {
         setConsentPrompt({ ...consent, pendingText: trimmed });
         setActivity("Consentimiento requerido");
@@ -816,7 +885,7 @@ export function CommandBar() {
         setNotice(msg);
         setActivity("Error");
         setExpanded(false);
-        void invoke("show_notice", { text: msg, action: "open-settings:models", kind: "error", key: "task" }).catch(() => setExpanded(true));
+        void invoke("show_notice", { text: msg, action: "open-settings:models", kind: "error", key: "task" }).catch(() => setInlineError("No se pudo mostrar el aviso"));
       }
       setBusy(false);
     }
@@ -831,6 +900,7 @@ export function CommandBar() {
         rememberForTask,
       });
       setConfirmation(null);
+      setExpanded(false);
       setNotice(
         accepted
           ? rememberForTask
@@ -853,17 +923,17 @@ export function CommandBar() {
       case "approve-confirm": if (decision) void respond(true); break;
       case "approve-task": if (decision) void respond(true, true); break;
       case "cancel-consent":
-        if (decision && consentPrompt && !consentPending.current && consentConsumed.current !== token) { consentConsumed.current = token; setConsentPrompt(null); setNotice("Envío cancelado."); }
+        if (decision && consentPrompt && !consentPending.current && consentConsumed.current !== token) { consentConsumed.current = token; setConsentPrompt(null); setExpanded(false); setNotice("Envío cancelado."); }
         break;
       case "approve-consent":
         if (decision && consentPrompt && !consentPending.current && consentConsumed.current !== token) {
           const pending = consentPrompt; consentPending.current = true; consentConsumed.current = token;
           void invoke("grant_provider_consent", { provider: pending.provider, endpoint: pending.endpoint })
-            .then(() => { setConsentPrompt(null); if (pending.pendingText) void submit(pending.pendingText); else setNotice("Consentimiento guardado. Vuelve a hablar para continuar."); })
+            .then(() => { setConsentPrompt(null); setExpanded(false); if (pending.pendingText) void submit(pending.pendingText); else setNotice("Consentimiento guardado. Vuelve a hablar para continuar."); })
             .catch(err => { consentConsumed.current = null; setNotice(String(err)); }).finally(() => { consentPending.current = false; });
         }
         break;
-      case "discard-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token) { clipboardConsumed.current = token; setClipboardText(null); } break;
+      case "discard-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token) { clipboardConsumed.current = token; setClipboardText(null); setExpanded(false); } break;
       case "submit-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token && !busy && !confirmation) { clipboardConsumed.current = token; const text = clipboardText; setClipboardText(null); setTranscript(text); void submit(`Analiza este texto:
 
 ${text}`); } break;
@@ -896,6 +966,13 @@ ${text}`); } break;
         break;
     }
   };
+  const openSettings = () => {
+    gearMotion.current?.cancel();
+    if (confirmation || consentPrompt || anyVoiceActive || isRequesting) return;
+    setVoiceIssue("");
+    void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
+    void invoke("toggle_settings").catch(() => setInlineError("No se pudieron abrir los ajustes"));
+  };
   return (
     <div className="command-host launcher-host">
       <AnimatePresence
@@ -910,12 +987,24 @@ ${text}`); } break;
             initial="hidden"
             animate="visible"
             exit="exit"
-            aria-label="Barra de AresDive"
+            aria-label={guideVisible ? "Barra de AresDive · Puntero en destino" : "Barra de AresDive"}
             aria-description={notice || undefined}
+            onContextMenu={event => {
+              if ((event.target as Element).closest("input")) return;
+              event.preventDefault();
+              openSettings();
+            }}
             onKeyDown={(e) => {
+              if (e.key === "," && e.ctrlKey) {
+                e.preventDefault();
+                openSettings();
+              }
               if (e.key === "Escape") {
                 e.preventDefault();
-                if (confirmation) void respond(false);
+                if (gearMotion.current) gearMotion.current.cancel();
+                else if (confirmation) void respond(false);
+                else if (voice.phase !== "idle") { voice.cancel(); setPartial(""); }
+                else if (busy) void invoke("stop_task").catch(() => setInlineError("No se pudo detener"));
                 else closeRef.current();
               }
             }}
@@ -954,7 +1043,7 @@ ${text}`); } break;
               className="launcher-row"
               data-ui-state={uiState}
               data-phase={listenSession.active ? listenSession.state : voice.phase}
-              data-busy={busy}
+              data-busy={busy || localPending}
               data-session={listenSession.active ? "on" : "off"}
               onMouseDown={(event) => {
                 const target = event.target;
@@ -973,25 +1062,14 @@ ${text}`); } break;
                 }
               }}
             >
-              <span
-                className="launcher-mark"
-                title={providerStatus.label}
-                aria-hidden="true"
-              >
-                <AgentMark state={uiState} />
-                <span
-                  className="launcher-provider-dot"
-                  data-state={providerStatus.state}
-                  aria-hidden="true"
-                />
-              </span>
+              <span className="bar-grip" aria-hidden="true" />
               <div className="voice-copy">
                 {voice.phase === "recording" || isTranscribing || isRequesting || listenSession.active || confirmation || speaking || busy || localPending ? (
                   <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
                     {voice.phase === "recording"
-                      ? (partial || "Escuchando…")
+                      ? "Escuchando…"
                       : isTranscribing
-                        ? "Entendiendo…"
+                        ? "Transcribiendo…"
                         : isRequesting
                           ? "Abriendo micrófono…"
                           : listenSession.state === "capturing"
@@ -1017,10 +1095,12 @@ ${text}`); } break;
                       type="text"
                       className="launcher-text-input"
                       aria-label="Escribir orden para AresDive"
-                      placeholder="Escribe una orden…"
+                      placeholder={inlineError || "Controla tu ordenador"}
+                      spellCheck={false}
+                      autoComplete="off"
                       maxLength={4096}
                       value={typedText}
-                      onChange={(e) => setTypedText(e.target.value)}
+                      onChange={(e) => { setInlineError(""); setTypedText(e.target.value); }}
                       onKeyDown={(e) => {
                         if (e.key === "Escape" && typedText) {
                           e.stopPropagation();
@@ -1068,23 +1148,15 @@ ${text}`); } break;
                     ? listenSession.active
                       ? "Detener sesión de escucha"
                       : "Iniciar sesión de escucha continua"
+                    : isTranscribing || isRequesting ? "Cancelar voz"
                     : voice.phase === "recording"
                       ? "Terminar y enviar grabación"
-                      : "Hablar con AresDive"
-                }
-                title={
-                  isSessionMode
-                    ? listenSession.active
-                      ? "Sesión activa · Clic o Esc Esc para detener"
-                      : "Iniciar sesión de escucha continua"
-                    : "Hablar con AresDive"
+                      : voiceIssue ? "Hablar con AresDive · " + voiceIssue : "Hablar con AresDive"
                 }
                 disabled={
                   isSessionMode
                     ? isRequesting
-                    : localPending || busy ||
-                      !!confirmation ||
-                      ["requesting", "transcribing"].includes(voice.phase)
+                    : localPending || busy || !!confirmation || !!consentPrompt
                 }
                 onClick={() => toggleRef.current()}
               >
@@ -1100,21 +1172,21 @@ ${text}`); } break;
                 type="button"
                 variant="ghost"
                 size="icon"
+                ref={gearRef}
+                className="launcher-settings"
                 aria-label="Configuración"
-                title="Configuración"
-                onClick={() => {
-                  voice.cancel();
-                  void invoke("toggle_settings").catch((e) => {
-                    const msg = String(e);
-                    setActivity("Error");
-                    setNotice(msg);
-                    void invoke("show_notice", { text: msg, kind: "error", key: "settings-error" }).catch(() => undefined);
-                  });
-                }}
+                aria-keyshortcuts="Control+,"
+                disabled={!!confirmation || !!consentPrompt || anyVoiceActive || isRequesting}
+                onClick={openSettings}
               >
                 <Settings />
+                <span ref={gearCursor} className="gear-cursor" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20">
+                    <path d="M3 3L21 12L13 14L10 22Z" fill="var(--ad-cursor-color, var(--primary))" stroke="white" strokeWidth="1.8" strokeLinejoin="round" />
+                  </svg>
+                </span>
               </Button>
-              <Button type="button" variant="ghost" size="icon" className="launcher-close" aria-label="Ocultar barra" title="Ocultar barra" onClick={() => closeRef.current()}><X /></Button>
+              <Button type="button" variant="ghost" size="icon" className="launcher-close" aria-label="Ocultar barra" onClick={() => closeRef.current()}><X /></Button>
             </div>}
 
           </m.section>

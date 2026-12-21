@@ -713,3 +713,24 @@
   .launcher-row .voice-copy > strong, .launcher-row .launcher-text-send { animation: bar-fade-in 120ms ease-out; }
   @keyframes bar-fade-in { from { opacity: .45 } to { opacity: 1 } }
 }
+
+.launcher.command-card .launcher-row { padding-inline: 0 5px; }
+.launcher-row .bar-grip { flex: 0 0 10px; height: 28px; cursor: grab; }
+.launcher-row .launcher-text-input, .launcher-row .voice-copy > strong { font-size: 13px; font-weight: 400; }
+.launcher-row > button.voice-mic[aria-pressed="false"] {
+  background: transparent; border-color: transparent; color: var(--foreground); box-shadow: none;
+}
+.launcher-row > button.voice-mic[aria-pressed="false"]::after { display: none; }
+.launcher-row > button.voice-mic[aria-pressed="false"]:hover { background: var(--secondary); }
+.launcher-row > button.voice-mic > svg { width: 16px; height: 16px; }
+@media (forced-colors: none) {
+  .dark .launcher.command-card:not(.launcher-bubble) { background: #242426; }
+}
+
+.launcher-row > button.launcher-settings { position: relative; overflow: visible; }
+.launcher-settings .gear-cursor {
+  position: absolute; left: calc(50% - 3px); top: calc(50% - 3px);
+  opacity: 0; pointer-events: none; z-index: 1; transform-origin: 3px 3px;
+  filter: drop-shadow(0 1px 2px #0009);
+}
+.launcher-settings .gear-cursor svg { width: 20px; height: 20px; }

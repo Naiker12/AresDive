@@ -294,32 +294,12 @@ fn voice_configuration_with_key(
 #[tauri::command]
 pub fn voice_ready(app: tauri::AppHandle) -> Result<(), String> {
     let p = crate::settings::load_preferences(app.clone())?;
-    let result = if p.voice_provider == crate::whisper::LOCAL {
+    // The bar owns the single actionable notice for both voice modes.
+    if p.voice_provider == crate::whisper::LOCAL {
         crate::whisper::ready(&app, &p.voice_model)
     } else {
         voice_configuration(&p).map(|_| ())
-    };
-    if let Err(ref err) = result {
-        if let Some(msg) = err
-            .strip_prefix("NO_API_KEY:")
-            .or_else(|| err.strip_prefix("NO_PROVIDER:"))
-            .or_else(|| err.strip_prefix("NO_MODEL:"))
-        {
-            let text: String = msg.trim().chars().take(60).collect();
-            let _ = crate::notice::push_notice(
-                &app,
-                crate::notice::Notice {
-                    text,
-                    action: Some("open-settings:voice".into()),
-                    secondary_action: None,
-                    kind: "warning".into(),
-                    key: Some("voice-config".into()),
-                    duration_ms: crate::notice::default_duration_ms("warning", true),
-                },
-            );
-        }
     }
-    result
 }
 
 static SESSION_RATE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>> =

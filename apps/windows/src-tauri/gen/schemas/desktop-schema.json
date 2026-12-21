@@ -453,12 +453,6 @@
           "markdownDescription": "Enables the quit_app command without any pre-configured scope."
         },
         {
-          "description": "Enables the report_mic_level command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-report-mic-level",
-          "markdownDescription": "Enables the report_mic_level command without any pre-configured scope."
-        },
-        {
           "description": "Enables the report_phase command without any pre-configured scope.",
           "type": "string",
           "const": "allow-report-phase",
@@ -907,12 +901,6 @@
           "type": "string",
           "const": "deny-quit-app",
           "markdownDescription": "Denies the quit_app command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the report_mic_level command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-report-mic-level",
-          "markdownDescription": "Denies the report_mic_level command without any pre-configured scope."
         },
         {
           "description": "Denies the report_phase command without any pre-configured scope.",

@@ -38,3 +38,20 @@ def test_anti_homoglyph_and_invisible_char_risk_detection():
     # Safe accented past tense "pagó" is not treated as "pago"
     assert is_high_risk_text("él ya pagó ayer") is False
     assert is_high_risk_text("abrir bloc de notas") is False
+
+
+def test_stream_guard_preserves_intentional_repeated_commands():
+    guard = StreamGuard()
+    out1 = guard.feed(Delta("scroll DOWN 3\n", offset=0, attempt=0))
+    out2 = guard.feed(Delta("scroll DOWN 3\n", offset=14, attempt=0))
+    assert out1 == "scroll DOWN 3\n"
+    assert out2 == "scroll DOWN 3\n"
+    assert guard.repeats == 0
+    assert guard.diverged is None
+
+    # Plain str chunks (without Delta offsets) also preserve intentional repeats
+    plain = StreamGuard()
+    assert plain.feed("scroll DOWN 3\n") == "scroll DOWN 3\n"
+    assert plain.feed("scroll DOWN 3\n") == "scroll DOWN 3\n"
+    assert plain.diverged is None
+

@@ -60,7 +60,6 @@ export function useVoice({
     meter.current?.querySelectorAll<HTMLElement>("i").forEach((bar) => {
       bar.style.transform = "";
     });
-    void invoke("report_mic_level", { level: 0 }).catch(() => undefined);
     if (s.ducked) {
       s.ducked = false;
       void invoke("set_audio_ducking", { active: false }).catch(() => undefined);
@@ -157,7 +156,6 @@ export function useVoice({
       let partialPending = false;
       let lastPartialAt = performance.now();
       let lastFrameAt = performance.now();
-      let lastLevelEmitAt = 0;
       let speechFrames = 0;
       let lastSpeech = 0;
       recorder.ondataavailable = (e) => {
@@ -243,13 +241,6 @@ export function useVoice({
           });
         }
 
-        // Emit mic-level at ~30 Hz for the overlay orb.
-        if (now - lastLevelEmitAt >= 33) {
-          lastLevelEmitAt = now;
-          const level = Math.min(1, rms / Math.max(gate * 4, 0.05));
-          void invoke("report_mic_level", { level }).catch(() => undefined);
-        }
-
         s.frame = requestAnimationFrame(frame);
       };
       recorder.onstop = async () => {
@@ -273,7 +264,8 @@ export function useVoice({
           const text = await invokeTranscribeRaw(buffer, profile);
           if (id !== generation.current) return;
           update("idle");
-          callbacks.current.onText(text);
+          if (text.trim()) callbacks.current.onText(text.trim());
+          else callbacks.current.onError("No detecté voz.");
         } catch (error) {
           if (id === generation.current) {
             update("idle");
@@ -289,6 +281,11 @@ export function useVoice({
           callbacks.current.onError("No se pudo grabar el micrófono.");
         }
       };
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        if (id !== generation.current || recorder.state === "inactive") return;
+        cancel();
+        callbacks.current.onError("Micrófono desconectado.");
+      }, { once: true });
       recorder.start(250);
       if (profile.ducking) {
         s.ducked = true;
@@ -317,8 +314,22 @@ export function useVoice({
     }
   }
 
+  useEffect(() => {
+    if (phase !== "requesting" && phase !== "transcribing") return;
+    const id = generation.current;
+    const timer = window.setTimeout(() => {
+      if (id !== generation.current || phaseRef.current !== phase) return;
+      cancel();
+      callbacks.current.onError("La voz tardó demasiado.");
+    }, phase === "requesting" ? 12000 : 30000);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
   function toggle() {
-    if (phaseRef.current === "recording") session.current?.recorder.stop();
+    if (phaseRef.current === "recording") {
+      const recorder = session.current?.recorder;
+      if (recorder?.state === "recording") recorder.stop();
+    }
     else if (phaseRef.current === "idle") void start();
   }
 

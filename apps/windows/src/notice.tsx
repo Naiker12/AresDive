@@ -40,26 +40,30 @@ export function Notice() {
   const hovering = useRef(false);
   const timer = useRef<number | undefined>(undefined);
 
-  const dismiss = (id = "close") => {
+  const dismiss = (id = "close", expected = notice) => {
+    if (!expected) return;
     window.clearTimeout(timer.current);
-    hovering.current = false;
-    setNotice(null);
-    void invoke("notice_action", { id });
+    // Rust validates the displayed notice and emits the next state, including clear.
+    void invoke("notice_action", { id, expected }).catch(() => {
+      if (expected.duration_ms > 0) arm(expected);
+    });
   };
 
   const arm = (payload: NoticePayload | null) => {
     window.clearTimeout(timer.current);
     if (hovering.current || !payload || payload.duration_ms <= 0) return;
-    timer.current = window.setTimeout(() => dismiss(), payload.duration_ms);
+    timer.current = window.setTimeout(() => dismiss("close", payload), payload.duration_ms);
   };
 
   useEffect(() => {
     let active = true;
+    let receivedEvent = false;
     let unShow: (() => void) | undefined;
     let unClear: (() => void) | undefined;
 
     void listen<NoticePayload>("notice:show", ({ payload }) => {
       if (!active) return;
+      receivedEvent = true;
       setNotice(payload);
       arm(payload);
     }).then((dispose) => {
@@ -69,7 +73,7 @@ export function Notice() {
       }
       unShow = dispose;
       void invoke<NoticePayload | null>("notice_ready").then((value) => {
-        if (active && value) {
+        if (active && !receivedEvent && value) {
           setNotice(value);
           arm(value);
         }
@@ -79,6 +83,7 @@ export function Notice() {
     void listen("notice:clear", () => {
       if (!active) return;
       window.clearTimeout(timer.current);
+      receivedEvent = true;
       hovering.current = false;
       setNotice(null);
     }).then((dispose) => {
@@ -118,35 +123,31 @@ export function Notice() {
         }
       }}
     >
-      {notice.kind === "live" ? (
-        <span className="notice-wave" aria-hidden="true">
-          <i /><i /><i />
+      <span className="notice-lead">
+        <span className="notice-icon" aria-hidden="true">
+          {notice.kind === "live" ? (
+            <span className="notice-wave"><i /><i /><i /></span>
+          ) : notice.action === "retry-voice" ? (
+            <MicOff size={13} />
+          ) : notice.kind === "error" ? (
+            <AlertCircle size={13} />
+          ) : notice.kind === "warning" ? (
+            <AlertTriangle size={13} />
+          ) : notice.kind === "success" ? (
+            <CheckCircle2 size={13} />
+          ) : (
+            <Info size={13} />
+          )}
         </span>
-      ) : (
-        <span className="notice-lead">
-          <span className="notice-icon" aria-hidden="true">
-            {notice.action === "retry-voice" ? (
-              <MicOff size={13} />
-            ) : notice.kind === "error" ? (
-              <AlertCircle size={13} />
-            ) : notice.kind === "warning" ? (
-              <AlertTriangle size={13} />
-            ) : notice.kind === "success" ? (
-              <CheckCircle2 size={13} />
-            ) : (
-              <Info size={13} />
-            )}
-          </span>
-          <button
-            type="button"
-            className="notice-close"
-            aria-label={t("notice_close")}
-            onClick={() => dismiss()}
-          >
-            <X size={13} />
-          </button>
-        </span>
-      )}
+        <button
+          type="button"
+          className="notice-close"
+          aria-label={t("notice_close")}
+          onClick={() => dismiss()}
+        >
+          <X size={13} />
+        </button>
+      </span>
       <span className="notice-text" title={notice.text}>
         {notice.text}
       </span>

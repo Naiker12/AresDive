@@ -7,6 +7,7 @@ mod binding;
 mod brain_ipc;
 mod capture;
 mod desktop;
+mod desktop_control;
 mod dock;
 mod dictate;
 mod executor;
@@ -130,9 +131,6 @@ fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, detail: Option
     if let Some(state) = ui_state::from_phase(phase, PAUSED.load(Ordering::SeqCst)) {
         let _ = app.emit("ui:event", json!({ "state": state, "phase": phase, "detail": detail, "ts": payload["ts"] }));
     }
-    // The command bar and its anchored notice own progress. Keep the legacy
-    // status window hidden, independent of the visual annotation layer.
-
 }
 
 fn phase_for_event(event: &Value) -> Option<(&'static str, Option<String>)> {
@@ -173,7 +171,8 @@ fn notify<R: Runtime>(app: &tauri::AppHandle<R>, event: Value) {
     if let Ok(prefs) = settings::load_preferences(app.clone()) {
         let done = kind == "state" && event["state"] == "done";
         let failed = kind == "client_error" || kind == "error";
-        if prefs.notifications && ((done && prefs.notify_completion) || failed) {
+        let bar_visible = app.get_webview_window("command-bar").is_some_and(|bar| bar.is_visible().unwrap_or(false));
+        if !bar_visible && prefs.notifications && ((done && prefs.notify_completion) || failed) {
             notifications::show(
                 app,
                 if done {
@@ -222,16 +221,6 @@ fn clear_annotations(app: tauri::AppHandle) {
     annotations::emit_clear(&app);
 }
 
-#[tauri::command]
-fn report_mic_level(app: tauri::AppHandle, level: f32) {
-    let clamped = if level.is_finite() {
-        level.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let _ = app.emit("mic-level", clamped);
-}
-
 fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -270,23 +259,59 @@ fn target_rect(
     Some((rect, kind, label))
 }
 
+// Sample only during approved Drive clicks. The input worker still owns all
+// movement, cancellation and foreground checks. No position is persisted.
+struct ClickTrace(std::sync::mpsc::Sender<()>);
+impl Drop for ClickTrace {
+    fn drop(&mut self) { let _ = self.0.send(()); }
+}
+
+fn trace_drive_click<R: Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Option<ClickTrace> {
+    let layer = app.get_webview_window("pointer-layer")?;
+    let id = id.to_owned();
+    let (stop, stopped) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("drive-trace".into()).spawn(move || {
+        let mut last = None;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            let Ok(pos) = layer.cursor_position() else { break; };
+            if last != Some(pos) {
+                last = Some(pos);
+                let _ = layer.emit("drive-motion", json!({"id": id, "x": pos.x, "y": pos.y}));
+            }
+            if !matches!(stopped.recv_timeout(Duration::from_millis(16)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)) { break; }
+        }
+    }).ok()?;
+    Some(ClickTrace(stop))
+}
+
 fn emit_agent_target<R: Runtime>(
     app: &tauri::AppHandle<R>, cmd_id: &str, phase: &str, line: &str,
     rects: Option<&std::collections::HashMap<u32, (observe::ElementRect, Option<String>)>>,
     hwnd: Option<isize>,
-) {
-    if !settings::load_preferences(app.clone()).map(|p| p.visual_effects).unwrap_or(true) { return; }
-    let Some((rect, kind, label)) = target_rect(line, rects, hwnd) else { return; };
+) -> Option<Value> {
+    if !settings::load_preferences(app.clone()).map(|p| p.visual_effects).unwrap_or(true) { return None; }
+    let Some((rect, kind, label)) = target_rect(line, rects, hwnd) else { return None; };
     let (origin_x, origin_y, _, _) = virtual_screen_bounds();
     let scale = app
         .get_webview_window("pointer-layer")
         .and_then(|w| w.scale_factor().ok())
         .unwrap_or(1.0);
+    let start = app.get_webview_window("command-bar").and_then(|bar| {
+        if !bar.is_visible().ok()? { return None; }
+        let pos = bar.outer_position().ok()?;
+        let size = bar.outer_size().ok()?;
+        Some(json!({"x": (pos.x + size.width as i32 / 2 - origin_x) as f64 / scale,
+                    "y": (pos.y + size.height as i32 / 2 - origin_y) as f64 / scale}))
+    });
     let payload = json!({
+        "start": start,
         "type": "agent-target",
         "cmd_id": cmd_id,
         "phase": phase,
         "kind": kind,
+        "click": extract_click_point(line).is_some(),
         "monitor": 0,
         "origin_x": origin_x,
         "origin_y": origin_y,
@@ -304,15 +329,16 @@ fn emit_agent_target<R: Runtime>(
         }
     }
     let _ = app.emit("agent-target", &payload);
+    Some(payload)
 }
 
 fn extract_element_index(line: &str) -> Option<u32> {
-    for part in line.split_whitespace().skip(1) {
-        if let Some(digits) = part.strip_prefix('#') {
-            return digits.parse::<u32>().ok();
-        }
+    // A reference inside quoted text is not a target.
+    let mut parts = line.split_whitespace();
+    match parts.next()? {
+        "press" | "type" | "point" => parts.next()?.strip_prefix('#')?.parse().ok(),
+        _ => None,
     }
-    None
 }
 
 fn extract_click_point(line: &str) -> Option<(i32, i32)> {
@@ -533,6 +559,7 @@ fn start_task(
     if real_mode && (!observe_window.unwrap_or(false) || !stop_hook::available()) {
         return Err("El modo real requiere una ventana y parada global disponible.".into());
     }
+    let desktop = real_mode.then(|| desktop_control::reserve(&app)).transpose()?;
     let profile = settings::load_preferences(app.clone())?;
     privacy::ensure_consent(&app, &profile.provider, &profile.endpoint)?;
     let (endpoint, token) = app.state::<brain_ipc::BrainProcess>().endpoint_and_token("ws")?;
@@ -552,6 +579,7 @@ fn start_task(
     *slot = Some(tx);
     drop(slot);
     std::thread::spawn(move || {
+        let _desktop = desktop;
         let observation = if observe_window.unwrap_or(false) {
             let external_fg = || {
                 let candidate = unsafe {
@@ -593,9 +621,14 @@ fn start_task(
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-                picked.unwrap_or_else(|| unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
-                })
+                let Some(selected) = picked else {
+                    notify(&app, json!({"type":"client_error", "message":"No se seleccionó una ventana externa. Activa la aplicación y reintenta."}));
+                    if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                        *slot = None;
+                    }
+                    return;
+                };
+                selected
             };
             if let Err(reason) = settings::verify_excluded(&app, hwnd) {
                 notify(&app, json!({"type":"client_error","message":reason}));
@@ -896,6 +929,7 @@ fn run_session<R: Runtime>(
                             None
                         };
                         if !valid {
+                            let _ = app.emit("agent-preview-cancelled", &request_id);
                             approval_deadline = None;
                         }
                         send(&mut socket, &reply)?;
@@ -995,17 +1029,26 @@ fn run_session<R: Runtime>(
                 let id = value["id"].as_str().ok_or("Comando sin identificador")?;
                 let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                 let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
-                emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd);
+                // Preserve the pre-action bounds even if the click closes its window.
+                let mut visual = if real_mode && !is_informational(line) {
+                    emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd)
+                } else { None };
                 if is_informational(line) {
                     annotations::emit_from_command(app, id, line, target_rects);
                 }
                 let started = Instant::now();
                 if real_mode && !is_informational(line) {
-                    emit_agent_target(app, id, "acting", line, target_rects, target_hwnd);
+                    if let Some(event) = &mut visual {
+                        event["phase"] = json!("acting");
+                        let _ = app.emit("agent-target", &*event);
+                    }
                     notify(app, json!({"type":"action-start", "line":line}));
                 }
                 let execution = if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
+                    let _trace = if drive_mode && visual.as_ref().is_some_and(|v| v["click"] == true) {
+                        trace_drive_click(app, id)
+                    } else { None };
                     binding::execute_approved(
                         binding,
                         &value,
@@ -1022,14 +1065,10 @@ fn run_session<R: Runtime>(
                     approval.take();
                     Ok(())
                 };
-                emit_agent_target(
-                    app,
-                    id,
-                    if execution.is_ok() { "done" } else { "rejected" },
-                    line,
-                    target_rects,
-                    target_hwnd,
-                );
+                if let Some(event) = &mut visual {
+                    event["phase"] = json!(if execution.is_ok() { "done" } else { "rejected" });
+                    let _ = app.emit("agent-target", &*event);
+                }
                 let mut result = envelope("command_result");
                 result["cmd_id"] = json!(id);
                 result["ok"] = json!(execution.is_ok());
@@ -1136,7 +1175,7 @@ fn run_session<R: Runtime>(
                 if let Some(action_line) = value["action"].as_str() {
                     let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
-                    emit_agent_target(app, &req_id, "confirming", action_line, target_rects, target_hwnd);
+                    let _ = emit_agent_target(app, &req_id, "confirming", action_line, target_rects, target_hwnd);
                 }
                 // If user explicitly opted in to approve safe actions for the remainder of this
                 // exact (task, app, window), consume the confirmation immediately.
@@ -1322,6 +1361,9 @@ fn stop_shortcut_available() -> bool {
 
 #[tauri::command]
 fn hide_command_bar(app: tauri::AppHandle) -> Result<(), String> {
+    for label in ["notice", "actions"] {
+        if let Some(aux) = app.get_webview_window(label) { let _ = aux.hide(); }
+    }
     app.get_webview_window("command-bar")
         .ok_or_else(|| "No se encontró la barra de comandos.".to_string())?
         .hide()
@@ -1419,7 +1461,7 @@ fn command_bar_ready(app: tauri::AppHandle) -> Result<(), String> {
 
 fn command_bar_size(preferred: u32, listening: bool, bubble: bool) -> (u32, u32) {
     if bubble { (64, 56) }
-    else if listening { (preferred.clamp(280, 560), 48) }
+    else if listening { (preferred.clamp(280, 560), 46) }
     else { (250, 46) }
 }
 
@@ -1434,7 +1476,17 @@ fn resize_command_bar(
         .bar_width;
     let (width, height) = command_bar_size(preferred, listening, bubble);
     let window = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
-    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+    // Keep the horizontal centre stable while the input expands or collapses.
+    let old = window.outer_size().map_err(|e| e.to_string())?;
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let next: tauri::PhysicalSize<u32> = tauri::LogicalSize::new(width, height).to_physical(scale);
+    if old != next {
+        window.set_size(next).map_err(|e| e.to_string())?;
+        if window.is_visible().unwrap_or(false) {
+            dock::remember_bar_position(pos.x + (old.width as i32 - next.width as i32) / 2, pos.y);
+        }
+    }
     BAR_BUBBLE.store(bubble, Ordering::SeqCst);
     dock::position_bar(&window, false)?;
     align_notice(&app);
@@ -1828,7 +1880,6 @@ fn main() {
             toggle_pause,
             clear_annotations,
             report_phase,
-            report_mic_level,
             start_task,
             stop_task,
             confirm_action,
@@ -1869,6 +1920,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_target_ignores_references_in_user_text() {
+        assert_eq!(extract_element_index("type #31 \"hola\""), Some(31));
+        assert_eq!(extract_element_index("type \"orden #42 de hoy\""), None);
+        assert_eq!(extract_element_index("say \"pulsa #3 ahora\""), None);
+        assert_eq!(extract_click_point("click -120 50 right"), Some((-120, 50)));
+        assert_eq!(extract_click_point("press #1"), None);
+    }
 
     #[test]
     fn command_bar_height_stays_compact_for_every_state() {

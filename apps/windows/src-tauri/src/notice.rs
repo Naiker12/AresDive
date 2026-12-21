@@ -22,7 +22,17 @@ const MAX_PENDING: usize = 8;
 
 impl NoticeQueue {
     fn push(&mut self, notice: Notice) -> Notice {
-        // Progress and its verdict share one slot. Do not replay stale task states.
+        // Only one transient command is relevant. Never cover an exit decision.
+        let transient = |n: &Notice| matches!(n.key.as_deref(),
+            Some("task" | "voice-error" | "session-state" | "live-voice" | "task-paused"));
+        if transient(&notice) {
+            self.pending.retain(|n| !transient(n));
+            if self.current.as_ref().is_some_and(|n| transient(n) ||
+                (n.action.is_none() && matches!(n.kind.as_str(), "success" | "info"))) {
+                self.current = Some(notice.clone());
+                return notice;
+            }
+        }
         if let Some(ref key) = notice.key {
             if self.current.as_ref().and_then(|n| n.key.as_deref()) == Some(key.as_str()) {
                 self.current = Some(notice.clone());
@@ -118,10 +128,18 @@ pub fn default_duration_ms(kind: &str, has_action: bool) -> u32 {
     }
 }
 
+fn compact_text(raw: &str, limit: usize) -> String {
+    let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= limit { return one_line; }
+    let prefix: String = one_line.chars().take(limit.saturating_sub(1)).collect();
+    let text = prefix.rsplit_once(' ').map_or(prefix.as_str(), |(words, _)| words);
+    format!("{}…", text.trim_end_matches([',', '.', ':']))
+}
+
 pub fn notice_width(notice: &Notice) -> u32 {
     let chars = notice.text.chars().count() as u32;
-    let text_px = chars * 6 + 64;
-    let primary_px = if notice.action.is_some() { 96 } else { 0 };
+    let text_px = chars * 6 + 46;
+    let primary_px = if notice.action.is_some() { 86 } else { 0 };
     let secondary_px = if notice.secondary_action.is_some() {
         92
     } else {
@@ -133,7 +151,7 @@ pub fn notice_width(notice: &Notice) -> u32 {
 fn present_notice(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     let window = app.get_webview_window("notice").ok_or("Aviso no disponible")?;
     let width = notice_width(notice);
-    let _ = window.set_size(tauri::LogicalSize::new(width, 36));
+    window.set_size(tauri::LogicalSize::new(width, 32)).map_err(|e| e.to_string())?;
     crate::dock::position_auxiliary(app, &window)?;
     crate::settings::emit_appearance(app);
     window
@@ -180,7 +198,7 @@ pub fn show_notice(
     if !valid_kind(&kind) {
         return Err("Tipo de aviso inválido".into());
     }
-    let text: String = text.chars().take(60).collect();
+    let text = compact_text(&text, if action.is_some() { 36 } else { 50 });
     let key = key.filter(|k| !k.is_empty()).map(|k| k.chars().take(48).collect::<String>());
     let duration_ms = if key.as_deref() == Some("voice-error") { 0 } else {
         default_duration_ms(&kind, action.is_some() || secondary_action.is_some())
@@ -233,8 +251,11 @@ pub fn notice_action(
     app: tauri::AppHandle,
     state: tauri::State<'_, NoticeState>,
     id: String,
+    expected: Notice,
 ) -> Result<(), String> {
     let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+    // A stale timer or click cannot dismiss a newer verdict.
+    if guard.current.as_ref() != Some(&expected) { return Ok(()); }
     if id != "close" {
         let allowed = guard.current.as_ref().is_some_and(|n| {
             (n.action.as_deref() == Some(id.as_str())
@@ -347,6 +368,17 @@ mod tests {
         q.push(sample("Buscando", "live", Some("task"), None));
         assert_eq!(q.push(sample("Listo", "success", Some("task"), None)).text, "Listo");
         assert!(q.dismiss_current().is_none());
+    }
+
+    #[test]
+    fn voice_error_is_immediate_and_retry_does_not_resurface_old_tasks() {
+        let mut q = NoticeQueue::default();
+        q.push(sample("Listo", "success", Some("task"), None));
+        let err = q.push(sample("Sin audio", "error", Some("voice-error"), Some("retry-voice")));
+        assert_eq!(err.action.as_deref(), Some("retry-voice"));
+        assert!(q.dismiss_current().is_none());
+        assert_eq!(compact_text("  No hay   sonido disponible", 17), "No hay sonido…");
+        assert_eq!(compact_text("áéíóú", 4), "áéí…");
     }
 
     #[test]

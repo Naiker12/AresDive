@@ -488,9 +488,9 @@ pub fn show_settings(app: tauri::AppHandle, tab: Option<String>) -> Result<(), S
         let mut y = top;
         let mut pointer = 0.0;
         if let Some((position, size)) = anchor {
-            // The gear is followed by the hide button; measure from the right edge
-            // so the pointer remains aligned for all configured bar widths and DPI.
-            let gear_x = i64::from(position.x) + i64::from(size.width) - px(63.0);
+            // The close control floats outside the row. The gear center is 26 DIP
+            // from the right edge including transparent padding and border.
+            let gear_x = i64::from(position.x) + i64::from(size.width) - px(26.0);
             x = (gear_x - px(36.0)).clamp(left, (right - i64::from(width)).max(left));
             let below = i64::from(position.y) + i64::from(size.height);
             let room_below = (bottom - below).max(0);

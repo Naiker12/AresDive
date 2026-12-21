@@ -132,7 +132,6 @@ export function useListenSession({
     meter.current?.querySelectorAll<HTMLElement>("i").forEach((bar) => {
       bar.style.transform = "";
     });
-    void invoke("report_mic_level", { level: 0 }).catch(() => undefined);
     if (h.ducked) {
       h.ducked = false;
       void invoke("set_audio_ducking", { active: false }).catch(() => undefined);
@@ -362,7 +361,6 @@ export function useListenSession({
         "(prefers-reduced-motion: reduce)",
       ).matches;
       let lastFrameAt = performance.now();
-      let lastLevelEmitAt = 0;
 
       const animate = () => {
         if (h.stopped || id !== generation.current) return;
@@ -392,15 +390,6 @@ export function useListenSession({
             const scale = Math.max(0.12, Math.min(1, 0.14 + val * 0.95));
             bar.style.transform = `scaleY(${scale.toFixed(3)})`;
           });
-        }
-
-        if (now - lastLevelEmitAt >= 33) {
-          lastLevelEmitAt = now;
-          const gate = sensitivityToGate(profileRef.current.sensitivity);
-          const lvl = speakingRef.current
-            ? 0
-            : Math.min(1, h.segmenter.currentRms / Math.max(gate * 4, 0.05));
-          void invoke("report_mic_level", { level: lvl }).catch(() => undefined);
         }
 
         h.frameRaf = requestAnimationFrame(animate);

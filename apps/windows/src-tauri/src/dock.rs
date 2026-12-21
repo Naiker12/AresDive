@@ -203,7 +203,7 @@ pub fn position_bar<R: Runtime>(window: &WebviewWindow<R>, use_cursor: bool) -> 
                     size.width,
                     size.height,
                     top,
-                    (6.0 * monitor.scale_factor()).round() as i32,
+                    (11.0 * monitor.scale_factor()).round() as i32,
                 )
             },
             |position| clamp_bar_position(rect, position, (size.width, size.height)),

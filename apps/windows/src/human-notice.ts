@@ -22,3 +22,18 @@ export function noticeFor(code: string, message: string): HumanNotice {
   if (known) return { ...known };
   return { short: "No pude completar la tarea", full: message.trim() || "La tarea terminó con un error.", nextStep: "Revisa la actividad e inténtalo de nuevo." };
 }
+
+/** Keep technical errors, URLs and provider payloads out of the floating pill. */
+export function voiceSummary(message: string): string {
+  if (/no detecté voz|sin voz|silencio|audio vacío/i.test(message)) return "No se oyó tu voz";
+  if (/permite el micrófono|permiso|denegad|NotAllowedError/i.test(message)) return "Sin permiso de micrófono";
+  if (/ocupado|NotReadableError/i.test(message)) return "Micrófono ocupado";
+  if (/no se encontró un micrófono|NotFoundError|OverconstrainedError/i.test(message)) return "Sin micrófono conectado";
+  if (/desconect/i.test(message)) return "Micrófono desconectado";
+  if (/demasiado grande/i.test(message)) return "Prueba una frase más corta";
+  if (/tiempo|tardó|timeout|timed out/i.test(message)) return "La voz tardó demasiado";
+  if (/cuota|429|rate.limit/i.test(message)) return "Límite de voz alcanzado";
+  if (/\bred\b|network|conexión|offline/i.test(message)) return "Sin conexión de voz";
+  if (/transcri/i.test(message)) return "No pude transcribir el audio";
+  return "No se pudo iniciar la voz";
+}

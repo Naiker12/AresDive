@@ -448,7 +448,7 @@ Implementación:
 Lista de datos que deben actualizarse sin recargar ni guardar:
 
 - Tema, acento, densidad, estilo del cursor (§4.8 y §4.9).
-- Transcripción parcial y nivel del micrófono (ya existen `mic-level` y `partial`; mover el texto a `notice` tipo `live` si se quiere el estilo Skydive).
+- La barra calcula la onda localmente. La transcripción parcial se presenta en el aviso de tipo `live`.
 - Pasos, tiempo transcurrido y cuenta regresiva (hoy dos temporizadores de 200 ms en `command-bar.tsx`; en `actions` usar un solo `requestAnimationFrame` o intervalo compartido).
 - Estado del proveedor, latencia y respaldo activo (`provider-status`).
 - Historial de tokens/s y latencia: hoy se guarda en `localStorage` (`aresdive.inferenceHistory`, `aresdive.apiLatencyHistory`) desde la barra; mover a un evento `task-metrics` para que `performance.tsx` lo reciba en vivo aunque la barra esté cerrada.

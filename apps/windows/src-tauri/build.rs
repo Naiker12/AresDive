@@ -48,7 +48,6 @@ fn main() {
                 "preview_appearance",
                 "quit_app",
                 "process_sample",
-                "report_mic_level",
                 "report_phase",
                 "resize_command_bar",
                 "resize_settings",

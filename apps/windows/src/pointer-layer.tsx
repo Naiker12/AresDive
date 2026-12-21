@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { rippleEnabled, trailLength } from "./pointer-options";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { advanceAxis, cssTarget, driveSample, pointerTransition, rippleEnabled, trailLength, type PointerStep } from "./pointer-options";
 
 type AnnotationItem =
   | { kind: "arrow"; id: string; x1: number; y1: number; x2: number; y2: number; origin_x?: number; origin_y?: number; scale: number }
@@ -14,10 +14,9 @@ type AnnotationEvent = AnnotationItem | { kind: "clear" };
 const ANNOTATION_TTL_MS = 20_000;
 const MAX_ANNOTATIONS = 16;
 
-type AgentTargetEvent = {
+type AgentTargetEvent = PointerStep & {
   type: "agent-target";
-  cmd_id: string;
-  phase: "proposed" | "confirming" | "approved" | "acting" | "done" | "rejected";
+  start?: Vec2 | null;
   kind: "element" | "point";
   monitor: number;
   origin_x?: number;
@@ -35,7 +34,7 @@ const RIPPLE_MS = 480;
  * Transparent, click-through multi-monitor overlay showing:
  * - Translucent guide cursor arrow with critically damped spring & circular trail
  * - Breathing target ring around the proposed control/point
- * - Double concentric click-wave ripple on `acting` (guaranteed to play to completion)
+ * - Click waves only after a successful Drive click
  */
 export function PointerLayer() {
   const cursorRef = useRef<HTMLDivElement>(null);
@@ -91,6 +90,13 @@ export function PointerLayer() {
     let trail: Vec2[] = [];
     let lastTime = 0;
     let hideTimer = 0;
+    let current: AgentTargetEvent | null = null;
+    let guiding = false;
+    let localGuide = false;
+    const announceGuide = (visible: boolean) => {
+      void emitTo("command-bar", "guide-visible", visible).catch(() => undefined);
+    };
+    let usingSystemCursor = false;
     let rippleEndAt = 0;
     let lastRect: { x: number; y: number; w: number; h: number } | null = null;
     let lastLabel: string | null = null;
@@ -127,7 +133,7 @@ export function PointerLayer() {
 
       if (cursorRef.current) {
         cursorRef.current.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`;
-        cursorRef.current.style.opacity = visible ? "1" : "0";
+        cursorRef.current.style.opacity = visible && !usingSystemCursor ? "1" : "0";
         cursorRef.current.dataset.phase = phase;
       }
       const trailSetting = document.documentElement.dataset.cursorTrail;
@@ -148,7 +154,8 @@ export function PointerLayer() {
         ringRef.current.style.transform = `translate3d(${rect.x.toFixed(1)}px, ${rect.y.toFixed(1)}px, 0)`;
         ringRef.current.style.width = `${Math.max(20, rect.w).toFixed(1)}px`;
         ringRef.current.style.height = `${Math.max(20, rect.h).toFixed(1)}px`;
-        ringRef.current.style.opacity = visible ? "1" : "0";
+        ringRef.current.style.opacity = visible && (!guiding || localGuide) ? "1" : "0";
+        ringRef.current.style.borderRadius = localGuide ? "50%" : "";
         ringRef.current.dataset.phase = rippleLive && phase === "done" ? "acting" : phase;
       }
       if (labelRef.current) {
@@ -161,15 +168,10 @@ export function PointerLayer() {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      const omega = 18;
-      const dx = pos.x - target.x;
-      const dy = pos.y - target.y;
-      const ax = -omega * omega * dx - 2 * omega * vel.x;
-      const ay = -omega * omega * dy - 2 * omega * vel.y;
-      vel.x += ax * dt;
-      vel.y += ay * dt;
-      pos.x += vel.x * dt;
-      pos.y += vel.y * dt;
+      const x = advanceAxis(pos.x, vel.x, target.x, dt);
+      const y = advanceAxis(pos.y, vel.y, target.y, dt);
+      pos = { x: x.value, y: y.value };
+      vel = { x: x.speed, y: y.speed };
 
       trail.push({ x: pos.x, y: pos.y });
       if (trail.length > TRAIL_LEN) trail.shift();
@@ -181,7 +183,9 @@ export function PointerLayer() {
       if (dist < 0.5 && speed < 1.0) {
         pos = { ...target };
         vel = { x: 0, y: 0 };
+        trail = [];
         applyVisuals(lastRect, lastLabel);
+        if (localGuide) announceGuide(true);
         active = false;
         rafId = 0;
         return;
@@ -196,78 +200,135 @@ export function PointerLayer() {
       rafId = requestAnimationFrame(step);
     };
 
-    let dispose: (() => void) | undefined;
-    let disposePhase: (() => void) | undefined;
-    let mounted = true;
-    void listen<{ phase: string }>("agent-phase", ({ payload }) => {
-      if (phase === "confirming" && ["error", "stopped", "idle", "done"].includes(payload.phase)) {
-        phase = "rejected";
-        rippleEndAt = 0;
-        applyVisuals(lastRect, lastLabel);
-      }
-    }).then(fn => { if (mounted) disposePhase = fn; else fn(); });
-    void listen<AgentTargetEvent>("agent-target", ({ payload }) => {
-      clearTimeout(hideTimer);
-      const scale = payload.scale > 0 ? payload.scale : window.devicePixelRatio || 1;
-      const ox = payload.origin_x ?? 0;
-      const oy = payload.origin_y ?? 0;
-      const cssRect = {
-        x: (payload.rect.x - ox) / scale,
-        y: (payload.rect.y - oy) / scale,
-        w: payload.rect.w / scale,
-        h: payload.rect.h / scale,
-      };
-      const center = { x: cssRect.x + cssRect.w / 2, y: cssRect.y + cssRect.h / 2 };
-      lastRect = cssRect;
-      lastLabel = payload.label ?? null;
-      phase = payload.phase;
+    const stopMotion = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      active = false;
+      trail = [];
+      vel = { x: 0, y: 0 };
+    };
 
-      if (phase === "acting") {
+    const reset = () => {
+      window.clearTimeout(hideTimer);
+      stopMotion();
+      current = null;
+      if (localGuide) announceGuide(false);
+      localGuide = false;
+      guiding = false;
+      usingSystemCursor = false;
+      phase = "rejected";
+      rippleEndAt = 0;
+      for (const el of [rippleOuterRef.current, rippleInnerRef.current]) {
+        el?.classList.remove("ad-ripple-outer", "ad-ripple-inner", "ad-ripple-flash");
+      }
+      cursorRef.current?.classList.remove("ad-cursor-press");
+      applyVisuals(lastRect, lastLabel);
+    };
+
+    const moveTo = (center: Vec2) => {
+      target = center;
+      if (motionPreference.matches || usingSystemCursor) {
+        stopMotion();
         pos = { ...center };
-        target = { ...center };
-        vel = { x: 0, y: 0 };
+      } else {
+        if (pos.x < 0 || performance.now() - lastTime > 1800) {
+          pos = { x: Math.max(0, center.x - 48), y: Math.max(0, center.y - 24) };
+          vel = { x: 0, y: 0 };
+          trail = [];
+        }
+        startLoop();
+      }
+      applyVisuals(lastRect, lastLabel);
+    };
+
+    const subscriptions: (() => void)[] = [];
+    let mounted = true;
+    const subscribe = <T,>(name: string, handle: (payload: T) => void) => {
+      void listen<T>(name, ({payload}) => { if (mounted) handle(payload); })
+        .then(fn => { if (mounted) subscriptions.push(fn); else fn(); });
+    };
+    subscribe<string>("agent-preview-cancelled", id => {
+      if (current?.cmd_id === id && phase === "confirming") reset();
+    });
+    subscribe<{ phase: string }>("agent-phase", event => {
+      if (["error", "stopped"].includes(event.phase) ||
+          (current && ["idle", "done"].includes(event.phase))) reset();
+    });
+    subscribe<{ start: Vec2; end: Vec2 }>("local-guide", ({ start, end }) => {
+      if (current) return;
+      reset();
+      guiding = localGuide = true;
+      phase = "proposed";
+      lastLabel = null;
+      lastRect = { x: end.x - 18, y: end.y - 18, w: 36, h: 36 };
+      pos = start;
+      lastTime = performance.now();
+      moveTo(end);
+      if (motionPreference.matches) announceGuide(true);
+      hideTimer = window.setTimeout(reset, 2200);
+    });
+    subscribe<AnnotationEvent>("agent-annotation", ann => {
+      if (ann.kind === "clear") {
+        if (guiding) reset();
+        return;
+      }
+      if (current || ann.kind === "note") return;
+      reset();
+      const scale = ann.scale > 0 ? ann.scale : window.devicePixelRatio || 1;
+      const end = ann.kind === "arrow" ? { x: ann.x2, y: ann.y2 }
+        : ann.kind === "highlight" ? { x: ann.x + ann.w / 2, y: ann.y + ann.h / 2 } : ann;
+      guiding = true;
+      phase = "proposed";
+      lastLabel = null;
+      moveTo({ x: (end.x - (ann.origin_x ?? 0)) / scale, y: (end.y - (ann.origin_y ?? 0)) / scale });
+      hideTimer = window.setTimeout(reset, 1800);
+    });
+    subscribe<{id: string; x: number; y: number}>("drive-motion", sample => {
+      if (!current || !usingSystemCursor || motionPreference.matches) return;
+      const point = driveSample(current, sample, current.origin_x ?? 0, current.origin_y ?? 0, current.scale);
+      if (!point) return;
+      trail.push(point);
+      if (trail.length > TRAIL_LEN) trail.shift();
+      applyVisuals(lastRect, lastLabel);
+    });
+    subscribe<AgentTargetEvent>("agent-target", payload => {
+      const transition = pointerTransition(current, payload);
+      if (transition === "ignore") return;
+      if (transition === "clear") { reset(); return; }
+      const scale = payload.scale > 0 ? payload.scale : window.devicePixelRatio || 1;
+      const { center, bounds } = cssTarget(payload.rect, payload.origin_x ?? 0, payload.origin_y ?? 0, scale);
+      if (transition === "ripple") {
+        current = null;
+        phase = "done";
+        trail = [];
         triggerRipple(center);
         applyVisuals(lastRect, lastLabel);
+        hideTimer = window.setTimeout(reset, RIPPLE_MS);
         return;
       }
 
-      if (phase === "done" || phase === "rejected") {
-        const remainingRipple = Math.max(0, rippleEndAt - performance.now());
-        hideTimer = window.setTimeout(() => {
-          applyVisuals(lastRect, lastLabel);
-        }, remainingRipple + (phase === "done" ? 160 : 60));
-        applyVisuals(lastRect, lastLabel);
-        return;
+      if (current?.cmd_id !== payload.cmd_id) {
+        reset();
+        if (payload.start) {
+          pos = payload.start;
+          lastTime = performance.now();
+        }
       }
-
-      if (pos.x < -50 && phase === "confirming" && !motionPreference.matches) {
-        pos = { x: center.x - 48, y: center.y - 24 };
-        vel = { x: 0, y: 0 };
-        trail = [];
-        target = center;
-        applyVisuals(lastRect, lastLabel);
-        startLoop();
-      } else if (pos.x < -50 || motionPreference.matches) {
-        pos = { ...center };
-        vel = { x: 0, y: 0 };
-        trail = [];
-        target = { ...center };
-        applyVisuals(lastRect, lastLabel);
-      } else {
-        target = center;
-        startLoop();
-      }
-    }).then((fn) => {
-      if (mounted) dispose = fn;
-      else fn();
+      current = payload;
+      phase = payload.phase;
+      lastRect = bounds;
+      lastLabel = payload.label ?? null;
+      // Preview with a virtual arrow, then trace the real Windows pointer without duplicating it.
+      usingSystemCursor = payload.click && phase === "acting";
+      moveTo(center);
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(reset, phase === "confirming" ? 31000 : 6000);
     });
 
     return () => {
       mounted = false;
-      clearTimeout(hideTimer);
-      if (rafId) cancelAnimationFrame(rafId);
-      dispose?.();
-      disposePhase?.();
+      reset();
+      subscriptions.forEach(dispose => dispose());
     };
   }, []);
 

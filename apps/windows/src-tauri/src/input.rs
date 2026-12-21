@@ -5,12 +5,13 @@ use windows::Win32::{
     Graphics::Gdi::ClientToScreen,
     UI::{
         Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
             KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
             MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
             VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-            VK_F, VK_HOME, VK_L, VK_LEFT, VK_N, VK_NEXT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT,
-            VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X, VK_Z,
+            VK_F, VK_HOME, VK_L, VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NEXT, VK_PRIOR, VK_R,
+            VK_RETURN, VK_RIGHT, VK_RWIN, VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X,
+            VK_Z,
         },
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
@@ -82,15 +83,25 @@ pub fn path(a: P, b: P, step_ms: u64, speed_pct: u16) -> Vec<P> {
     pts
 }
 
-fn move_along_path(points: &[P], step_ms: u64, cancelled: impl Fn() -> bool) -> Result<(), String> {
+fn pointer_diverged(expected: P, actual: POINT) -> bool {
+    (expected.x - f64::from(actual.x)).hypot(expected.y - f64::from(actual.y)) > 6.0
+}
+
+fn move_along_path(hwnd: HWND, points: &[P], step_ms: u64, cancelled: impl Fn() -> bool) -> Result<(), String> {
     for pt in points {
         if cancelled() {
             return Err("Movimiento cancelado antes del clic.".into());
         }
+        verify_foreground(hwnd)?;
         unsafe { SetCursorPos(pt.x.round() as i32, pt.y.round() as i32) }
             .map_err(|_| "No se pudo mover el puntero.".to_string())?;
         if points.len() > 1 {
             std::thread::sleep(std::time::Duration::from_millis(step_ms));
+        }
+        let mut actual = POINT::default();
+        unsafe { GetCursorPos(&mut actual) }.map_err(|_| "No pude verificar el puntero.")?;
+        if pointer_diverged(*pt, actual) {
+            return Err("El puntero cambió de posición. Clic cancelado.".into());
         }
     }
     Ok(())
@@ -107,7 +118,7 @@ fn is_extended_vk(vk: VIRTUAL_KEY) -> bool {
     )
 }
 
-fn keyboard(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+pub(crate) fn keyboard(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     let mut flags = if up {
         KEYEVENTF_KEYUP
     } else {
@@ -148,7 +159,37 @@ fn unicode(character: u16, up: bool) -> INPUT {
     }
 }
 
-fn send(inputs: &[INPUT]) -> Result<(), String> {
+pub(crate) fn format_held_modifier_error(modifier: &str) -> String {
+    format!("Suelta {modifier} antes de enviar el atajo o texto.")
+}
+
+/// Returns the first modifier key currently held down physically, if any.
+pub(crate) fn held_modifier_name() -> Option<&'static str> {
+    const CHECKS: &[(VIRTUAL_KEY, &str)] = &[
+        (VK_CONTROL, "Ctrl"),
+        (VK_MENU, "Alt"),
+        (VK_SHIFT, "Shift"),
+        (VK_LWIN, "Win"),
+        (VK_RWIN, "Win"),
+    ];
+    for (vk, label) in CHECKS {
+        if unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0 {
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Fail closed when the user is holding a physical modifier key so synthetic
+/// input never mutates into an unintended shortcut (e.g. Ctrl+W -> Ctrl+Shift+W).
+pub(crate) fn ensure_no_physical_modifiers() -> Result<(), String> {
+    if let Some(name) = held_modifier_name() {
+        return Err(format_held_modifier_error(name));
+    }
+    Ok(())
+}
+
+pub(crate) fn send(inputs: &[INPUT]) -> Result<(), String> {
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize == inputs.len() {
         return Ok(());
@@ -445,6 +486,7 @@ pub(crate) fn execute_cancellable(
             ));
         }
         verify_foreground(hwnd)?;
+        ensure_no_physical_modifiers()?;
         return send(&inputs);
     }
     if let Some(coordinates) = line.strip_prefix("click ") {
@@ -504,7 +546,7 @@ pub(crate) fn execute_cancellable(
                     step_ms,
                     pointer_speed_pct,
                 );
-                move_along_path(&pts, step_ms, &cancelled)?;
+                move_along_path(hwnd, &pts, step_ms, &cancelled)?;
             }
         }
         if cancelled() {
@@ -512,6 +554,15 @@ pub(crate) fn execute_cancellable(
         }
         verify_foreground(hwnd)?;
         unsafe { SetCursorPos(x, y) }.map_err(|_| "No se pudo mover el puntero.".to_string())?;
+        // A topmost popup can cover the target without taking keyboard focus.
+        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+        let mut actual = POINT::default();
+        unsafe { GetCursorPos(&mut actual) }.map_err(|_| "No pude verificar el puntero.")?;
+        let root = unsafe { GetAncestor(WindowFromPoint(actual), GA_ROOT) };
+        if actual.x != x || actual.y != y || root != hwnd || cancelled() {
+            return Err("El destino del clic cambió o está cubierto. Clic cancelado.".into());
+        }
+        verify_foreground(hwnd)?;
         send(&[
             INPUT {
                 r#type: INPUT_MOUSE,
@@ -542,6 +593,22 @@ pub(crate) fn execute_cancellable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_pointer_motion_cancels_but_rounding_does_not() {
+        let target = P { x: -200.4, y: 70.5 };
+        assert!(!pointer_diverged(target, POINT { x: -200, y: 71 }));
+        assert!(pointer_diverged(target, POINT { x: -193, y: 71 }));
+        assert!(pointer_diverged(target, POINT { x: -205, y: 65 }));
+    }
+
+    #[test]
+    fn modifier_error_message_names_held_key() {
+        assert_eq!(
+            format_held_modifier_error("Ctrl"),
+            "Suelta Ctrl antes de enviar el atajo o texto."
+        );
+    }
 
     #[test]
     fn bezier_path_starts_at_origin_and_ends_exact_at_destination() {

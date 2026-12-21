@@ -92,6 +92,7 @@ pub enum LocalCommand {
     TogglePause,
     ClearHistory,
     ClearAnnotations,
+    ShowPointer,
     OpenApp(SafeApp),
     OpenSite(SafeSite),
     PressSafeKey(SafeKey),
@@ -206,36 +207,101 @@ fn editor_text(hwnd: HWND, limit: i32) -> Result<Option<String>, String> {
         .map_err(|_| "El editor no responde. No volveré a escribir.".to_string())
 }
 
+// Local commands bypass the model session, but must still yield to human input.
+// The caller holds desktop_control::reserve until this guard is dropped.
+struct LocalTyping;
+
+impl LocalTyping {
+    fn begin() -> Self {
+        crate::stop_hook::clear();
+        Self
+    }
+
+    fn watch(&self, hwnd: HWND) -> Result<(), String> {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
+        if pid == 0 || pid == std::process::id() {
+            return Err("El destino de escritura ya no está disponible.".into());
+        }
+        crate::stop_hook::watch_process(pid);
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if crate::stop_hook::is_stopped() || crate::stop_hook::take_human_input() {
+            return Err("Escritura detenida por el usuario.".into());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LocalTyping {
+    fn drop(&mut self) {
+        crate::stop_hook::clear();
+    }
+}
+
+// Visual feedback only. Never acquire focus or synthesize a mouse event.
+fn show_guide(app: &tauri::AppHandle) -> Result<(), String> {
+    if !crate::settings::load_preferences(app.clone())?.visual_effects {
+        return Err("Activa los efectos visuales en Configuración".into());
+    }
+    let bar = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
+    let layer = app.get_webview_window("pointer-layer").ok_or("Guía no disponible")?;
+    let pos = bar.outer_position().map_err(|e| e.to_string())?;
+    let size = bar.outer_size().map_err(|e| e.to_string())?;
+    let (x, y) = {
+        let monitor = bar.current_monitor().map_err(|e| e.to_string())?.ok_or("Sin pantalla activa")?;
+        let p = monitor.position();
+        (p.x + monitor.size().width as i32 / 2, p.y + monitor.size().height as i32 / 2)
+    };
+    let origin = layer.outer_position().map_err(|e| e.to_string())?;
+    let scale = layer.scale_factor().map_err(|e| e.to_string())?;
+    crate::settings::emit_appearance(app);
+    layer.set_ignore_cursor_events(true).map_err(|e| e.to_string())?;
+    crate::visual_windows::show_without_activation(&layer)?;
+    layer.emit("local-guide", serde_json::json!({
+        "start": {"x": (pos.x + size.width as i32 / 2 - origin.x) as f64 / scale,
+                  "y": (pos.y + size.height as i32 / 2 - origin.y) as f64 / scale},
+        "end": {"x": (x - origin.x) as f64 / scale, "y": (y - origin.y) as f64 / scale}
+    })).map_err(|e| e.to_string())
+}
+
 fn launch_notepad_and_type(app: &tauri::AppHandle, text: String) -> Result<&'static str, String> {
+    let typing = LocalTyping::begin();
+    let mut editor_window = None;
     std::process::Command::new("notepad.exe")
         .spawn().map_err(|_| "No se pudo abrir el Bloc de notas.".to_string())?;
     let mut new_requested = false;
     let start = std::time::Instant::now();
     while start.elapsed().as_secs() < 5 {
         pause();
+        typing.check()?;
         let hwnd = unsafe { GetForegroundWindow() };
+        if editor_window.is_some_and(|previous| previous != hwnd) {
+            return Err("Bloc de notas perdió el foco. Escritura cancelada.".into());
+        }
         if hwnd.0.is_null() || !is_notepad_foreground(hwnd) { continue; }
+        if editor_window.is_none() {
+            typing.watch(hwnd)?;
+            editor_window = Some(hwnd);
+        }
         crate::settings::verify_excluded(app, hwnd)?;
         let Some(content) = editor_text(hwnd, 3)? else { continue };
         if !content.is_empty() {
             if !new_requested {
-                new_requested = true;
+                typing.check()?;
                 if unsafe { GetForegroundWindow() } != hwnd { continue; }
                 send_ctrl_n()?;
+                new_requested = true;
+                // Classic Notepad can open a new window instead of a tab.
+                editor_window = None;
             }
             continue;
         }
         pause();
         if editor_text(hwnd, 3)?.as_deref() != Some("") { continue; }
-        for ch in text.chars() {
-            if unsafe { GetForegroundWindow() } != hwnd {
-                return Err("El Bloc de notas perdió el foco mientras escribía.".into());
-            }
-            let mut buf = [0u8; 4];
-            let s = ch.encode_utf8(&mut buf);
-            crate::input::type_unicode_text(hwnd, s)?;
-            std::thread::sleep(std::time::Duration::from_millis(24));
-        }
+        crate::input::type_unicode_text(hwnd, &text)?;
         for _ in 0..20 {
             pause();
             if editor_text(hwnd, 1026)?.as_deref() == Some(text.as_str()) {
@@ -248,15 +314,14 @@ fn launch_notepad_and_type(app: &tauri::AppHandle, text: String) -> Result<&'sta
 }
 
 fn send_ctrl_n() -> Result<(), String> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::*;
-    let keys = [(VK_CONTROL,false),(VK_N,false),(VK_N,true),(VK_CONTROL,true)];
-    let inputs = keys.map(|(vk,up)| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 {
-        ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() }
-    }});
-    if unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } != 4 {
-        return Err("No pude crear un documento nuevo.".into());
-    }
-    Ok(())
+    use crate::input::keyboard;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_N};
+    crate::input::send(&[
+        keyboard(VK_CONTROL, false),
+        keyboard(VK_N, false),
+        keyboard(VK_N, true),
+        keyboard(VK_CONTROL, true),
+    ])
 }
 
 fn open_safe_site(site: SafeSite) -> Result<&'static str, String> {
@@ -270,33 +335,35 @@ fn open_safe_site(site: SafeSite) -> Result<&'static str, String> {
     Ok(label)
 }
 
-fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) -> Result<&'static str, String> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
-        VK_NEXT, VK_PRIOR, VK_R, VK_SHIFT, VK_TAB, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
-        VK_W,
-    };
-    let k = |vk: VIRTUAL_KEY, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
-                ..Default::default()
-            },
-        },
-    };
-    let needs_prev_window = matches!(
+fn requires_focus_for_local_key(safe_key: SafeKey) -> bool {
+    matches!(
         safe_key,
         SafeKey::NextTab
             | SafeKey::PrevTab
             | SafeKey::ReloadPage
             | SafeKey::CloseTab
-            | SafeKey::CloseWindow
             | SafeKey::ScrollDown
             | SafeKey::ScrollUp
-    );
+    )
+}
+
+fn send_safe_key(
+    safe_key: SafeKey,
+    browser_only: bool,
+    execution_mode: &str,
+    app: &tauri::AppHandle,
+) -> Result<&'static str, String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT,
+        VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+        VK_NEXT, VK_PRIOR, VK_R, VK_SHIFT, VK_TAB, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+        VK_W,
+    };
+    use crate::input::keyboard as k;
+    if execution_mode == "background" && requires_focus_for_local_key(safe_key) {
+        return Err("Este atajo requiere cambiar el foco. Pasa a modo Drive para usarlo.".into());
+    }
+    let needs_prev_window = requires_focus_for_local_key(safe_key) || safe_key == SafeKey::CloseWindow;
     use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible, PostMessageW, WM_CLOSE};
     let target = if needs_prev_window {
         let hwnd = previous_external_hwnd().ok_or("Activa primero la ventana de destino.")?;
@@ -306,14 +373,6 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
                 && !is_browser_foreground(hwnd)) {
             return Err("Activa el navegador que quieres controlar.".into());
         }
-        unsafe { let _ = SetForegroundWindow(hwnd); }
-        for _ in 0..8 {
-            if unsafe { GetForegroundWindow() } == hwnd { break; }
-            pause();
-        }
-        if unsafe { GetForegroundWindow() } != hwnd || previous_external_hwnd() != Some(hwnd) {
-            return Err("Cambió la ventana activa. No envié el atajo.".into());
-        }
         if safe_key == SafeKey::CloseWindow {
             unsafe { PostMessageW(Some(hwnd), WM_CLOSE, Default::default(), Default::default()) }
                 .map_err(|_| "Windows rechazó el cierre.")?;
@@ -322,6 +381,14 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
                 if !unsafe { IsWindow(Some(hwnd)) }.as_bool() { return Ok("Ventana cerrada"); }
             }
             return Err("La ventana sigue abierta. Revisa si pide confirmación.".into());
+        }
+        unsafe { let _ = SetForegroundWindow(hwnd); }
+        for _ in 0..8 {
+            if unsafe { GetForegroundWindow() } == hwnd { break; }
+            pause();
+        }
+        if unsafe { GetForegroundWindow() } != hwnd || previous_external_hwnd() != Some(hwnd) {
+            return Err("Cambió la ventana activa. No envié el atajo.".into());
         }
         Some((hwnd, title(hwnd)))
     } else { None };
@@ -357,10 +424,8 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
             return Err("Cambió el foco. Atajo cancelado.".into());
         }
     }
-    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent as usize != inputs.len() {
-        return Err("Windows no aceptó el atajo.".into());
-    }
+    crate::input::ensure_no_physical_modifiers()?;
+    crate::input::send(&inputs)?;
     if safe_key == SafeKey::CloseTab {
         let (hwnd, before) = target.ok_or("Sin pestaña activa.")?;
         for _ in 0..30 {
@@ -369,7 +434,7 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
             let after = title(hwnd);
             if !after.is_empty() && after != before { return Ok("Cambió la pestaña activa"); }
         }
-        return Err("No pude confirmar el cierre de la pestaña.".into());
+        return Err("No pude comprobar el cierre de la pestaña.".into());
     }
     Ok(label)
 }
@@ -536,6 +601,9 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "borra el historial" | "borrar historial" | "limpiar historial" | "clear history" => {
             Some(LocalCommand::ClearHistory)
         }
+        "muestra el puntero" | "muestra el mouse" | "muestra el raton"
+        | "muestrame el puntero" | "senala el centro de la pantalla"
+        | "marca el centro de la pantalla" => Some(LocalCommand::ShowPointer),
         "borra los dibujos"
         | "borrar dibujos"
         | "limpia la pantalla"
@@ -780,7 +848,7 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
 #[derive(Serialize)]
 pub struct DictateOutcome {
     pub handled: bool,
-    pub mode: &'static str, // "local_command" | "dictated" | "ignored"
+    pub mode: &'static str, // "local_command" | "dictated" | "ignored" | "simulated"
     pub destination: Option<&'static str>, // "typed" | "clipboard"
     pub text: Option<String>,
     pub message: String,
@@ -790,18 +858,52 @@ pub struct DictateOutcome {
 pub async fn handle_dictation(
     app: tauri::AppHandle,
     text: String,
-    only_local_command: Option<bool>,
+    execution_mode: String,
 ) -> Result<DictateOutcome, String> {
-    tauri::async_runtime::spawn_blocking(move || handle_local(app, text, only_local_command))
+    tauri::async_runtime::spawn_blocking(move || handle_local(app, text, &execution_mode))
         .await.map_err(|_| "No se pudo terminar la orden local.".to_string())?
 }
 
-fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<bool>) -> Result<DictateOutcome, String> {
+fn preview_local(cmd: &LocalCommand) -> Option<&'static str> {
+    use LocalCommand::*;
+    Some(match cmd {
+        OpenApp(_) => "Ensayo · Abriría la aplicación",
+        OpenSite(_) | WebSearch(_) => "Ensayo · Abriría el navegador",
+        OpenIncognitoBrowser(_) => "Ensayo · Abriría una ventana privada",
+        OpenNotepadAndType(_) => "Ensayo · Escribiría en Bloc de notas",
+        PressSafeKey(SafeKey::CloseTab) => "Ensayo · Cerraría la pestaña",
+        PressSafeKey(SafeKey::CloseWindow) => "Ensayo · Cerraría la ventana",
+        PressSafeKey(_) => "Ensayo · Enviaría el atajo",
+        ClearHistory => "Ensayo · Borraría el historial",
+        // Keep the assistant's own controls and local answers available.
+        OpenSettings(_) | HideBar | ShowDashboard | StopSpeech | TogglePause
+        | ShowPointer | ClearAnnotations | WhatTime | WhatDate | Help | Greeting => return None,
+    })
+}
+
+fn handle_local(app: tauri::AppHandle, text: String, execution_mode: &str) -> Result<DictateOutcome, String> {
+    if !matches!(execution_mode, "dry-run" | "dictate" | "drive" | "background") {
+        return Err("Modo de ejecución desconocido.".into());
+    }
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_DICTATION_CHARS {
         return Err("El texto debe contener entre 1 y 4096 caracteres.".into());
     }
     if let Some(cmd) = match_local_command(trimmed) {
+        if execution_mode == "dry-run" {
+            if let Some(message) = preview_local(&cmd) {
+                return Ok(DictateOutcome {
+                    handled: true,
+                    mode: "simulated",
+                    destination: None,
+                    text: None,
+                    message: message.into(),
+                });
+            }
+        }
+        let _desktop = preview_local(&cmd)
+            .map(|_| crate::desktop_control::reserve(&app))
+            .transpose()?;
         let message: String = match cmd {
             LocalCommand::OpenSettings(tab) => {
                 crate::settings::show_settings(app.clone(), tab.map(str::to_string))?;
@@ -844,13 +946,17 @@ fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<
                 let _ = crate::history::clear_history(app.clone())?;
                 "Comando local · Historial eliminado".to_string()
             }
+            LocalCommand::ShowPointer => {
+                show_guide(&app)?;
+                "Guía visual · Centro de la pantalla".into()
+            }
             LocalCommand::ClearAnnotations => {
                 crate::annotations::emit_clear(&app);
                 "Comando local · Anotaciones limpiadas".to_string()
             }
             LocalCommand::OpenApp(safe_app) => launch_safe_app(safe_app)?.to_string(),
             LocalCommand::OpenSite(site) => open_safe_site(site)?.to_string(),
-            LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key, matches!(normalize(trimmed).as_str(), "cierra el navegador" | "cerrar navegador" | "cierra chrome" | "cerrar chrome" | "close browser"), &app)?.to_string(),
+            LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key, matches!(normalize(trimmed).as_str(), "cierra el navegador" | "cerrar navegador" | "cierra chrome" | "cerrar chrome" | "close browser"), execution_mode, &app)?.to_string(),
             LocalCommand::OpenNotepadAndType(text) => launch_notepad_and_type(&app, text)?.to_string(),
             LocalCommand::OpenIncognitoBrowser(query) => {
                 if let Some(q) = query {
@@ -878,7 +984,7 @@ fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<
         });
     }
 
-    if only_local_command.unwrap_or(false) {
+    if execution_mode != "dictate" {
         return Ok(DictateOutcome {
             handled: false,
             mode: "ignored",
@@ -888,6 +994,8 @@ fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<
         });
     }
 
+    let _desktop = crate::desktop_control::reserve(&app)?;
+    let typing = LocalTyping::begin();
     let prefs = crate::settings::load_preferences(app.clone())?;
     let prev_hwnd = previous_external_hwnd();
     let app_cat = prev_hwnd
@@ -902,12 +1010,16 @@ fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<
         if let Err(reason) = crate::settings::verify_excluded(&app, hwnd) {
             return Err(reason);
         }
+        typing.watch(hwnd)?;
         let focused = unsafe {
             let _ = SetForegroundWindow(hwnd);
             std::thread::sleep(std::time::Duration::from_millis(60));
             GetForegroundWindow() == hwnd
         };
-        if focused && crate::input::type_unicode_text(hwnd, &cleaned).is_ok() {
+        typing.check()?;
+        if focused {
+            // A cancelled or partially typed dictation must not overwrite the clipboard.
+            crate::input::type_unicode_text(hwnd, &cleaned)?;
             return Ok(DictateOutcome {
                 handled: true,
                 mode: "dictated",
@@ -931,6 +1043,29 @@ fn handle_local(app: tauri::AppHandle, text: String, only_local_command: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_mode_identifies_shortcuts_that_require_focus() {
+        assert!(requires_focus_for_local_key(SafeKey::CloseTab));
+        assert!(requires_focus_for_local_key(SafeKey::NextTab));
+        assert!(requires_focus_for_local_key(SafeKey::ReloadPage));
+        assert!(requires_focus_for_local_key(SafeKey::ScrollDown));
+        assert!(!requires_focus_for_local_key(SafeKey::CloseWindow));
+        assert!(!requires_focus_for_local_key(SafeKey::VolumeUp));
+        assert!(!requires_focus_for_local_key(SafeKey::PlayPause));
+    }
+
+    #[test]
+    fn rehearsal_previews_external_commands_but_keeps_local_answers() {
+        for text in ["abre el bloc de notas y escribe hola", "cierra la pestaña",
+                     "cierra el navegador", "abre el navegador en incógnito y busca naiker code"] {
+            let cmd = match_local_command(text).unwrap();
+            assert!(preview_local(&cmd).unwrap().starts_with("Ensayo"));
+        }
+        assert!(preview_local(&LocalCommand::ClearHistory).is_some());
+        assert_eq!(preview_local(&LocalCommand::Help), None);
+        assert_eq!(preview_local(&LocalCommand::StopSpeech), None);
+    }
 
     #[test]
     fn help_and_private_query_are_local() {
@@ -964,6 +1099,9 @@ mod tests {
             match_local_command("Borra el historial."),
             Some(LocalCommand::ClearHistory)
         );
+        assert_eq!(match_local_command("Muestra el ratón."), Some(LocalCommand::ShowPointer));
+        assert_eq!(match_local_command("Señala el centro de la pantalla"), Some(LocalCommand::ShowPointer));
+        assert_eq!(match_local_command("Muestra el puntero y haz clic"), None);
         assert_eq!(
             match_local_command("Borra los dibujos"),
             Some(LocalCommand::ClearAnnotations)
