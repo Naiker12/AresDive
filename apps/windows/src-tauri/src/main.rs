@@ -553,19 +553,50 @@ fn start_task(
     drop(slot);
     std::thread::spawn(move || {
         let observation = if observe_window.unwrap_or(false) {
-            notify(&app, json!({"type":"select-window","seconds":8}));
-            let selection_deadline = Instant::now() + Duration::from_secs(8);
-            while Instant::now() < selection_deadline {
-                if CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() {
-                    notify(&app, json!({"type":"stopped"}));
-                    if let Ok(mut slot) = app.state::<Session>().0.lock() {
-                        *slot = None;
-                    }
-                    return;
+            let external_fg = || {
+                let candidate = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+                };
+                if candidate.0.is_null() {
+                    return None;
                 }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                let mut pid = 0u32;
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                        candidate,
+                        Some(&mut pid),
+                    );
+                }
+                if pid != 0 && pid != std::process::id() {
+                    Some(candidate)
+                } else {
+                    None
+                }
+            };
+            let hwnd = if let Some(active) = external_fg().or_else(dictate::previous_external_hwnd) {
+                active
+            } else {
+                notify(&app, json!({"type":"select-window","seconds":3}));
+                let selection_deadline = Instant::now() + Duration::from_secs(3);
+                let mut picked = None;
+                while Instant::now() < selection_deadline {
+                    if CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped() {
+                        notify(&app, json!({"type":"stopped"}));
+                        if let Ok(mut slot) = app.state::<Session>().0.lock() {
+                            *slot = None;
+                        }
+                        return;
+                    }
+                    if let Some(active) = external_fg() {
+                        picked = Some(active);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                picked.unwrap_or_else(|| unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+                })
+            };
             if let Err(reason) = settings::verify_excluded(&app, hwnd) {
                 notify(&app, json!({"type":"client_error","message":reason}));
                 if let Ok(mut slot) = app.state::<Session>().0.lock() {
