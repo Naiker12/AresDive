@@ -302,7 +302,8 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
         let hwnd = previous_external_hwnd().ok_or("Activa primero la ventana de destino.")?;
         crate::settings::verify_excluded(app, hwnd)?;
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() ||
-            ((browser_only || safe_key == SafeKey::CloseTab) && !is_browser_foreground(hwnd)) {
+            ((browser_only || matches!(safe_key, SafeKey::CloseTab | SafeKey::ReloadPage))
+                && !is_browser_foreground(hwnd)) {
             return Err("Activa el navegador que quieres controlar.".into());
         }
         unsafe { let _ = SetForegroundWindow(hwnd); }
@@ -373,15 +374,28 @@ fn send_safe_key(safe_key: SafeKey, browser_only: bool, app: &tauri::AppHandle) 
     Ok(label)
 }
 
+pub(crate) fn is_browser_exe_name(exe: &str) -> bool {
+    let base = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    matches!(
+        base.to_ascii_lowercase().as_str(),
+        "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "firefox.exe"
+            | "vivaldi.exe"
+            | "opera.exe"
+            | "arc.exe"
+            | "zen.exe"
+            | "librewolf.exe"
+            | "waterfox.exe"
+            | "floorp.exe"
+            | "duckduckgo.exe"
+    )
+}
+
 fn is_browser_foreground(hwnd: HWND) -> bool {
     crate::app_context::executable_for_hwnd(hwnd)
-        .map(|exe| {
-            let base = exe.rsplit(['\\', '/']).next().unwrap_or(&exe);
-            matches!(
-                base.to_ascii_lowercase().as_str(),
-                "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe"
-            )
-        })
+        .map(|exe| is_browser_exe_name(&exe))
         .unwrap_or(false)
 }
 
@@ -1034,6 +1048,11 @@ mod tests {
             match_local_command("buenos días"),
             Some(LocalCommand::Greeting)
         );
+        assert!(is_browser_exe_name(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(is_browser_exe_name("vivaldi.exe"));
+        assert!(is_browser_exe_name("Zen.exe"));
+        assert!(!is_browser_exe_name("code.exe"));
+        assert!(!is_browser_exe_name("notepad.exe"));
         assert_eq!(match_local_command("abre cmd y escribe dir"), None);
         assert_eq!(match_local_command("abre cmd"), None);
         assert_eq!(match_local_command("ejecuta powershell"), None);
