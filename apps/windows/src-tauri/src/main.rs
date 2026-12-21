@@ -1602,17 +1602,6 @@ fn main() {
                     _ => {}
                 }
             }
-            if let Some(overlay) = app.get_webview_window("overlay") {
-                let _ = overlay.set_ignore_cursor_events(true);
-                if let Ok(hwnd) = overlay.hwnd() {
-                    let _ = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE,
-                        )
-                    };
-                }
-            }
             for label in ["notice", "actions", "confirmation"] {
                 if let Some(window) = app.get_webview_window(label) {
                 if let Ok(hwnd) = window.hwnd() {
@@ -1962,20 +1951,16 @@ mod tests {
     }
 
     #[test]
-    fn overlay_capability_has_no_command_permissions() {
-        for raw in [
-            include_str!("../capabilities/overlay.json"),
-            include_str!("../capabilities/pointer-layer.json"),
-        ] {
-            let parsed: Value = serde_json::from_str(raw).expect("capability JSON válido");
-            let perms = parsed["permissions"].as_array().expect("lista permissions");
-            for perm in perms {
-                let s = perm.as_str().unwrap_or_default();
-                assert!(
-                    !s.starts_with("allow-"),
-                    "la capa visual no debe tener comandos de la app: {s}"
-                );
-            }
+    fn pointer_layer_capability_has_no_command_permissions() {
+        let raw = include_str!("../capabilities/pointer-layer.json");
+        let parsed: Value = serde_json::from_str(raw).expect("capability JSON válido");
+        let perms = parsed["permissions"].as_array().expect("lista permissions");
+        for perm in perms {
+            let s = perm.as_str().unwrap_or_default();
+            assert!(
+                !s.starts_with("allow-"),
+                "la capa visual no debe tener comandos de la app: {s}"
+            );
         }
     }
 

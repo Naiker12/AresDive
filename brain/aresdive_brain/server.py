@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from .auth import accept_authenticated, token_valid
 from .budget import BudgetExceeded, TaskBudget, daily_tokens
 from .grammar import InvalidCommand, LineParser
+from .stream_guard import StreamGuard
 from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
                        Hello, State, Stop, TaskOutcome, TaskStart, adapter, envelope, new_id)
@@ -281,6 +282,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     start = time.perf_counter()
     await send(ws, State(**envelope(), state='thinking', task=task_id))
     parser = LineParser()
+    guard = StreamGuard()
     inference_ms = None
     dispatch_ms = 0.0
     app_ms = 0.0
@@ -305,7 +307,12 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     daily=daily_tokens,
                 )
             budget.add_chunk(chunk)
-            for line in parser.feed(chunk):
+            clean_chunk = guard.feed(chunk)
+            if guard.diverged is not None:
+                raise InvalidCommand(f'Stream diverged: {guard.diverged}')
+            if not clean_chunk:
+                continue
+            for line in parser.feed(clean_chunk):
                 budget.add_step(line)
                 try:
                     action = normalize(line, task.target)

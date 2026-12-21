@@ -5,11 +5,12 @@ use windows::Win32::{
     Graphics::Gdi::ClientToScreen,
     UI::{
         Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-            KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
-            MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL,
-            VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_RETURN, VK_RIGHT,
-            VK_S, VK_SHIFT, VK_TAB, VK_UP, VK_V, VK_X, VK_Z,
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
+            VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+            VK_F, VK_HOME, VK_L, VK_LEFT, VK_N, VK_NEXT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT,
+            VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X, VK_Z,
         },
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
@@ -95,17 +96,33 @@ fn move_along_path(points: &[P], step_ms: u64, cancelled: impl Fn() -> bool) -> 
     Ok(())
 }
 
+/// Pause between typed characters in Drive mode (`15 ms`, ported from Freefall
+/// `clients/windows/src/keys.rs` #939 so Windows 11 Notepad RichEditBox never drops chars).
+pub const TYPE_GAP_MS: u64 = 15;
+
+fn is_extended_vk(vk: VIRTUAL_KEY) -> bool {
+    matches!(
+        vk,
+        VK_PRIOR | VK_NEXT | VK_END | VK_HOME | VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN | VK_DELETE
+    )
+}
+
 fn keyboard(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    let mut flags = if up {
+        KEYEVENTF_KEYUP
+    } else {
+        Default::default()
+    };
+    if is_extended_vk(vk) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    Default::default()
-                },
+                dwFlags: flags,
+                dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
                 ..Default::default()
             },
         },
@@ -124,6 +141,7 @@ fn unicode(character: u16, up: bool) -> INPUT {
                     } else {
                         Default::default()
                     },
+                dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
                 ..Default::default()
             },
         },
@@ -179,6 +197,7 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
                     dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS(
                         button_up,
                     ),
+                    dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
                     ..Default::default()
                 },
             },
@@ -191,24 +210,30 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
 }
 
 fn key(name: &str) -> Option<VIRTUAL_KEY> {
-    Some(match name {
-        "ENTER" => VK_RETURN,
+    Some(match name.to_ascii_uppercase().as_str() {
+        "ENTER" | "RETURN" => VK_RETURN,
         "TAB" => VK_TAB,
         "ESC" | "ESCAPE" => VK_ESCAPE,
         "BACKSPACE" => VK_BACK,
-        "DELETE" => VK_DELETE,
+        "DELETE" | "DEL" => VK_DELETE,
         "LEFT" => VK_LEFT,
         "RIGHT" => VK_RIGHT,
         "UP" => VK_UP,
         "DOWN" => VK_DOWN,
         "HOME" => VK_HOME,
         "END" => VK_END,
-        "PAGEUP" => windows::Win32::UI::Input::KeyboardAndMouse::VK_PRIOR,
+        "PAGEUP" => VK_PRIOR,
         "PAGEDOWN" => VK_NEXT,
         "A" => VK_A,
         "C" => VK_C,
+        "F" => VK_F,
+        "L" => VK_L,
+        "N" => VK_N,
+        "R" => VK_R,
         "S" => VK_S,
+        "T" => VK_T,
         "V" => VK_V,
+        "W" => VK_W,
         "X" => VK_X,
         "Z" => VK_Z,
         _ => return None,
@@ -239,7 +264,8 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
         };
     }
     if let Some(chord) = line.strip_prefix("press ") {
-        let keys: Vec<&str> = chord.split('+').collect();
+        let upper = chord.to_ascii_uppercase();
+        let keys: Vec<&str> = upper.split('+').collect();
         let key_name = *keys.last().ok_or("Tecla vacía.")?;
         if key_name.starts_with('#') || key(key_name).is_none() {
             return Err("Tecla no permitida en Drive.".into());
@@ -248,11 +274,16 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
         if modifiers.len() > 1
             || modifiers
                 .iter()
-                .any(|modifier| !matches!(*modifier, "CTRL" | "SHIFT"))
+                .any(|modifier| !matches!(*modifier, "CTRL" | "CONTROL" | "SHIFT"))
         {
             return Err("Drive solo permite combinaciones Ctrl o Shift aprobadas.".into());
         }
-        if !modifiers.is_empty() && !matches!(key_name, "A" | "C" | "S" | "V" | "X" | "Z" | "TAB") {
+        if !modifiers.is_empty()
+            && !matches!(
+                key_name,
+                "A" | "C" | "F" | "L" | "N" | "R" | "S" | "T" | "V" | "W" | "X" | "Z" | "TAB"
+            )
+        {
             return Err("Combinación de teclas no permitida en Drive.".into());
         }
         return Ok(());
@@ -276,17 +307,68 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
     Err("Drive admite únicamente click, type y press permitidos.".into())
 }
 
-pub(crate) fn type_unicode_text(hwnd: HWND, text: &str) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TypedPiece {
+    Key(VIRTUAL_KEY),
+    Char([u16; 2], usize),
+}
+
+/// Ported from Freefall `keys::typed`: maps `\r\n` / `\n` to `VK_RETURN` and
+/// `\t` to `VK_TAB` (most Windows controls ignore raw LF/TAB UTF-16 units) and
+/// keeps UTF-16 surrogate pairs together as one character call.
+pub(crate) fn typed_pieces(text: &str) -> Vec<TypedPiece> {
+    let normalized = text.replace("\r\n", "\n");
+    let mut out = Vec::with_capacity(normalized.chars().count());
+    for ch in normalized.chars() {
+        match ch {
+            '\n' | '\r' => out.push(TypedPiece::Key(VK_RETURN)),
+            '\t' => out.push(TypedPiece::Key(VK_TAB)),
+            _ => {
+                let mut buf = [0u16; 2];
+                let len = ch.encode_utf16(&mut buf).len();
+                out.push(TypedPiece::Char(buf, len));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn type_unicode_text_cancellable(
+    hwnd: HWND,
+    text: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > 4096 {
         return Err("El texto debe contener entre 1 y 4096 caracteres.".into());
     }
-    verify_foreground(hwnd)?;
-    let mut inputs = Vec::with_capacity(text.encode_utf16().count() * 2);
-    for unit in text.encode_utf16() {
-        inputs.push(unicode(unit, false));
-        inputs.push(unicode(unit, true));
+    let pieces = typed_pieces(text);
+    for (idx, piece) in pieces.into_iter().enumerate() {
+        if idx > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(TYPE_GAP_MS));
+        }
+        if cancelled() {
+            return Err("Escritura cancelada.".into());
+        }
+        verify_foreground(hwnd)?;
+        match piece {
+            TypedPiece::Key(vk) => send(&[keyboard(vk, false), keyboard(vk, true)])?,
+            TypedPiece::Char(units, len) => {
+                let mut inputs = Vec::with_capacity(len * 2);
+                for &u in &units[..len] {
+                    inputs.push(unicode(u, false));
+                    inputs.push(unicode(u, true));
+                }
+                send(&inputs)?;
+            }
+        }
     }
-    send(&inputs)
+    Ok(())
+}
+
+pub(crate) fn type_unicode_text(hwnd: HWND, text: &str) -> Result<(), String> {
+    type_unicode_text_cancellable(hwnd, text, || {
+        crate::stop_hook::is_stopped() || crate::stop_hook::take_human_input()
+    })
 }
 
 #[allow(dead_code)]
@@ -316,33 +398,33 @@ pub(crate) fn execute_cancellable(
         if text.is_empty() || text.chars().count() > 512 {
             return Err("El texto de Drive debe contener entre 1 y 512 caracteres.".into());
         }
-        let mut inputs = Vec::with_capacity(text.encode_utf16().count() * 2);
-        for unit in text.encode_utf16() {
-            inputs.push(unicode(unit, false));
-            inputs.push(unicode(unit, true));
-        }
-        verify_foreground(hwnd)?;
-        return send(&inputs);
+        return type_unicode_text_cancellable(hwnd, &text, &cancelled);
     }
     if let Some(chord) = line.strip_prefix("press ") {
-        let keys: Vec<&str> = chord.split('+').collect();
+        let upper = chord.to_ascii_uppercase();
+        let keys: Vec<&str> = upper.split('+').collect();
         let key_name = *keys.last().ok_or("Tecla vacía.")?;
         let primary = key(key_name).ok_or("Tecla no permitida en Drive.")?;
         let modifiers = &keys[..keys.len() - 1];
         if modifiers.len() > 1
             || modifiers
                 .iter()
-                .any(|modifier| !matches!(*modifier, "CTRL" | "SHIFT"))
+                .any(|modifier| !matches!(*modifier, "CTRL" | "CONTROL" | "SHIFT"))
         {
             return Err("Drive solo permite combinaciones Ctrl o Shift aprobadas.".into());
         }
-        if !modifiers.is_empty() && !matches!(key_name, "A" | "C" | "S" | "V" | "X" | "Z" | "TAB") {
+        if !modifiers.is_empty()
+            && !matches!(
+                key_name,
+                "A" | "C" | "F" | "L" | "N" | "R" | "S" | "T" | "V" | "W" | "X" | "Z" | "TAB"
+            )
+        {
             return Err("Combinación de teclas no permitida en Drive.".into());
         }
         let mut inputs = Vec::new();
         for modifier in modifiers {
             inputs.push(keyboard(
-                if *modifier == "CTRL" {
+                if matches!(*modifier, "CTRL" | "CONTROL") {
                     VK_CONTROL
                 } else {
                     VK_SHIFT
@@ -354,7 +436,7 @@ pub(crate) fn execute_cancellable(
         inputs.push(keyboard(primary, true));
         for modifier in modifiers.iter().rev() {
             inputs.push(keyboard(
-                if *modifier == "CTRL" {
+                if matches!(*modifier, "CTRL" | "CONTROL") {
                     VK_CONTROL
                 } else {
                     VK_SHIFT
@@ -436,6 +518,7 @@ pub(crate) fn execute_cancellable(
                 Anonymous: INPUT_0 {
                     mi: MOUSEINPUT {
                         dwFlags: down,
+                        dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
                         ..Default::default()
                     },
                 },
@@ -445,6 +528,7 @@ pub(crate) fn execute_cancellable(
                 Anonymous: INPUT_0 {
                     mi: MOUSEINPUT {
                         dwFlags: up,
+                        dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
                         ..Default::default()
                     },
                 },
@@ -479,12 +563,29 @@ mod tests {
     #[test]
     fn drive_keys_are_allowlisted() {
         assert_eq!(key("ENTER"), Some(VK_RETURN));
+        assert_eq!(key("return"), Some(VK_RETURN));
         assert_eq!(key("F4"), None);
         assert_eq!(key("DELETE"), Some(VK_DELETE));
         assert!(validate_command("type \"hello\"").is_ok());
         assert!(validate_command("press CTRL+S").is_ok());
+        assert!(validate_command("press ctrl+l").is_ok());
+        assert!(validate_command("press CTRL+T").is_ok());
         assert!(validate_command("press #2").is_err());
         assert!(validate_command("click 20 30 left").is_ok());
         assert!(validate_command("click 20 30 middle").is_err());
+
+        // Extended navigation keys carry KEYEVENTF_EXTENDEDKEY & ARESDIVE_EXTRA_INFO
+        let left_in = keyboard(VK_LEFT, false);
+        unsafe {
+            assert!(left_in.Anonymous.ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY));
+            assert_eq!(left_in.Anonymous.ki.dwExtraInfo, crate::stop_hook::ARESDIVE_EXTRA_INFO);
+        }
+
+        // Typed pieces map CRLF/LF -> VK_RETURN, TAB -> VK_TAB, and keep surrogate pairs intact
+        let pieces = typed_pieces("A\r\n\t😀");
+        assert_eq!(pieces.len(), 4);
+        assert_eq!(pieces[1], TypedPiece::Key(VK_RETURN));
+        assert_eq!(pieces[2], TypedPiece::Key(VK_TAB));
+        assert!(matches!(pieces[3], TypedPiece::Char(_, 2)));
     }
 }

@@ -13,6 +13,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONDOWN,
 };
 
+/// Tag placed in `dwExtraInfo` of AresDive's own `SendInput` records (`"ARESDI"`),
+/// ported from Freefall's `OUR_TAG` / `EXTRA_INFO` pattern so low-level hooks can
+/// distinguish agent-injected input from human or assistive-tool input.
+pub(crate) const ARESDIVE_EXTRA_INFO: usize = 0x4152_4553_4449;
+
 static STOP: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
 static WATCHED_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -54,14 +59,16 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let msg = wparam.0 as u32;
         if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
             let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            if event.flags.0 & LLKHF_INJECTED.0 == 0 && target_is_foreground() {
+            let is_agent = event.dwExtraInfo == ARESDIVE_EXTRA_INFO;
+            let is_injected = is_agent || (event.flags.0 & LLKHF_INJECTED.0 != 0);
+            if !is_injected && target_is_foreground() {
                 HUMAN_INPUT.store(true, Ordering::SeqCst);
             }
             if let Ok(mut keys) = KEYS.try_lock() {
                 if keys.event(
                     event.vkCode,
                     matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN),
-                    event.flags.0 & LLKHF_INJECTED.0 != 0,
+                    is_injected,
                     event.time,
                 ) {
                     crate::desktop::stop_speech();
@@ -84,7 +91,8 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL
         ) {
             let event = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-            if event.flags & LLMHF_INJECTED == 0 && target_is_foreground() {
+            let is_agent = event.dwExtraInfo == ARESDIVE_EXTRA_INFO;
+            if !is_agent && event.flags & LLMHF_INJECTED == 0 && target_is_foreground() {
                 HUMAN_INPUT.store(true, Ordering::SeqCst);
             }
         }

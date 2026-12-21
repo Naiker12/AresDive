@@ -83,22 +83,6 @@
         "shadow": false
       },
       {
-        "label": "overlay",
-        "title": "AresDive · Estado",
-        "url": "index.html?surface=overlay",
-        "x": 24,
-        "y": 24,
-        "width": 340,
-        "height": 76,
-        "visible": false,
-        "transparent": true,
-        "decorations": false,
-        "resizable": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": false
-      },
-      {
         "label": "pointer-layer",
         "title": "AresDive · Guía",
         "url": "index.html?surface=pointer-layer",

@@ -12,7 +12,6 @@ import { Actions } from "./actions";
 import { Confirmation } from "./confirmation";
 import { Settings } from "./settings";
 import { defaults, type Preferences, usePreferences, useVisualEvents } from "./preferences";
-import { AgentOverlay } from "./agent-overlay";
 import { PointerLayer } from "./pointer-layer";
 import appLogo from "@/assets/brand/aresdive-logo.svg";
 import darkAppLogo from "@/assets/brand/aresdive-logo-dark.svg";
@@ -27,8 +26,8 @@ function App() {
   const [modelProfile, setModelProfile] = useState(defaults);
   useEffect(() => {
     let active = true; let dispose: (() => void) | undefined;
-    void invoke<Preferences>("load_preferences").then(p => { if(active) setModelProfile(p); }).catch(() => undefined);
-    void listen<Preferences>("preferences:changed", e => setModelProfile(e.payload)).then(fn => { if(active) dispose = fn; else fn(); });
+    void invoke<Preferences>("load_preferences").then(p => { if (active) setModelProfile(p); }).catch(() => undefined);
+    void listen<Preferences>("preferences:changed", e => setModelProfile(e.payload)).then(fn => { if (active) dispose = fn; else fn(); });
     return () => { active = false; dispose?.(); };
   }, []);
   const [observation, setObservation] = useState<Observation | null>(null);
@@ -84,23 +83,23 @@ function App() {
     catch (err) { setNotice(String(err)); }
   }
   return <main className="dashboard dashboard-home">
-    <header className="dashboard-heading"><div className="brand-heading"><picture className="brand-logo"><source srcSet={darkAppLogo} media="(prefers-color-scheme: dark)"/><img className="brand-wordmark" src={appLogo} alt="AresDive"/></picture><p>Asistente de voz para Windows</p></div><Button variant="outline" size="sm" onClick={() => void invoke("show_settings")}><Settings2 data-icon="inline-start"/> Ajustes</Button></header>
+    <header className="dashboard-heading"><div className="brand-heading"><picture className="brand-logo"><source srcSet={darkAppLogo} media="(prefers-color-scheme: dark)" /><img className="brand-wordmark" src={appLogo} alt="AresDive" /></picture><p>Asistente de voz para Windows</p></div><Button variant="outline" size="sm" onClick={() => void invoke("show_settings")}><Settings2 data-icon="inline-start" /> Ajustes</Button></header>
     <section className="voice-welcome">
-      <span className="voice-welcome-mark"><Mic aria-hidden="true"/></span>
+      <span className="voice-welcome-mark"><Mic aria-hidden="true" /></span>
       <div><span className="eyebrow">ARESDIVE · VOZ</span><h1>Habla para empezar</h1><p>Abre la barra y pulsa el micrófono. Tu petición se transcribe para iniciar la tarea.</p></div>
-      <Button className="voice-welcome-action" onClick={() => void invoke("show_command_bar")}><Mic data-icon="inline-start"/> Hablar</Button>
-      {modelProfile.shortcuts && <small>Atajo <kbd>{modelProfile.talk_key.replace("Space","Espacio").replace("Key","")}</kbd></small>}
+      <Button className="voice-welcome-action" onClick={() => void invoke("show_command_bar")}><Mic data-icon="inline-start" /> Hablar</Button>
+      {modelProfile.shortcuts && <small>Atajo <kbd>{modelProfile.talk_key.replace("Space", "Espacio").replace("Key", "")}</kbd></small>}
     </section>
     <section className="panel observation" aria-label="Herramientas de inspección local">
-      <div className="panel-title"><div><ScanSearch aria-hidden="true"/><strong>Herramientas de ventana</strong></div><span className="phase">Solo lectura · local</span></div>
+      <div className="panel-title"><div><ScanSearch aria-hidden="true" /><strong>Herramientas de ventana</strong></div><span className="phase">Solo lectura · local</span></div>
       <p>La inspección y la captura solo se realizan cuando las solicitas. Los datos permanecen en esta ventana.</p>
-      <div className="dashboard-tools"><Button variant="outline" onClick={() => void inspect()} disabled={inspecting}>{inspecting ? "Esperando ventana…" : <><ScanSearch data-icon="inline-start"/> Inspeccionar</>}</Button>
-      {inspecting && <button className="secondary" onClick={() => void cancelInspection()}>Cancelar inspección</button>}
-      <Button variant="outline" onClick={() => void capture()} disabled={inspecting}><Camera data-icon="inline-start"/> Capturar ventana</Button></div>
+      <div className="dashboard-tools"><Button variant="outline" onClick={() => void inspect()} disabled={inspecting}>{inspecting ? "Esperando ventana…" : <><ScanSearch data-icon="inline-start" /> Inspeccionar</>}</Button>
+        {inspecting && <button className="secondary" onClick={() => void cancelInspection()}>Cancelar inspección</button>}
+        <Button variant="outline" onClick={() => void capture()} disabled={inspecting}><Camera data-icon="inline-start" /> Capturar ventana</Button></div>
       <p role="status" className="dashboard-notice">{notice}</p>
-      {preview && <div><p>Proceso {preview.process_id} · {preview.width} × {preview.height}</p><img className="preview" src={preview.data_url} alt="Captura local de la ventana seleccionada"/><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Borrar captura</Button></div>}
-      {observation && <><p>Proceso {observation.process_id} · {observation.elements.length} controles{observation.truncated ? " · vista limitada" : ""}</p><ol className="tree">{observation.elements.map(element => <li key={element.id} style={{paddingLeft: `${element.depth * 12}px`}}><code>#{element.id} · {element.name || "(sin nombre)"}</code></li>)}</ol></>}
-    </section><footer className="dashboard-footer"><span className="privacy-dot"/> El micrófono se activa al pulsar · {modelProfile.provider}{modelProfile.model ? ` · ${modelProfile.model}` : ""}</footer>
+      {preview && <div><p>Proceso {preview.process_id} · {preview.width} × {preview.height}</p><img className="preview" src={preview.data_url} alt="Captura local de la ventana seleccionada" /><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Borrar captura</Button></div>}
+      {observation && <><p>Proceso {observation.process_id} · {observation.elements.length} controles{observation.truncated ? " · vista limitada" : ""}</p><ol className="tree">{observation.elements.map(element => <li key={element.id} style={{ paddingLeft: `${element.depth * 12}px` }}><code>#{element.id} · {element.name || "(sin nombre)"}</code></li>)}</ol></>}
+    </section><footer className="dashboard-footer"><span className="privacy-dot" /> El micrófono se activa al pulsar · {modelProfile.provider}{modelProfile.model ? ` · ${modelProfile.model}` : ""}</footer>
   </main>;
 }
 
@@ -111,18 +110,17 @@ const isActions = new URLSearchParams(window.location.search).get("surface") ===
 const isNotice = new URLSearchParams(window.location.search).get("surface") === "notice";
 const isSettings = new URLSearchParams(window.location.search).get("surface") === "settings";
 const isCommandBar = new URLSearchParams(window.location.search).get("surface") === "command-bar";
-const isOverlay = new URLSearchParams(window.location.search).get("surface") === "overlay";
 const isPointerLayer = new URLSearchParams(window.location.search).get("surface") === "pointer-layer";
-document.documentElement.dataset.surface = isConfirmation ? "confirmation" : isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isOverlay ? "overlay" : isSettings ? "settings" : "dashboard";
+document.documentElement.dataset.surface = isConfirmation ? "confirmation" : isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isSettings ? "settings" : "dashboard";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domAnimation}>
-      {!isPointerLayer && !isNotice && !isActions && !isConfirmation && <PreferencesRoot />}
-      {(isPointerLayer || isNotice || isActions || isConfirmation) && <VisualEventsRoot />}
-      {isConfirmation ? <Confirmation /> : isActions ? <Actions /> : isNotice ? <Notice /> : isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : isOverlay ? <AgentOverlay /> : <App />}
-      {!isConfirmation && !isActions && !isNotice && !isCommandBar && !isOverlay && !isPointerLayer && <Toaster position="bottom-right" />}
+        {!isPointerLayer && !isNotice && !isActions && !isConfirmation && <PreferencesRoot />}
+        {(isPointerLayer || isNotice || isActions || isConfirmation) && <VisualEventsRoot />}
+        {isConfirmation ? <Confirmation /> : isActions ? <Actions /> : isNotice ? <Notice /> : isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : <App />}
+        {!isConfirmation && !isActions && !isNotice && !isCommandBar && !isPointerLayer && <Toaster position="bottom-right" />}
       </LazyMotion>
     </MotionConfig>
   </React.StrictMode>,

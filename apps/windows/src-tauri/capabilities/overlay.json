@@ -1,8 +1,0 @@
-{
-  "identifier": "overlay",
-  "description": "Solo escucha eventos de estado; sin comandos de la aplicación",
-  "windows": ["overlay"],
-  "permissions": [
-    "core:event:default"
-  ]
-}
