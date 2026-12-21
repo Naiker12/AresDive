@@ -1,22 +1,34 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import os
 import socket as pysocket
 import sys
 import time
+from collections import OrderedDict
 from pathlib import Path
+from typing import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from .auth import accept_authenticated, token_valid
 from .budget import BudgetExceeded, TaskBudget, daily_tokens
+from .frame_ring import ChangeGate, FrameRing, ScreenFrame
 from .grammar import InvalidCommand, LineParser
+from .live import (
+    LIVE_SYSTEM_PROMPT,
+    LIVE_TOOLS,
+    LiveStartRequest,
+    create_live_adapter,
+    gate_tool_call,
+    is_stop_utterance,
+)
 from .stream_guard import StreamGuard
 from .policy import Decision, evaluate, normalize
 from .protocol import (Command, CommandResult, ConfirmRequest, ConfirmResponse, Error,
-                       Hello, State, Stop, TaskOutcome, TaskStart, adapter, envelope, new_id)
+                       Hello, State, Stop, Target, TaskOutcome, TaskStart, adapter, envelope, new_id)
 from .metrics import append_timing_record
 from .provider import PlannerProvider
 from .real_provider import FallbackProvider, ProviderConfig, ProviderError, RealProvider
@@ -26,6 +38,10 @@ app = FastAPI(title='AresDive Brain', docs_url=None, redoc_url=None, openapi_url
 # Optional injection point used by deterministic protocol tests. Production sessions
 # must send their real provider profile from the native client.
 provider: PlannerProvider | None = None
+live_adapter_factory: Callable[[LiveStartRequest], object] = create_live_adapter
+
+MAX_LIVE_AUDIO_CHUNK_BYTES = 512 * 1024
+MAX_LIVE_FRAME_URL_CHARS = 2_000_000
 
 
 class TaskStopped(Exception):
@@ -143,6 +159,421 @@ async def provider_test(ws: WebSocket):
     except WebSocketDisconnect:
         return
     finally:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass
+
+
+@app.websocket('/live')
+async def live_socket(ws: WebSocket):
+    """Authenticated opt-in Live/Realtime voice + differential frame session.
+
+    Every tool call emitted by Gemini Live or OpenAI Realtime (`act`, `draw`, `say`)
+    is routed through `gate_tool_call` (same grammar, app exclusions, and R2/R3
+    single-use confirmation cards as `/ws`).
+    """
+    if not await accept_authenticated(ws):
+        return
+    task_id = new_id()
+    live_adapter = None
+    send_lock = asyncio.Lock()
+
+    async def ws_send_dict(payload: dict) -> None:
+        async with send_lock:
+            await ws.send_json(payload)
+
+    async def ws_send_msg(message) -> None:
+        await ws_send_dict(message.model_dump())
+
+    try:
+        try:
+            raw_start = await asyncio.wait_for(ws.receive_json(), timeout=10)
+            req = LiveStartRequest.model_validate(raw_start)
+        except (ValidationError, ValueError, TimeoutError):
+            await ws_send_msg(
+                Error(
+                    **envelope(),
+                    code='invalid_message',
+                    message='Solicitud de inicio Live no válida.',
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason='invalid_live_start'),
+                )
+            )
+            return
+
+        if not req.consent_granted:
+            await ws_send_msg(
+                Error(
+                    **envelope(),
+                    code='consent_required',
+                    message='El modo Live requiere consentimiento explícito para enviar audio y pantalla.',
+                    outcome=TaskOutcome(
+                        task=task_id,
+                        verdict='blocked',
+                        blocked=1,
+                        reason='Falta consentimiento explícito para modo Live',
+                    ),
+                )
+            )
+            return
+
+        try:
+            live_adapter = live_adapter_factory(req)
+            await live_adapter.connect(system_instruction=LIVE_SYSTEM_PROMPT, tools=LIVE_TOOLS)
+        except (ProviderError, ValidationError, ValueError) as exc:
+            msg = str(exc) if isinstance(exc, ProviderError) else 'Configuración Live no válida.'
+            await ws_send_msg(
+                Error(
+                    **envelope(),
+                    code='provider_error',
+                    message=msg,
+                    outcome=TaskOutcome(task=task_id, verdict='error', reason=msg[:200] or 'live_connect_error'),
+                )
+            )
+            return
+
+        await ws_send_dict(
+            {
+                'type': 'live_ready',
+                'task': task_id,
+                'provider': req.provider,
+                'model': req.model.strip(),
+            }
+        )
+
+        gate = ChangeGate()
+        ring = FrameRing(size=8)
+        blocked_apps = frozenset(
+            a.strip().casefold() for a in os.environ.get('ARESDIVE_BLOCKED_APPS', '').split(',') if a.strip()
+        )
+        state = {
+            'target': req.target,
+            'frame_epoch': req.frame_epoch,
+            'intent': req.user_intent.strip(),
+            'heard_stop': False,
+            'executed': 0,
+            'simulated': 0,
+            'blocked': 0,
+            'frames_skipped': 0,
+        }
+        answered_calls: OrderedDict[str, dict] = OrderedDict()
+        confirm_queue: asyncio.Queue[ConfirmResponse | None] = asyncio.Queue()
+        cmd_result_queue: asyncio.Queue[CommandResult | None] = asyncio.Queue()
+        stop_event = asyncio.Event()
+
+        async def wait_or_stop(queue: asyncio.Queue, timeout_s: float):
+            getter = asyncio.create_task(queue.get())
+            stopper = asyncio.create_task(stop_event.wait())
+            try:
+                done, _ = await asyncio.wait(
+                    {getter, stopper},
+                    timeout=timeout_s,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    raise asyncio.TimeoutError()
+                if stopper in done:
+                    return None
+                return getter.result()
+            finally:
+                for pending in (getter, stopper):
+                    if not pending.done():
+                        pending.cancel()
+                await asyncio.gather(getter, stopper, return_exceptions=True)
+
+        async def client_reader() -> None:
+            while not stop_event.is_set():
+                try:
+                    incoming = await ws.receive()
+                except WebSocketDisconnect:
+                    stop_event.set()
+                    return
+                if incoming.get('type') == 'websocket.disconnect':
+                    stop_event.set()
+                    return
+                if incoming.get('bytes') is not None:
+                    pcm = incoming['bytes']
+                    if len(pcm) <= MAX_LIVE_AUDIO_CHUNK_BYTES:
+                        state['heard_stop'] = False
+                        await live_adapter.send_audio(pcm, 16_000)
+                    continue
+                text_data = incoming.get('text')
+                if not text_data:
+                    continue
+                try:
+                    payload = json.loads(text_data)
+                except ValueError:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                msg_type = payload.get('type')
+                if msg_type == 'stop':
+                    state['heard_stop'] = True
+                    stop_event.set()
+                    return
+                if msg_type == 'audio':
+                    b64 = payload.get('pcm_b64', '')
+                    rate = payload.get('sample_rate', 16_000)
+                    if isinstance(b64, str) and b64 and isinstance(rate, int) and 8_000 <= rate <= 48_000:
+                        try:
+                            pcm = base64.b64decode(b64, validate=True)
+                        except ValueError:
+                            continue
+                        if len(pcm) <= MAX_LIVE_AUDIO_CHUNK_BYTES:
+                            state['heard_stop'] = False
+                            await live_adapter.send_audio(pcm, rate)
+                elif msg_type == 'frame':
+                    data_url = payload.get('data_url', '')
+                    if not isinstance(data_url, str) or not data_url or len(data_url) > MAX_LIVE_FRAME_URL_CHARS:
+                        continue
+                    try:
+                        frame = ScreenFrame.from_data_url(data_url)
+                    except ValueError:
+                        continue
+                    keep, _, _ = gate.check(frame)
+                    ring.push(frame)
+                    if keep:
+                        await live_adapter.send_frame(frame)
+                    else:
+                        state['frames_skipped'] += 1
+                elif msg_type == 'intent':
+                    text = payload.get('text', '')
+                    if isinstance(text, str) and text.strip():
+                        if is_stop_utterance(text):
+                            state['heard_stop'] = True
+                            await ws_send_dict({'type': 'live_interrupted', 'reason': 'user_stop'})
+                        else:
+                            state['heard_stop'] = False
+                            state['intent'] = text.strip()[:4096]
+                elif msg_type == 'target_update':
+                    raw_target = payload.get('target')
+                    raw_epoch = payload.get('frame_epoch')
+                    try:
+                        if isinstance(raw_target, dict):
+                            state['target'] = Target.model_validate(raw_target)
+                        if isinstance(raw_epoch, int) and raw_epoch >= 0:
+                            state['frame_epoch'] = raw_epoch
+                    except ValidationError:
+                        continue
+                elif msg_type == 'confirm_response':
+                    try:
+                        await confirm_queue.put(ConfirmResponse.model_validate(payload))
+                    except ValidationError:
+                        continue
+                elif msg_type == 'command_result':
+                    try:
+                        await cmd_result_queue.put(CommandResult.model_validate(payload))
+                    except ValidationError:
+                        continue
+
+        async def upstream_events() -> None:
+            async for ev in live_adapter.events():
+                if stop_event.is_set():
+                    return
+                if ev.kind == 'closed':
+                    stop_event.set()
+                    return
+                if ev.kind == 'error':
+                    await ws_send_msg(
+                        Error(
+                            **envelope(),
+                            code='provider_error',
+                            message=ev.text or 'Error en sesión Live.',
+                        )
+                    )
+                    continue
+                if ev.kind == 'transcript_in':
+                    if ev.text.strip():
+                        if is_stop_utterance(ev.text):
+                            state['heard_stop'] = True
+                            await ws_send_dict({'type': 'live_interrupted', 'reason': 'user_stop'})
+                        else:
+                            state['heard_stop'] = False
+                            state['intent'] = ev.text.strip()[:4096]
+                        await ws_send_dict(
+                            {
+                                'type': 'live_transcript',
+                                'role': 'user',
+                                'text': ev.text,
+                                'final': ev.final,
+                            }
+                        )
+                elif ev.kind == 'transcript_out':
+                    if not state['heard_stop'] and ev.text:
+                        await ws_send_dict(
+                            {
+                                'type': 'live_transcript',
+                                'role': 'assistant',
+                                'text': ev.text,
+                                'final': ev.final,
+                            }
+                        )
+                elif ev.kind == 'audio_out':
+                    if req.speak and not state['heard_stop'] and ev.audio:
+                        await ws_send_dict(
+                            {
+                                'type': 'live_audio',
+                                'pcm_b64': base64.b64encode(ev.audio).decode('ascii'),
+                                'sample_rate': 24_000,
+                            }
+                        )
+                elif ev.kind in {'interrupted', 'tool_cancel'}:
+                    await ws_send_dict({'type': 'live_interrupted', 'reason': 'barge_in'})
+                elif ev.kind == 'tool_call':
+                    if ev.call_id and ev.call_id in answered_calls:
+                        await live_adapter.send_tool_result(
+                            ev.call_id, ev.name, answered_calls[ev.call_id]
+                        )
+                        continue
+                    if state['heard_stop']:
+                        stopped_res = {'results': ['refused: user said stop']}
+                        if ev.call_id:
+                            answered_calls[ev.call_id] = stopped_res
+                        await live_adapter.send_tool_result(ev.call_id, ev.name, stopped_res)
+                        continue
+
+                    verdicts = gate_tool_call(
+                        ev,
+                        state['intent'],
+                        state['target'],
+                        blocked_apps,
+                    )
+                    line_results: list[str] = []
+                    batch_denied = False
+                    for verdict in verdicts:
+                        if batch_denied:
+                            line_results.append('skipped: an earlier action in this batch was denied')
+                            continue
+                        kind = verdict.line.split()[0] if verdict.line.strip() else ev.name
+                        audit(task_id, kind, verdict.risk or 'R3', verdict.decision, 'live_evaluated')
+                        if verdict.decision == 'deny':
+                            state['blocked'] += 1
+                            batch_denied = True
+                            line_results.append(f'denied: {verdict.reason}')
+                            await ws_send_dict(
+                                {
+                                    'type': 'live_action_blocked',
+                                    'line': verdict.line,
+                                    'reason': verdict.reason,
+                                }
+                            )
+                            continue
+                        if verdict.decision == 'confirm':
+                            if req.mode == 'dry-run':
+                                state['simulated'] += 1
+                                line_results.append(f'{verdict.line} (simulated_confirm)')
+                                continue
+                            confirm_req = ConfirmRequest(
+                                **envelope(),
+                                task=task_id,
+                                action=verdict.line,
+                                target=state['target'],
+                                risk=verdict.risk or 'R3',
+                                reason=verdict.reason,
+                                timeout_s=20,
+                            )
+                            await ws_send_msg(confirm_req)
+                            try:
+                                reply = await wait_or_stop(confirm_queue, confirm_req.timeout_s)
+                            except asyncio.TimeoutError:
+                                state['blocked'] += 1
+                                batch_denied = True
+                                audit(task_id, kind, verdict.risk or 'R3', 'confirm', 'timeout')
+                                line_results.append('denied: confirmation_timeout')
+                                await ws_send_dict(
+                                    {
+                                        'type': 'live_action_blocked',
+                                        'line': verdict.line,
+                                        'reason': 'Confirmation expired',
+                                    }
+                                )
+                                continue
+                            if reply is None:
+                                return
+                            accepted = reply.request_id == confirm_req.id and reply.accepted
+                            audit(
+                                task_id,
+                                kind,
+                                verdict.risk or 'R3',
+                                'confirm',
+                                'accepted' if accepted else 'rejected',
+                            )
+                            if not accepted:
+                                state['blocked'] += 1
+                                batch_denied = True
+                                line_results.append('denied: confirmation_rejected')
+                                await ws_send_dict(
+                                    {
+                                        'type': 'live_action_blocked',
+                                        'line': verdict.line,
+                                        'reason': 'Confirmation rejected',
+                                    }
+                                )
+                                continue
+
+                        cmd = Command(
+                            **envelope(),
+                            task=task_id,
+                            target=state['target'],
+                            line=verdict.line,
+                            frame_epoch=state['frame_epoch'],
+                        )
+                        await ws_send_msg(cmd)
+                        try:
+                            cmd_reply = await wait_or_stop(cmd_result_queue, 30.0)
+                        except asyncio.TimeoutError:
+                            batch_denied = True
+                            line_results.append('error: client_timeout')
+                            continue
+                        if cmd_reply is None:
+                            return
+                        if cmd_reply.cmd_id != cmd.id or not cmd_reply.ok:
+                            batch_denied = True
+                            line_results.append(f"error: {cmd_reply.error or 'command_failed'}")
+                            continue
+                        if cmd_reply.frame_epoch is not None and cmd_reply.frame_epoch > state['frame_epoch']:
+                            state['frame_epoch'] = cmd_reply.frame_epoch
+                        if req.mode == 'dry-run':
+                            state['simulated'] += 1
+                        else:
+                            state['executed'] += 1
+                        line_results.append(f'{verdict.line} (ok)')
+
+                    tool_payload = {'results': line_results}
+                    if ev.call_id:
+                        answered_calls[ev.call_id] = tool_payload
+                        while len(answered_calls) > 64:
+                            answered_calls.popitem(last=False)
+                    await live_adapter.send_tool_result(ev.call_id, ev.name, tool_payload)
+
+        reader_task = asyncio.create_task(client_reader())
+        events_task = asyncio.create_task(upstream_events())
+        try:
+            await asyncio.wait({reader_task, events_task}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stop_event.set()
+            for t in (reader_task, events_task):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(reader_task, events_task, return_exceptions=True)
+
+        if state['heard_stop']:
+            outcome = TaskOutcome(
+                task=task_id,
+                verdict='stopped',
+                executed=state['executed'],
+                simulated=state['simulated'],
+                blocked=state['blocked'],
+            )
+            try:
+                await ws_send_msg(State(**envelope(), state='idle', task=task_id, outcome=outcome))
+            except Exception:
+                pass
+    except WebSocketDisconnect:
+        return
+    finally:
+        if live_adapter is not None:
+            await live_adapter.close()
         try:
             await ws.close()
         except RuntimeError:

@@ -6,8 +6,26 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
+    UIA_IsDialogPropertyId, UIA_PROPERTY_ID, UIA_WindowIsModalPropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+/// Classic Win32 dialog box class (`MessageBox`, common dialogs, `DialogBox`).
+pub const DIALOG_CLASS: &str = "#32770";
+pub const UIA_WINDOW_CONTROL_TYPE: i32 = 50032;
+
+/// True when an accessibility node represents an active modal or alert dialog
+/// (classic Win32 `#32770` window, `WindowPattern.IsModal`, or `UIA_IsDialog`).
+pub fn is_dialog_node(
+    control_type: i32,
+    class_name: &str,
+    is_dialog_prop: bool,
+    is_modal_prop: bool,
+) -> bool {
+    is_dialog_prop
+        || is_modal_prop
+        || (control_type == UIA_WINDOW_CONTROL_TYPE && class_name == DIALOG_CLASS)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ElementRect {
@@ -27,6 +45,8 @@ pub struct Element {
     pub automation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rect: Option<ElementRect>,
+    #[serde(default)]
+    pub dialog: bool,
 }
 
 /// Mask obvious sensitive patterns (emails, long digit runs, API tokens) before sending
@@ -119,7 +139,7 @@ pub(crate) fn inspect_window(hwnd: HWND) -> Result<Observation, String> {
         .map_err(|_| "No se pudo leer el árbol de accesibilidad.")?;
     let mut elements = Vec::new();
     let mut truncated = false;
-    walk(&walker, &root, 0, &mut elements, &mut truncated)?;
+    walk(&walker, &root, 0, false, &mut elements, &mut truncated)?;
     let mut current_pid = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut current_pid));
@@ -183,10 +203,18 @@ pub(crate) fn bind_observation(
     Ok((target, observation, mapping))
 }
 
+unsafe fn current_bool_property(element: &IUIAutomationElement, prop: UIA_PROPERTY_ID) -> bool {
+    unsafe { element.GetCurrentPropertyValue(prop) }
+        .ok()
+        .and_then(|v| bool::try_from(&v).ok())
+        .unwrap_or(false)
+}
+
 fn walk(
     walker: &IUIAutomationTreeWalker,
     element: &IUIAutomationElement,
     depth: u8,
+    under_dialog: bool,
     output: &mut Vec<Element>,
     truncated: &mut bool,
 ) -> Result<(), String> {
@@ -213,6 +241,16 @@ fn walk(
     let control_type = unsafe { element.CurrentControlType() }
         .map(|v| v.0)
         .unwrap_or(0);
+    let dialog = if password {
+        false
+    } else {
+        let class_name = unsafe { element.CurrentClassName() }
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let is_dialog_prop = unsafe { current_bool_property(element, UIA_IsDialogPropertyId) };
+        let is_modal_prop = unsafe { current_bool_property(element, UIA_WindowIsModalPropertyId) };
+        under_dialog || is_dialog_node(control_type, &class_name, is_dialog_prop, is_modal_prop)
+    };
     let automation_id = if password {
         None
     } else {
@@ -247,6 +285,7 @@ fn walk(
         password,
         automation_id,
         rect,
+        dialog,
     });
     let mut child = optional_element(unsafe { walker.GetFirstChildElement(element) })?;
     if depth >= MAX_DEPTH {
@@ -260,7 +299,7 @@ fn walk(
             *truncated = true;
             break;
         }
-        walk(walker, &node, depth + 1, output, truncated)?;
+        walk(walker, &node, depth + 1, dialog, output, truncated)?;
         child = optional_element(unsafe { walker.GetNextSiblingElement(&node) })?;
     }
     Ok(())
@@ -426,6 +465,15 @@ mod tests {
             0x80040201u32 as i32,
         )));
         assert!(optional_element(unavailable).is_err());
+    }
+
+    #[test]
+    fn detects_classic_win32_and_modern_uia_dialogs() {
+        assert!(is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "#32770", false, false));
+        assert!(!is_dialog_node(50000, "#32770", false, false));
+        assert!(is_dialog_node(50033, "Chrome_WidgetWin_1", true, false));
+        assert!(is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "CustomModal", false, true));
+        assert!(!is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "Notepad", false, false));
     }
     #[test]
     #[ignore = "requires a Windows desktop and fixture variables"]

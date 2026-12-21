@@ -673,6 +673,9 @@ fn start_task(
                             if let Some(r) = e.rect {
                                 item["rect"] = json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
                             }
+                            if e.dialog {
+                                item["dialog"] = json!(true);
+                            }
                             item
                         })
                         .collect();
@@ -1056,6 +1059,9 @@ fn run_session<R: Runtime>(
                                         });
                                         if let Some(r) = e.rect {
                                             item["rect"] = json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
+                                        }
+                                        if e.dialog {
+                                            item["dialog"] = json!(true);
                                         }
                                         item
                                     })

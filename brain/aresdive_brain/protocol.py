@@ -35,6 +35,7 @@ class ObservedElement(BaseModel):
     name: str = Field(max_length=256)
     control_type: int
     rect: ElementRect | None = None
+    dialog: bool = False
 
 class TaskStart(Base):
     type: Literal["task_start"] = "task_start"

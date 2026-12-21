@@ -79,6 +79,7 @@ export interface ObservedElement {
   "name": string;
   "control_type": number;
   "rect"?: ElementRect | null;
+  "dialog"?: boolean;
 }
 
 export interface State {

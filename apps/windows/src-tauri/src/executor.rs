@@ -17,9 +17,12 @@ use windows::{
         System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::{
             Accessibility::{
-                CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-                IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_InvokePatternId,
-                UIA_ValuePatternId,
+                CUIAutomation, IUIAutomation, IUIAutomationElement,
+                IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+                IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
+                IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+                UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
+                UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
             },
             WindowsAndMessaging::GetWindowThreadProcessId,
         },
@@ -479,6 +482,69 @@ fn collect(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ElementPatterns {
+    pub invoke: bool,
+    pub toggle: bool,
+    pub selection_item: bool,
+    pub expand_collapse: bool,
+    pub legacy_default_action: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PressPattern {
+    Invoke,
+    Toggle,
+    Select,
+    Expand,
+    LegacyDefaultAction,
+}
+
+/// Deterministically chooses one UIA press pattern without blind fall-through.
+/// Ported from Freefall `clients/windows/src/uia.rs` (`plan_act`).
+pub(crate) fn choose_press_pattern(p: ElementPatterns) -> Result<PressPattern, &'static str> {
+    if p.invoke {
+        Ok(PressPattern::Invoke)
+    } else if p.toggle {
+        Ok(PressPattern::Toggle)
+    } else if p.selection_item {
+        Ok(PressPattern::Select)
+    } else if p.expand_collapse {
+        Ok(PressPattern::Expand)
+    } else if p.legacy_default_action {
+        Ok(PressPattern::LegacyDefaultAction)
+    } else {
+        Err("El control no se puede pulsar.")
+    }
+}
+
+fn query_element_patterns(element: &IUIAutomationElement) -> ElementPatterns {
+    unsafe {
+        ElementPatterns {
+            invoke: element
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                .is_ok(),
+            toggle: element
+                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                .is_ok(),
+            selection_item: element
+                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                .is_ok(),
+            expand_collapse: element
+                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
+                )
+                .is_ok(),
+            legacy_default_action: element
+                .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                    UIA_LegacyIAccessiblePatternId,
+                )
+                .and_then(|p| p.CurrentDefaultAction())
+                .is_ok_and(|a| !a.is_empty()),
+        }
+    }
+}
+
 pub(crate) fn execute(
     target: Target,
     action: Action,
@@ -538,23 +604,67 @@ pub(crate) fn execute(
     }
     match text {
         Some(text) => {
-            let pattern: IUIAutomationValuePattern =
-                unsafe { element.GetCurrentPatternAs(UIA_ValuePatternId) }
+            if let Ok(pattern) =
+                unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+            {
+                if unsafe { pattern.CurrentIsReadOnly() }
+                    .map(|b| b.as_bool())
+                    .unwrap_or(true)
+                {
+                    return Err("El control es de solo lectura.");
+                }
+                unsafe { pattern.SetValue(&BSTR::from(text.as_str())) }
+                    .map_err(|_| "No se pudo escribir.")?;
+                let observed = unsafe { pattern.CurrentValue() }
+                    .map_err(|_| "No se pudo verificar el texto.")?;
+                if observed.to_string() != text {
+                    return Err("El texto no se pudo verificar.");
+                }
+            } else if let Ok(legacy) = unsafe {
+                element.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                    UIA_LegacyIAccessiblePatternId,
+                )
+            } {
+                unsafe { legacy.SetValue(&BSTR::from(text.as_str())) }
                     .map_err(|_| "El control no acepta texto.")?;
-            unsafe { pattern.SetValue(&BSTR::from(text.as_str())) }
-                .map_err(|_| "No se pudo escribir.")?;
-            let observed =
-                unsafe { pattern.CurrentValue() }.map_err(|_| "No se pudo verificar el texto.")?;
-            if observed.to_string() != text {
-                return Err("El texto no se pudo verificar.");
+                let observed = unsafe { legacy.CurrentValue() }
+                    .map_err(|_| "No se pudo verificar el texto.")?;
+                if observed.to_string() != text {
+                    return Err("El texto no se pudo verificar.");
+                }
+            } else {
+                return Err("El control no acepta texto.");
             }
         }
         None => {
-            let pattern: IUIAutomationInvokePattern =
-                unsafe { element.GetCurrentPatternAs(UIA_InvokePatternId) }
-                    .map_err(|_| "El control no se puede pulsar.")?;
-            unsafe { pattern.Invoke() }.map_err(|_| "No se pudo pulsar el control.")?;
-            // Invoke has no generic success oracle; callers must reobserve the UI.
+            let chosen = choose_press_pattern(query_element_patterns(element))?;
+            unsafe {
+                match chosen {
+                    PressPattern::Invoke => element
+                        .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                        .and_then(|p| p.Invoke()),
+                    PressPattern::Toggle => element
+                        .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                        .and_then(|p| p.Toggle()),
+                    PressPattern::Select => element
+                        .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                            UIA_SelectionItemPatternId,
+                        )
+                        .and_then(|p| p.Select()),
+                    PressPattern::Expand => element
+                        .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                            UIA_ExpandCollapsePatternId,
+                        )
+                        .and_then(|p| p.Expand()),
+                    PressPattern::LegacyDefaultAction => element
+                        .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                            UIA_LegacyIAccessiblePatternId,
+                        )
+                        .and_then(|p| p.DoDefaultAction()),
+                }
+            }
+            .map_err(|_| "No se pudo pulsar el control.")?;
+            // Press patterns have no generic success oracle; callers must reobserve the UI.
         }
     }
     Ok(())
@@ -562,7 +672,7 @@ pub(crate) fn execute(
 
 #[cfg(test)]
 mod worker_tests {
-    use super::WorkerJob;
+    use super::{choose_press_pattern, ElementPatterns, PressPattern, WorkerJob};
     use std::{
         os::windows::process::CommandExt,
         process::Command,
@@ -597,5 +707,47 @@ mod worker_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn choose_press_pattern_prefers_modern_patterns_and_falls_back_to_legacy_msaa() {
+        assert_eq!(
+            choose_press_pattern(ElementPatterns {
+                invoke: true,
+                legacy_default_action: true,
+                ..Default::default()
+            }),
+            Ok(PressPattern::Invoke)
+        );
+        assert_eq!(
+            choose_press_pattern(ElementPatterns {
+                toggle: true,
+                legacy_default_action: true,
+                ..Default::default()
+            }),
+            Ok(PressPattern::Toggle)
+        );
+        assert_eq!(
+            choose_press_pattern(ElementPatterns {
+                selection_item: true,
+                ..Default::default()
+            }),
+            Ok(PressPattern::Select)
+        );
+        assert_eq!(
+            choose_press_pattern(ElementPatterns {
+                expand_collapse: true,
+                ..Default::default()
+            }),
+            Ok(PressPattern::Expand)
+        );
+        assert_eq!(
+            choose_press_pattern(ElementPatterns {
+                legacy_default_action: true,
+                ..Default::default()
+            }),
+            Ok(PressPattern::LegacyDefaultAction)
+        );
+        assert!(choose_press_pattern(ElementPatterns::default()).is_err());
     }
 }
