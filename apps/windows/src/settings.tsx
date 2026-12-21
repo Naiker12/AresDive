@@ -1,4 +1,5 @@
 import { useModelCatalog } from "./model-picker";
+import { LocalAgentsSection } from "@/components/local-agents-section";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import "./i18n";
@@ -749,6 +750,12 @@ export function Settings() {
                   profile={draft}
                   pendingAction={pendingKeys[profileKeyId(draft)]}
                   onQueueKey={queueKey}
+                />
+                <LocalAgentsSection
+                  onUseServer={(name, endpoint) => {
+                    change("provider", name);
+                    change("endpoint", endpoint);
+                  }}
                 />
               </Section>
               <Section title="Motor de voz" icon={AudioLines}>

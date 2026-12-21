@@ -69,6 +69,7 @@ fn main() {
                 "synthesize_speech",
                 "system_info",
                 "system_sample",
+                "detect_local_agents",
                 "telemetry_snapshot",
                 "test_provider_connection",
                 "test_speech_connection",

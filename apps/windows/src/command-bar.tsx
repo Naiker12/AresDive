@@ -1104,7 +1104,12 @@ ${text}`); } break;
                 title="Configuración"
                 onClick={() => {
                   voice.cancel();
-                  void invoke("toggle_settings").catch((e)=>{setActivity("Error");setNotice(String(e));setExpanded(true)});
+                  void invoke("toggle_settings").catch((e) => {
+                    const msg = String(e);
+                    setActivity("Error");
+                    setNotice(msg);
+                    void invoke("show_notice", { text: msg, kind: "error", key: "settings-error" }).catch(() => undefined);
+                  });
                 }}
               >
                 <Settings />

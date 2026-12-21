@@ -303,6 +303,12 @@
           "markdownDescription": "Enables the delete_whisper_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the detect_local_agents command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-detect-local-agents",
+          "markdownDescription": "Enables the detect_local_agents command without any pre-configured scope."
+        },
+        {
           "description": "Enables the dismiss_notice command without any pre-configured scope.",
           "type": "string",
           "const": "allow-dismiss-notice",
@@ -751,6 +757,12 @@
           "type": "string",
           "const": "deny-delete-whisper-model",
           "markdownDescription": "Denies the delete_whisper_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the detect_local_agents command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-detect-local-agents",
+          "markdownDescription": "Denies the detect_local_agents command without any pre-configured scope."
         },
         {
           "description": "Denies the dismiss_notice command without any pre-configured scope.",

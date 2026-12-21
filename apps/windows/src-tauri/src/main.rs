@@ -13,6 +13,7 @@ mod executor;
 mod history;
 mod input;
 mod install;
+mod local_agents;
 mod notifications;
 mod notice;
 mod observe;
@@ -1763,6 +1764,7 @@ fn main() {
             whisper::delete_whisper_model,
             install::install_status,
             install::cancel_install,
+            local_agents::detect_local_agents,
             providers::open_provider_portal,
             providers::list_providers,
             providers::voice_ready,
