@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirmation-visibility"
+description = "Enables the confirmation_visibility command without any pre-configured scope."
+commands.allow = ["confirmation_visibility"]
+
+[[permission]]
+identifier = "deny-confirmation-visibility"
+description = "Denies the confirmation_visibility command without any pre-configured scope."
+commands.deny = ["confirmation_visibility"]

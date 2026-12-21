@@ -279,6 +279,18 @@
           "markdownDescription": "Enables the confirm_action command without any pre-configured scope."
         },
         {
+          "description": "Enables the confirmation_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-confirmation-ready",
+          "markdownDescription": "Enables the confirmation_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the confirmation_visibility command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-confirmation-visibility",
+          "markdownDescription": "Enables the confirmation_visibility command without any pre-configured scope."
+        },
+        {
           "description": "Enables the delete_provider_key command without any pre-configured scope.",
           "type": "string",
           "const": "allow-delete-provider-key",
@@ -715,6 +727,18 @@
           "type": "string",
           "const": "deny-confirm-action",
           "markdownDescription": "Denies the confirm_action command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the confirmation_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-confirmation-ready",
+          "markdownDescription": "Denies the confirmation_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the confirmation_visibility command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-confirmation-visibility",
+          "markdownDescription": "Denies the confirmation_visibility command without any pre-configured scope."
         },
         {
           "description": "Denies the delete_provider_key command without any pre-configured scope.",

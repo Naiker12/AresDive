@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, m } from "motion/react";
-import { Mic, Settings, Square, X, LoaderCircle, Keyboard, Send } from "lucide-react";
+import { Mic, Settings, Square, X, LoaderCircle, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVoice } from "./use-voice";
 import { useListenSession } from "./use-listen-session";
@@ -17,6 +18,8 @@ import type {
   ConfirmRequest,
 } from "../../../packages/protocol/message";
 import { AgentMark } from "@/components/agent-mark";
+import { uiLabels, validUiState, type UiState } from "./ui-state";
+import { noticeFor } from "./human-notice";
 import { decisionMatches } from "./actions-guards";
 import { updateTarget, updateResult, type TaskStep } from "./task-steps";
 import type { ProviderStatusInfo } from "./actions";
@@ -142,7 +145,8 @@ function formatOutcomeMessage(
 }
 
 export function CommandBar() {
-  const [open, setOpen] = useState(!isTauri());
+  // Tauri hides the native window until ready. Render before its first show event.
+  const [open, setOpen] = useState(true);
   const [bubble, setBubble] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [partial,setPartial]=useState("");
@@ -150,6 +154,9 @@ export function CommandBar() {
   const [speaking, setSpeaking] = useState(false);
   const [profile, setProfile] = useState(defaults);
   const [busy, setBusy] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
+  const submitting = useRef(false);
+  const [uiState, setUiState] = useState<UiState>("idle");
   const [notice, setNotice] = useState("");
   const [activity,setActivity]=useState("");
   const [steps, setSteps] = useState<TaskStep[]>([]);
@@ -174,7 +181,6 @@ export function CommandBar() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastProviderError, setLastProviderError] = useState<string | null>(null);
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
-  const [textOpen, setTextOpen] = useState(false);
   const [typedText, setTypedText] = useState("");
   const textInputRef = useRef<HTMLInputElement>(null);
   const meter = useRef<HTMLDivElement>(null);
@@ -220,7 +226,7 @@ export function CommandBar() {
     playCue("error", current.current);
     setActivity("Error de voz");
     setNotice(message);
-    void invoke("show_notice", { text: message, action: "retry-voice", secondaryAction: "open-settings:voice", kind: "error", key: "voice-error" }).catch(() => setExpanded(true));
+    void invoke("show_notice", { text: /permiso|denegad/i.test(message) ? "Sin permiso de micrófono" : /micrófono|dispositivo/i.test(message) ? "Micrófono no disponible" : message, action: "retry-voice", kind: "error", key: "voice-error" }).catch(() => setExpanded(true));
   };
   const voice = useVoice({
     meter,
@@ -323,7 +329,8 @@ export function CommandBar() {
   toggleRef.current = () => {
     if (isSessionMode) {
       sessionEventRef.current("toggle");
-    } else if (!busy && !confirmation) {
+    } else if (!busy && !confirmation && !submitting.current) {
+      void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
       voice.toggle();
     }
   };
@@ -386,9 +393,11 @@ export function CommandBar() {
           void invoke<AppContextInfo>("active_app_context")
             .then(setAppCtx)
             .catch(() => setAppCtx(null));
-          requestAnimationFrame(() => micButton.current?.focus());
+          requestAnimationFrame(() => textInputRef.current?.focus());
         }),
         listen("command-bar:hide", () => closeRef.current()),
+        listen<{ state: string }>("ui:event", ({ payload }) => { if (validUiState(payload.state)) setUiState(payload.state); }),
+
         listen("actions:request", () => {
           if (requestDrainActive.current) return;
           requestDrainActive.current = true;
@@ -508,6 +517,7 @@ export function CommandBar() {
           } else if (e.type === "state" && e.state === "done") {
             playCue("done", current.current);
             setBusy(false);
+            setExpanded(false);
             setConfirmation(null);
             const text = replies.current.join(" ");
             const verdictText = formatOutcomeMessage(e.outcome);
@@ -515,9 +525,9 @@ export function CommandBar() {
             setNotice(text || verdictText || "Tarea terminada.");
             setLastProviderError(null);
             void invoke("show_notice", {
-              text: text || verdictText || "Tarea terminada",
-              kind: e.outcome?.verdict === "simulated" ? "info" : "success",
-              key: "task-done",
+              text: e.outcome && e.outcome.verdict !== "executed" ? verdictText || text || "Sin veredicto" : text || verdictText || "Tarea terminada",
+              kind: e.outcome?.verdict === "executed" ? "success" : !e.outcome || e.outcome.verdict === "simulated" ? "info" : "warning",
+              key: "task",
             }).catch(() => undefined);
             try {
               const comp =
@@ -567,21 +577,19 @@ export function CommandBar() {
           } else if (e.type === "error" || e.type === "client_error") {
             setBusy(false);
             setConfirmation(null);
-            const displayError =
-              e.type === "error"
-                ? formatOutcomeMessage(e.outcome) || e.message
-                : e.message;
-            setLastProviderError(displayError);
+            const human = noticeFor(e.type === "error" ? e.code : "client_error", e.message);
+            const outcome = e.type === "error" ? formatOutcomeMessage(e.outcome) : null;
+            const detail = [human.full, human.nextStep, outcome].filter(Boolean).join(" ");
+            setLastProviderError(e.message);
             playCue("error", current.current);
             setActivity("Error");
-            setNotice(displayError);
-            const modelIssue = /modelo|endpoint|api key|clave|proveedor|404|401|403|cuota|rate.?limit/i.test(e.message);
+            setNotice(detail);
             setExpanded(false);
             void invoke("show_notice", {
-              text: displayError,
-              action: modelIssue ? "open-settings:models" : "retry-voice",
+              text: human.short,
+              action: human.action ?? null,
               kind: "error",
-              key: "task-error",
+              key: "task",
             }).catch(() => setExpanded(true));
           } else if (
             e.type === "stopped" ||
@@ -595,7 +603,7 @@ export function CommandBar() {
             setActivity("Tarea detenida");
             setNotice("Tarea detenida.");
             setExpanded(false);
-            void invoke("show_notice", { text: "Tarea detenida", kind: "info", key: "task-stopped" }).catch(() => undefined);
+            void invoke("show_notice", { text: "Tarea detenida", kind: "info", key: "task" }).catch(() => undefined);
           }
         }),
       ]);
@@ -612,11 +620,8 @@ export function CommandBar() {
   }, []);
   useEffect(() => {
     if (isTauri())
-      void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing || textOpen }).catch(() => undefined);
-  }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, textOpen, bubble]);
-  useEffect(() => {
-    if (textOpen) requestAnimationFrame(() => textInputRef.current?.focus());
-  }, [textOpen]);
+      void invoke("resize_command_bar", { bubble, listening: isListeningWave || isTranscribing || busy || localPending || typedText.trim().length > 0 }).catch(() => undefined);
+  }, [profile.bar_width, profile.bar_position, isListeningWave, isTranscribing, bubble, busy, localPending, typedText.trim().length > 0]);
   const providerStatus = deriveProviderStatus(profile, lastLatencyMs, lastProviderError);
   useEffect(() => {
     if (!isTauri()) return;
@@ -636,9 +641,9 @@ export function CommandBar() {
       const text = slow
         ? `El modelo está tardando · ${waitingSeconds} s`
         : activity || "Trabajando…";
-      void invoke("show_notice", { text, kind: "live", key: "task-working" }).catch(() => undefined);
-    } else {
-      void invoke("dismiss_notice", { key: "task-working" }).catch(() => undefined);
+      void invoke("show_notice", { text, kind: "live", key: "task" }).catch(() => undefined);
+    } else if (busy || consentPrompt || confirmation) {
+      void invoke("dismiss_notice", { key: "task" }).catch(() => undefined);
     }
   }, [busy, confirmation, consentPrompt, expanded, activity, waitingSeconds >= 6 ? waitingSeconds : 0]);
   useEffect(() => {
@@ -650,11 +655,26 @@ export function CommandBar() {
       providerStatus };
     void invoke("actions_update", { revision: ++snapshotRevision.current, snapshot }).catch(() => undefined);
   }, [activity, notice, transcript, steps, confirmation, remaining, consentPrompt, setupPrompt, clipboardText, busy, paused, speaking, mode, profile.provider, profile.model, appCtx, elapsedMs, lastLatencyMs, lastProviderError]);
-  useEffect(() => {
-    if (isTauri()) void invoke("actions_visibility", { visible: expanded, focus: expanded && !!(confirmation || consentPrompt) }).catch(() => undefined);
-  }, [expanded, confirmation?.id, consentPrompt]);
+  const previousConfirmation = useRef<string | null>(null);
   useEffect(() => {
     if (!isTauri()) return;
+    let active = true;
+    const id = confirmation?.id ?? null;
+    const previousId = previousConfirmation.current;
+    previousConfirmation.current = id;
+    void (async () => {
+      let anchored = false;
+      try { anchored = await invoke<boolean>("confirmation_visibility", { requestId: id, previousId }); }
+      catch { /* The existing activity window remains the fallback. */ }
+      if (active) await invoke("actions_visibility", { visible: expanded && !anchored, focus: expanded && (!!consentPrompt || (!!id && !anchored)) });
+    })().catch(() => undefined);
+    return () => { active = false; };
+  }, [expanded, confirmation?.id, consentPrompt]);
+  const voiceWasActive = useRef(false);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const endedVoice = voiceWasActive.current && !anyVoiceActive;
+    voiceWasActive.current = anyVoiceActive;
     const mapped =
       isListeningWave
         ? "listening"
@@ -662,7 +682,7 @@ export function CommandBar() {
           ? "transcribing"
           : listenSession.active && !busy && !confirmation
             ? "session"
-            : !anyVoiceActive && !busy && !confirmation
+            : endedVoice && !busy && !confirmation
               ? "idle"
               : null;
     if (mapped) {
@@ -686,14 +706,14 @@ export function CommandBar() {
       consentPrompt ||
       expanded ||
       speaking ||
-      textOpen ||
+      typedText.length > 0 ||
       anyVoiceActive
     )
       return;
     const blur = () => closeRef.current();
     window.addEventListener("blur", blur);
     return () => window.removeEventListener("blur", blur);
-  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, textOpen, anyVoiceActive]);
+  }, [profile.hide_blur, bubble, busy, confirmation, consentPrompt, expanded, speaking, typedText.length > 0, anyVoiceActive]);
   useEffect(() => {
     if (!busy || confirmation) {
       setElapsedMs(0);
@@ -717,7 +737,15 @@ export function CommandBar() {
 
   async function submit(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busyRef.current || submitting.current) return;
+    submitting.current = true;
+    setLocalPending(true);
+    setExpanded(false);
+    setActivity("Procesando…");
+    void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
+    const progress = window.setTimeout(() => {
+      void invoke("show_notice", { text: "Comprobando resultado…", kind: "live", key: "task" }).catch(() => undefined);
+    }, 300);
     try {
       const outcome = await invoke<{
         handled: boolean;
@@ -742,17 +770,20 @@ export function CommandBar() {
               : "Copiado al portapapeles",
         );
         setNotice(outcome.message);
-        void invoke("show_notice", { text: outcome.message, kind: "success", key: "dictation" }).catch(() => undefined);
+        void invoke("show_notice", { text: outcome.message, kind: /^(Abriendo|Cambi[oó]|Comando local)/.test(outcome.message) ? "info" : "success", key: "task" }).catch(() => undefined);
         return;
       }
     } catch (e) {
-      if (mode === "dictate") {
-        playCue("error", current.current);
-        setActivity("Dictado");
-        setNotice(String(e));
-        void invoke("show_notice", { text: String(e), kind: "error", key: "dictation-error" }).catch(() => undefined);
-        return;
-      }
+      // A failed local command must never be executed a second time by the model.
+      playCue("error", current.current);
+      setActivity("Error");
+      setNotice(String(e));
+      void invoke("show_notice", { text: String(e), kind: "error", key: "task" }).catch(() => setExpanded(true));
+      return;
+    } finally {
+      window.clearTimeout(progress);
+      submitting.current = false;
+      setLocalPending(false);
     }
     replies.current = [];
     setActivity("Conectando…");
@@ -774,7 +805,7 @@ export function CommandBar() {
         setSetupPrompt(null);
         setActivity(setup.title);
         setNotice(setup.message);
-        void invoke("show_notice", { text: setup.title, action: "open-settings:models", kind: "warning", key: "task-error" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
+        void invoke("show_notice", { text: setup.title, action: "open-settings:models", kind: "warning", key: "task" }).catch(() => { setSetupPrompt(setup); setExpanded(true); });
       } else if (consent) {
         setConsentPrompt({ ...consent, pendingText: trimmed });
         setActivity("Consentimiento requerido");
@@ -785,7 +816,7 @@ export function CommandBar() {
         setNotice(msg);
         setActivity("Error");
         setExpanded(false);
-        void invoke("show_notice", { text: msg, action: "open-settings:models", kind: "error", key: "task-error" }).catch(() => setExpanded(true));
+        void invoke("show_notice", { text: msg, action: "open-settings:models", kind: "error", key: "task" }).catch(() => setExpanded(true));
       }
       setBusy(false);
     }
@@ -880,6 +911,7 @@ ${text}`); } break;
             animate="visible"
             exit="exit"
             aria-label="Barra de AresDive"
+            aria-description={notice || undefined}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -891,7 +923,7 @@ ${text}`); } break;
             {bubble ? (
               <div
                 className="bubble-content"
-                data-state={listenSession.active ? "session" : busy ? (paused ? "paused" : "working") : "idle"}
+                data-state={uiState}
                 data-session={listenSession.active ? listenSession.state : "off"}
                 data-provider-state={providerStatus.state}
               >
@@ -899,10 +931,10 @@ ${text}`); } break;
                   className="bubble-open"
                   type="button"
                   aria-label="Mostrar barra de AresDive"
-                  title={`Mostrar barra · ${listenSession.active ? "Sesión de escucha activa" : providerStatus.label}`}
+                  title={`Mostrar barra · ${uiLabels[uiState]} · ${providerStatus.label}`}
                   onClick={() => setBubble(false)}
                 >
-                  <AgentMark state={listenSession.active ? "listening" : busy ? (paused ? "paused" : "working") : "idle"}/>
+                  <AgentMark state={uiState}/>
                   <span className="bubble-status" aria-hidden="true" />
                 </button>
                 <button
@@ -918,30 +950,57 @@ ${text}`); } break;
                   {listenSession.active ? <Square size={10}/> : <X size={12}/>}
                 </button>
               </div>
-            ) : <div className="launcher-row" data-phase={listenSession.active ? listenSession.state : voice.phase} data-busy={busy} data-session={listenSession.active ? "on" : "off"}>
+            ) : <div
+              className="launcher-row"
+              data-ui-state={uiState}
+              data-phase={listenSession.active ? listenSession.state : voice.phase}
+              data-busy={busy}
+              data-session={listenSession.active ? "on" : "off"}
+              onMouseDown={(event) => {
+                const target = event.target;
+                if (
+                  event.button === 0 &&
+                  isTauri() &&
+                  !(target instanceof Element && target.closest("button, input, textarea, select, [role='button']"))
+                ) {
+                  void getCurrentWindow().startDragging().catch(() => {
+                    void invoke("show_notice", {
+                      text: "No se pudo mover la barra",
+                      kind: "warning",
+                      key: "bar-position",
+                    }).catch(() => undefined);
+                  });
+                }
+              }}
+            >
               <span
                 className="launcher-mark"
                 title={providerStatus.label}
                 aria-hidden="true"
-                data-tauri-drag-region
               >
-                <AgentMark
-                  state={
-                    isListeningWave || listenSession.active
-                      ? "listening"
-                      : busy
-                        ? "working"
-                        : "idle"
-                  }
-                />
+                <AgentMark state={uiState} />
                 <span
                   className="launcher-provider-dot"
                   data-state={providerStatus.state}
                   aria-hidden="true"
                 />
               </span>
-              <div className="voice-copy" data-tauri-drag-region>
-                {textOpen ? (
+              <div className="voice-copy">
+                {voice.phase === "recording" || isTranscribing || isRequesting || listenSession.active || confirmation || speaking || busy || localPending ? (
+                  <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
+                    {voice.phase === "recording"
+                      ? (partial || "Escuchando…")
+                      : isTranscribing
+                        ? "Entendiendo…"
+                        : isRequesting
+                          ? "Abriendo micrófono…"
+                          : listenSession.state === "capturing"
+                            ? "Capturando frase…"
+                            : listenSession.state === "listening"
+                              ? "Escuchando…"
+                              : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : `${activity || uiLabels[uiState]}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}`}
+                  </strong>
+                ) : (
                   <form
                     className="launcher-text-form"
                     onSubmit={(e) => {
@@ -949,7 +1008,6 @@ ${text}`); } break;
                       const value = typedText.trim();
                       if (!value || busy) return;
                       setTypedText("");
-                      setTextOpen(false);
                       setTranscript(value);
                       void submit(value);
                     }}
@@ -964,38 +1022,25 @@ ${text}`); } break;
                       value={typedText}
                       onChange={(e) => setTypedText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Escape") {
+                        if (e.key === "Escape" && typedText) {
                           e.stopPropagation();
                           setTypedText("");
-                          setTextOpen(false);
                         }
                       }}
                     />
-                    <Button
-                      type="submit"
-                      variant="ghost"
-                      size="icon"
-                      className="launcher-text-send"
-                      aria-label="Enviar orden"
-                      disabled={!typedText.trim() || busy}
-                    >
-                      <Send size={14} />
-                    </Button>
+                    {typedText.trim().length > 0 && (
+                      <Button
+                        type="submit"
+                        variant="ghost"
+                        size="icon"
+                        className="launcher-text-send"
+                        aria-label="Enviar orden"
+                        disabled={busy}
+                      >
+                        <Send size={13} />
+                      </Button>
+                    )}
                   </form>
-                ) : (
-                  <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
-                    {voice.phase === "recording"
-                      ? (partial || "Escuchando…")
-                      : isTranscribing
-                        ? "Entendiendo…"
-                        : isRequesting
-                          ? "Abriendo micrófono…"
-                          : listenSession.state === "capturing"
-                            ? "Capturando frase…"
-                            : listenSession.state === "listening"
-                              ? "Escuchando…"
-                              : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : busy ? `${activity || "Interpretando…"}${elapsedMs >= 400 ? ` ${(elapsedMs / 1000).toFixed(1)} s` : ""}` : expanded ? (activity || "Detalles") : ""}
-                  </strong>
                 )}
               </div>
               <div
@@ -1009,18 +1054,8 @@ ${text}`); } break;
                   <i key={i} />
                 ))}
               </div>
-              {(busy || speaking || expanded) && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation && !consentPrompt)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
-              <Button
-                type="button"
-                variant={textOpen ? "secondary" : "ghost"}
-                size="icon"
-                aria-label={textOpen ? "Cerrar entrada de texto" : "Escribir orden"}
-                aria-pressed={textOpen}
-                title="Escribir orden"
-                onClick={() => setTextOpen((v) => !v)}
-              >
-                <Keyboard />
-              </Button>
+              {busy && <Button type="button" variant="ghost" size="icon" aria-label="Detener tarea" title="Detener tarea" onClick={() => void invoke("stop_task").catch(e => setNotice(String(e)))}><Square /></Button>}
+              {(busy || speaking || expanded || uiState === "error") && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation && !consentPrompt)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
               <Button
                 ref={micButton}
                 type="button"
@@ -1048,14 +1083,14 @@ ${text}`); } break;
                 disabled={
                   isSessionMode
                     ? isRequesting
-                    : busy ||
+                    : localPending || busy ||
                       !!confirmation ||
                       ["requesting", "transcribing"].includes(voice.phase)
                 }
                 onClick={() => toggleRef.current()}
               >
-                {isTranscribing || isRequesting ? (
-                  <LoaderCircle />
+                {isTranscribing || isRequesting || localPending || (busy && !confirmation && !isListeningWave && !listenSession.active) ? (
+                  <LoaderCircle className="ad-spin" />
                 ) : voice.phase === "recording" || listenSession.active ? (
                   <Square />
                 ) : (
@@ -1075,7 +1110,7 @@ ${text}`); } break;
               >
                 <Settings />
               </Button>
-              <Button type="button" variant="ghost" size="icon" aria-label="Ocultar barra" title="Ocultar barra" onClick={() => closeRef.current()}><X /></Button>
+              <Button type="button" variant="ghost" size="icon" className="launcher-close" aria-label="Ocultar barra" title="Ocultar barra" onClick={() => closeRef.current()}><X /></Button>
             </div>}
 
           </m.section>

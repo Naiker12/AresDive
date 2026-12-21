@@ -23,6 +23,8 @@ mod settings;
 mod stop_hook;
 mod telemetry;
 mod whisper;
+mod ui_state;
+mod confirmation;
 mod visual_windows;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -124,29 +126,12 @@ fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, detail: Option
         "ts": START.get_or_init(Instant::now).elapsed().as_millis() as u64,
     });
     let _ = app.emit("agent-phase", &payload);
-    let active = matches!(
-        phase,
-        "listening"
-            | "session"
-            | "transcribing"
-            | "interpreting"
-            | "proposing"
-            | "awaiting_confirmation"
-            | "acting"
-            | "verifying"
-    );
-    let terminal = matches!(phase, "idle" | "done" | "error" | "stopped");
-    if active {
-        if let Some(overlay) = app.get_webview_window("overlay") {
-            if overlay.is_visible().ok() == Some(false) {
-                let _ = overlay.show();
-            }
-        }
-    } else if terminal {
-        if let Some(overlay) = app.get_webview_window("overlay") {
-            let _ = overlay.hide();
-        }
+    if let Some(state) = ui_state::from_phase(phase, PAUSED.load(Ordering::SeqCst)) {
+        let _ = app.emit("ui:event", json!({ "state": state, "phase": phase, "detail": detail, "ts": payload["ts"] }));
     }
+    // The command bar and its anchored notice own progress. Keep the legacy
+    // status window hidden, independent of the visual annotation layer.
+
 }
 
 fn phase_for_event(event: &Value) -> Option<(&'static str, Option<String>)> {
@@ -260,58 +245,37 @@ fn virtual_screen_bounds() -> (i32, i32, i32, i32) {
     }
 }
 
-fn emit_agent_target<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    cmd_id: &str,
-    phase: &str,
+fn target_rect(
     line: &str,
     rects: Option<&std::collections::HashMap<u32, (observe::ElementRect, Option<String>)>>,
     hwnd: Option<isize>,
-) {
-    if !settings::load_preferences(app.clone())
-        .map(|p| p.visual_effects)
-        .unwrap_or(true)
-    {
-        return;
-    }
+) -> Option<(observe::ElementRect, &'static str, Option<String>)> {
     let (rect, kind, label) = if let Some(ref_idx) = extract_element_index(line) {
-        if let Some((r, lbl)) = rects.and_then(|m| m.get(&ref_idx)) {
-            (*r, "element", lbl.clone())
-        } else {
-            return;
-        }
+        let (rect, label) = rects?.get(&ref_idx)?;
+        (*rect, "element", label.clone())
     } else if let Some((x, y)) = extract_click_point(line) {
-        (
-            observe::ElementRect {
-                x: x - 12,
-                y: y - 12,
-                w: 24,
-                h: 24,
-            },
-            "point",
-            None,
-        )
-    } else {
-        return;
-    };
-    if let Some(target_hwnd) = hwnd {
-        let mut win_rect = windows::Win32::Foundation::RECT::default();
-        let ok = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetWindowRect(
-                windows::Win32::Foundation::HWND(target_hwnd as *mut std::ffi::c_void),
-                &mut win_rect,
-            )
-            .is_ok()
-        };
-        if ok
-            && (rect.x + rect.w < win_rect.left
-                || rect.x > win_rect.right
-                || rect.y + rect.h < win_rect.top
-                || rect.y > win_rect.bottom)
-        {
-            return;
-        }
-    }
+        (observe::ElementRect { x: x.checked_sub(12)?, y: y.checked_sub(12)?, w: 24, h: 24 }, "point", None)
+    } else { return None; };
+    if rect.w <= 0 || rect.h <= 0 { return None; }
+    let Some(target_hwnd) = hwnd else { return Some((rect, kind, label)); };
+    let mut win_rect = windows::Win32::Foundation::RECT::default();
+    let ok = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(
+        windows::Win32::Foundation::HWND(target_hwnd as *mut std::ffi::c_void), &mut win_rect,
+    ).is_ok() };
+    let right = i64::from(rect.x) + i64::from(rect.w);
+    let bottom = i64::from(rect.y) + i64::from(rect.h);
+    if !ok || right <= i64::from(win_rect.left) || i64::from(rect.x) >= i64::from(win_rect.right)
+        || bottom <= i64::from(win_rect.top) || i64::from(rect.y) >= i64::from(win_rect.bottom) { return None; }
+    Some((rect, kind, label))
+}
+
+fn emit_agent_target<R: Runtime>(
+    app: &tauri::AppHandle<R>, cmd_id: &str, phase: &str, line: &str,
+    rects: Option<&std::collections::HashMap<u32, (observe::ElementRect, Option<String>)>>,
+    hwnd: Option<isize>,
+) {
+    if !settings::load_preferences(app.clone()).map(|p| p.visual_effects).unwrap_or(true) { return; }
+    let Some((rect, kind, label)) = target_rect(line, rects, hwnd) else { return; };
     let (origin_x, origin_y, _, _) = virtual_screen_bounds();
     let scale = app
         .get_webview_window("pointer-layer")
@@ -331,7 +295,7 @@ fn emit_agent_target<R: Runtime>(
     });
     settings::emit_appearance(app);
     if let Some(layer) = app.get_webview_window("pointer-layer") {
-        if matches!(phase, "proposed" | "approved" | "acting") {
+        if matches!(phase, "proposed" | "approved" | "acting" | "confirming") {
             let _ = layer.set_ignore_cursor_events(true);
             if layer.is_visible().ok() == Some(false) {
                 let _ = visual_windows::show_without_activation(&layer);
@@ -1122,7 +1086,7 @@ fn run_session<R: Runtime>(
                 if let Some(action_line) = value["action"].as_str() {
                     let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
-                    emit_agent_target(app, &req_id, "proposed", action_line, target_rects, target_hwnd);
+                    emit_agent_target(app, &req_id, "confirming", action_line, target_rects, target_hwnd);
                 }
                 // If user explicitly opted in to approve safe actions for the remainder of this
                 // exact (task, app, window), consume the confirmation immediately.
@@ -1135,6 +1099,12 @@ fn run_session<R: Runtime>(
                         continue;
                     }
                 }
+                let anchor = value["action"].as_str().and_then(|line| {
+                    let rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
+                    let hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
+                    hwnd.and_then(|handle| target_rect(line, rects, Some(handle))).map(|(rect, _, label)| (req_id.clone(), rect, label))
+                });
+                app.state::<confirmation::ConfirmationAnchor>().set(anchor);
                 pending = Some(req_id);
                 notify(app, value);
             }
@@ -1399,8 +1369,8 @@ fn command_bar_ready(app: tauri::AppHandle) -> Result<(), String> {
 
 fn command_bar_size(preferred: u32, listening: bool, bubble: bool) -> (u32, u32) {
     if bubble { (64, 56) }
-    else if listening { (preferred.clamp(168, 560), 52) }
-    else { (match preferred { 480 => 180, 560 => 190, _ => 168 }, 52) }
+    else if listening { (preferred.clamp(280, 560), 48) }
+    else { (250, 46) }
 }
 
 #[tauri::command]
@@ -1416,7 +1386,15 @@ fn resize_command_bar(
     let window = app.get_webview_window("command-bar").ok_or("Barra no disponible")?;
     window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
     BAR_BUBBLE.store(bubble, Ordering::SeqCst);
-    dock::position_bar(&window, false)
+    dock::position_bar(&window, false)?;
+    align_notice(&app);
+    Ok(())
+}
+
+fn align_notice(app: &tauri::AppHandle) {
+    if let Some(n) = app.get_webview_window("notice") {
+        if n.is_visible().unwrap_or(false) { let _ = dock::position_auxiliary(app, &n); }
+    }
 }
 
 fn main() {
@@ -1429,6 +1407,7 @@ fn main() {
         .manage(KeyBindings::default())
         .manage(notice::NoticeState::default())
         .manage(actions::ActionsState::default())
+        .manage(confirmation::ConfirmationAnchor::default())
         .manage(settings::AppearanceState::default())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -1545,6 +1524,12 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
+            // A click on the bar bypasses the global shortcut. Remember the
+            // last external window for both entry paths, without reading its text.
+            std::thread::spawn(|| loop {
+                dictate::remember_foreground();
+                std::thread::sleep(Duration::from_millis(100));
+            });
             let _ = settings::reset_appearance(app.handle(), false);
             if let Ok(prefs) = settings::load_preferences(app.handle().clone()) {
                 let _ = history::purge_for_preferences(
@@ -1563,7 +1548,7 @@ fn main() {
                 }
                 if let Some(bar) = app.get_webview_window("command-bar") {
                     let _ = bar.set_always_on_top(prefs.always_on_top);
-                    let _ = bar.set_size(tauri::LogicalSize::new(168, 52));
+                    let _ = bar.set_size(tauri::LogicalSize::new(250, 46));
                 }
                 match bind_keys(app.handle(), &prefs) {
                     Ok(unavailable) if !unavailable.is_empty() => {
@@ -1584,7 +1569,7 @@ fn main() {
                     };
                 }
             }
-            for label in ["notice", "actions"] {
+            for label in ["notice", "actions", "confirmation"] {
                 if let Some(window) = app.get_webview_window(label) {
                 if let Ok(hwnd) = window.hwnd() {
                     let _ = unsafe {
@@ -1715,6 +1700,31 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "command-bar" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    for label in ["notice", "actions"] {
+                        if let Some(aux) = window.app_handle().get_webview_window(label) { let _ = aux.hide(); }
+                    }
+                }
+                if let WindowEvent::Destroyed = event {
+                    let app = window.app_handle().clone();
+                    let _ = window.run_on_main_thread(move || {
+                        if app.get_webview_window("command-bar").is_none() {
+                            if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "command-bar") {
+                                if let Ok(builder) = tauri::WebviewWindowBuilder::from_config(&app, cfg) {
+                                    let _ = builder.build();
+                                }
+                            }
+                        }
+                    });
+                }
+                if let WindowEvent::Moved(position) = event {
+                    align_notice(window.app_handle());
+                    dock::remember_bar_position(position.x, position.y);
+                }
+            }
             if window.label() == "main" || window.label() == "settings" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -1786,6 +1796,8 @@ fn main() {
             capture_foreground,
             cancel_inspection,
             stop_shortcut_available,
+            confirmation::confirmation_visibility,
+            confirmation::confirmation_ready,
             actions::actions_update,
             actions::actions_ready,
             actions::actions_request,

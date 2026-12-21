@@ -1,0 +1,6 @@
+{
+  "identifier": "confirmation",
+  "description": "Confirmación anclada; usa el puente limitado de acciones",
+  "windows": ["confirmation"],
+  "permissions": ["core:event:default", "allow-actions-ready", "allow-actions-request", "allow-confirmation-ready"]
+}

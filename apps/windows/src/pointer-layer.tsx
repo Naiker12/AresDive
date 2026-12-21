@@ -17,7 +17,7 @@ const MAX_ANNOTATIONS = 16;
 type AgentTargetEvent = {
   type: "agent-target";
   cmd_id: string;
-  phase: "proposed" | "approved" | "acting" | "done" | "rejected";
+  phase: "proposed" | "confirming" | "approved" | "acting" | "done" | "rejected";
   kind: "element" | "point";
   monitor: number;
   origin_x?: number;
@@ -123,11 +123,12 @@ export function PointerLayer() {
     ) => {
       const rippleLive = performance.now() < rippleEndAt;
       const visible =
-        phase === "proposed" || phase === "approved" || phase === "acting" || rippleLive;
+        phase === "proposed" || phase === "confirming" || phase === "approved" || phase === "acting" || rippleLive;
 
       if (cursorRef.current) {
         cursorRef.current.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`;
         cursorRef.current.style.opacity = visible ? "1" : "0";
+        cursorRef.current.dataset.phase = phase;
       }
       const trailSetting = document.documentElement.dataset.cursorTrail;
       const length = trailLength(trailSetting, motionPreference.matches);
@@ -196,7 +197,15 @@ export function PointerLayer() {
     };
 
     let dispose: (() => void) | undefined;
+    let disposePhase: (() => void) | undefined;
     let mounted = true;
+    void listen<{ phase: string }>("agent-phase", ({ payload }) => {
+      if (phase === "confirming" && ["error", "stopped", "idle", "done"].includes(payload.phase)) {
+        phase = "rejected";
+        rippleEndAt = 0;
+        applyVisuals(lastRect, lastLabel);
+      }
+    }).then(fn => { if (mounted) disposePhase = fn; else fn(); });
     void listen<AgentTargetEvent>("agent-target", ({ payload }) => {
       clearTimeout(hideTimer);
       const scale = payload.scale > 0 ? payload.scale : window.devicePixelRatio || 1;
@@ -231,7 +240,14 @@ export function PointerLayer() {
         return;
       }
 
-      if (pos.x < -50 || motionPreference.matches) {
+      if (pos.x < -50 && phase === "confirming" && !motionPreference.matches) {
+        pos = { x: center.x - 48, y: center.y - 24 };
+        vel = { x: 0, y: 0 };
+        trail = [];
+        target = center;
+        applyVisuals(lastRect, lastLabel);
+        startLoop();
+      } else if (pos.x < -50 || motionPreference.matches) {
         pos = { ...center };
         vel = { x: 0, y: 0 };
         trail = [];
@@ -251,6 +267,7 @@ export function PointerLayer() {
       clearTimeout(hideTimer);
       if (rafId) cancelAnimationFrame(rafId);
       dispose?.();
+      disposePhase?.();
     };
   }, []);
 

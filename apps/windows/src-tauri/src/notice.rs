@@ -22,6 +22,7 @@ const MAX_PENDING: usize = 8;
 
 impl NoticeQueue {
     fn push(&mut self, notice: Notice) -> Notice {
+        // Progress and its verdict share one slot. Do not replay stale task states.
         if let Some(ref key) = notice.key {
             if self.current.as_ref().and_then(|n| n.key.as_deref()) == Some(key.as_str()) {
                 self.current = Some(notice.clone());
@@ -132,7 +133,7 @@ pub fn notice_width(notice: &Notice) -> u32 {
 fn present_notice(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
     let window = app.get_webview_window("notice").ok_or("Aviso no disponible")?;
     let width = notice_width(notice);
-    let _ = window.set_size(tauri::LogicalSize::new(width, 42));
+    let _ = window.set_size(tauri::LogicalSize::new(width, 36));
     crate::dock::position_auxiliary(app, &window)?;
     crate::settings::emit_appearance(app);
     window
@@ -180,8 +181,10 @@ pub fn show_notice(
         return Err("Tipo de aviso inválido".into());
     }
     let text: String = text.chars().take(60).collect();
-    let key = key.filter(|k| !k.is_empty()).map(|k| k.chars().take(48).collect());
-    let duration_ms = default_duration_ms(&kind, action.is_some() || secondary_action.is_some());
+    let key = key.filter(|k| !k.is_empty()).map(|k| k.chars().take(48).collect::<String>());
+    let duration_ms = if key.as_deref() == Some("voice-error") { 0 } else {
+        default_duration_ms(&kind, action.is_some() || secondary_action.is_some())
+    };
     let notice = Notice {
         text,
         action,
@@ -335,6 +338,14 @@ mod tests {
         assert_eq!(still_first.text, "Uno actualizado");
         let next = q.dismiss_current().unwrap();
         assert_eq!(next.text, "Dos");
+        assert!(q.dismiss_current().is_none());
+    }
+
+    #[test]
+    fn verdict_replaces_loading_without_replaying_it() {
+        let mut q = NoticeQueue::default();
+        q.push(sample("Buscando", "live", Some("task"), None));
+        assert_eq!(q.push(sample("Listo", "success", Some("task"), None)).text, "Listo");
         assert!(q.dismiss_current().is_none());
     }
 

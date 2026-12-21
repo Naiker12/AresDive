@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, MicOff, X } from "lucide-react";
 import "./notice.css";
 
 export type NoticeKind = "info" | "success" | "warning" | "error" | "live";
@@ -37,17 +37,19 @@ const ACTION_KEYS: Record<NoticeActionId, string> = {
 export function Notice() {
   const { t } = useTranslation();
   const [notice, setNotice] = useState<NoticePayload | null>(null);
+  const hovering = useRef(false);
   const timer = useRef<number | undefined>(undefined);
 
   const dismiss = (id = "close") => {
     window.clearTimeout(timer.current);
+    hovering.current = false;
     setNotice(null);
     void invoke("notice_action", { id });
   };
 
   const arm = (payload: NoticePayload | null) => {
     window.clearTimeout(timer.current);
-    if (!payload || payload.duration_ms <= 0) return;
+    if (hovering.current || !payload || payload.duration_ms <= 0) return;
     timer.current = window.setTimeout(() => dismiss(), payload.duration_ms);
   };
 
@@ -77,6 +79,7 @@ export function Notice() {
     void listen("notice:clear", () => {
       if (!active) return;
       window.clearTimeout(timer.current);
+      hovering.current = false;
       setNotice(null);
     }).then((dispose) => {
       if (!active) {
@@ -105,8 +108,8 @@ export function Notice() {
       role={urgent ? "alert" : "status"}
       aria-live={urgent ? "assertive" : "polite"}
       tabIndex={0}
-      onMouseEnter={() => window.clearTimeout(timer.current)}
-      onMouseLeave={() => arm(notice)}
+      onMouseEnter={() => { hovering.current = true; window.clearTimeout(timer.current); }}
+      onMouseLeave={() => { hovering.current = false; arm(notice); }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           dismiss();
@@ -120,14 +123,29 @@ export function Notice() {
           <i /><i /><i />
         </span>
       ) : (
-        <button
-          type="button"
-          className="notice-close"
-          aria-label={t("notice_close")}
-          onClick={() => dismiss()}
-        >
-          <X size={14} />
-        </button>
+        <span className="notice-lead">
+          <span className="notice-icon" aria-hidden="true">
+            {notice.action === "retry-voice" ? (
+              <MicOff size={13} />
+            ) : notice.kind === "error" ? (
+              <AlertCircle size={13} />
+            ) : notice.kind === "warning" ? (
+              <AlertTriangle size={13} />
+            ) : notice.kind === "success" ? (
+              <CheckCircle2 size={13} />
+            ) : (
+              <Info size={13} />
+            )}
+          </span>
+          <button
+            type="button"
+            className="notice-close"
+            aria-label={t("notice_close")}
+            onClick={() => dismiss()}
+          >
+            <X size={13} />
+          </button>
+        </span>
       )}
       <span className="notice-text" title={notice.text}>
         {notice.text}

@@ -384,6 +384,9 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         }
         return Err("No se pudieron guardar los ajustes".into());
     }
+    if previous.bar_position != preferences.bar_position {
+        crate::dock::clear_bar_position();
+    }
     if !preferences.spoken {
         crate::desktop::stop_speech();
     }

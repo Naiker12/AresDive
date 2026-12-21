@@ -1,15 +1,24 @@
 :root[data-surface="notice"], :root[data-surface="notice"] body, :root[data-surface="notice"] #root { width: 100%; height: 100%; min-height: 0; background: transparent; overflow: hidden; }
-.notice-pill { margin: 3px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 20px; background: var(--ad-surface-solid); color: var(--foreground); box-shadow: 0 3px 12px #0005; font-size: 11px; outline: none; }
+.notice-pill { margin: 2px; height: 28px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--ad-surface-solid); color: var(--foreground); box-shadow: 0 3px 12px #0005; font-size: 11px; outline: none; }
 .notice-pill:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .notice-pill[data-kind="success"] { border-color: color-mix(in srgb, var(--ad-success) 55%, var(--border)); }
 .notice-pill[data-kind="warning"] { border-color: color-mix(in srgb, var(--ad-warning) 55%, var(--border)); }
 .notice-pill[data-kind="error"] { border-color: color-mix(in srgb, var(--destructive) 55%, var(--border)); }
-.notice-pill[data-kind="live"] { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+.notice-pill[data-kind="live"] { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); animation: ad-notice-pulse 1.6s ease-in-out infinite; }
+@keyframes ad-notice-pulse { 50% { border-color: color-mix(in srgb, var(--primary) 85%, white 10%); } }
+@media (prefers-reduced-motion: reduce) { .notice-wave i, .notice-pill[data-kind="live"] { animation: none; } }
 .notice-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .notice-pill button { cursor: pointer; flex: none; }
-.notice-close { border: 0; background: transparent; color: inherit; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.notice-lead { position: relative; display: grid; place-items: center; width: 22px; height: 22px; flex: none; }
+.notice-icon { display: grid; place-items: center; color: var(--muted-foreground); transition: opacity 140ms ease; }
+.notice-pill[data-kind="error"] .notice-icon { color: var(--destructive); }
+.notice-pill[data-kind="warning"] .notice-icon { color: var(--ad-warning); }
+.notice-pill[data-kind="success"] .notice-icon { color: var(--ad-success); }
+.notice-close { position: absolute; inset: 0; border: 0; background: transparent; color: inherit; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; opacity: 0; transition: opacity 140ms ease, background-color 140ms ease; }
+.notice-pill:hover .notice-icon, .notice-lead:has(.notice-close:focus-visible) .notice-icon { opacity: 0; }
+.notice-pill:hover .notice-close, .notice-close:focus-visible { opacity: 1; }
 .notice-close:hover { background: var(--secondary); }
-.notice-action { border: 0; border-radius: 14px; padding: 4px 9px; min-height: 24px; color: var(--primary-foreground); background: var(--primary); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.notice-action { border: 0; border-radius: 999px; padding: 2px 9px; min-height: 22px; color: var(--primary-foreground); background: var(--primary); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .notice-action--secondary { background: var(--secondary); color: var(--foreground); }
 .notice-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; padding-left: 4px; flex: none; }
 .notice-wave i { display: block; width: 2px; height: 100%; border-radius: 2px; background: var(--primary); animation: ad-notice-wave 0.9s ease-in-out infinite; }
@@ -20,3 +29,9 @@
   .notice-pill { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   .notice-action { background: Highlight; color: HighlightText; border: 1px solid HighlightText; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .notice-pill:not([data-kind="live"]) { animation: notice-in 130ms ease-out; }
+  @keyframes notice-in { from { opacity: .3; transform: translateY(-2px) } }
+}
+@media (prefers-reduced-motion: reduce) { .notice-wave i { animation: none; } }

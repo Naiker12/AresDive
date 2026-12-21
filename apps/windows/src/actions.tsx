@@ -82,7 +82,13 @@ export function Actions() {
   }, []);
 
   useEffect(() => {
-    if (snapshot?.confirmation || snapshot?.consent) cancel.current?.focus();
+    if ((snapshot?.confirmation || snapshot?.consent) && document.hasFocus()) cancel.current?.focus();
+  }, [snapshot?.confirmation?.id, snapshot?.consentToken]);
+  useEffect(() => {
+    if (!snapshot?.confirmation && !snapshot?.consent) return;
+    const focusDecision = () => requestAnimationFrame(() => cancel.current?.focus());
+    window.addEventListener("focus", focusDecision);
+    return () => window.removeEventListener("focus", focusDecision);
   }, [snapshot?.confirmation?.id, snapshot?.consentToken]);
 
   // Dynamic height fit to content (110..=380 px)

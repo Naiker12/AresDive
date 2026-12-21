@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirmation-ready"
+description = "Enables the confirmation_ready command without any pre-configured scope."
+commands.allow = ["confirmation_ready"]
+
+[[permission]]
+identifier = "deny-confirmation-ready"
+description = "Denies the confirmation_ready command without any pre-configured scope."
+commands.deny = ["confirmation_ready"]

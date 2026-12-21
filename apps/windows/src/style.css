@@ -198,10 +198,12 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px; bac
 .launcher-provider-dot[data-state="unconfigured"] { background:var(--muted-foreground); }
 .launcher-mark svg { width:100%; height:100%; pointer-events:none; }
 .voice-copy { display:grid; min-width:0; flex:1; gap:3px; align-content:center; cursor:move; }
-.launcher-text-form { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
-.launcher-text-input { flex:1; min-width:0; height:32px; border:1px solid var(--border); border-radius:8px; padding:0 10px; background:var(--secondary); color:var(--foreground); font-size:12.5px; outline:none; }
-.launcher-text-input:focus { border-color:var(--primary); }
-.launcher-text-send { width:28px !important; height:28px !important; flex:none; }
+.launcher-text-form { display:flex; align-items:center; gap:4px; width:100%; min-width:0; }
+.launcher-text-input { flex:1; min-width:0; height:26px; border:0; border-radius:0; padding:0 2px; background:transparent; color:var(--foreground); font-size:12.5px; outline:none; box-shadow:none; }
+.launcher-text-input::placeholder { color:var(--muted-foreground); opacity:0.85; }
+.launcher-text-input:focus,
+.launcher-text-input:focus-visible { border:0; outline:none; box-shadow:none; }
+.launcher-text-send { width:24px !important; height:24px !important; flex:none; }
 .voice-copy strong { overflow:hidden; color:var(--foreground); font-size:16px; font-weight:600; letter-spacing:-.025em; line-height:1.2; text-overflow:ellipsis; white-space:nowrap; }
 .voice-wave { display:flex; width:96px; height:32px; flex:none; align-items:center; justify-content:center; gap:3px; padding:0 10px; border-left:1px solid var(--border); opacity:.62; }
 .voice-wave i { display:block; width:2px; height:24px; flex:none; transform:scaleY(var(--bar-weight, 0.14)); transform-origin:center; will-change:transform; border-radius:3px; background:linear-gradient(180deg,color-mix(in srgb, var(--primary) 70%, white),var(--primary)); transition:opacity 150ms ease; }
@@ -325,3 +327,6 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px; bac
   .launcher-row > button.voice-mic[data-session="active"],
   .bubble-content[data-state="session"] .bubble-status { animation: none; }
 }
+
+.ad-pointer-cursor[data-phase="confirming"] { --ad-cursor-color: var(--ad-warning); }
+.ad-target-ring[data-phase="confirming"] { border-color:var(--ad-warning); box-shadow:0 0 0 3px color-mix(in srgb,var(--ad-warning) 20%,transparent); }

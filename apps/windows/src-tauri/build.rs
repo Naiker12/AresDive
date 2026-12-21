@@ -19,6 +19,8 @@ fn main() {
                 "clear_history",
                 "command_bar_ready",
                 "confirm_action",
+                "confirmation_visibility",
+                "confirmation_ready",
                 "delete_provider_key",
                 "delete_whisper_model",
                 "edit_shortcut",

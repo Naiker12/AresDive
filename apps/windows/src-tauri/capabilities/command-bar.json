@@ -12,6 +12,7 @@
     "allow-clear-annotations",
     "allow-command-bar-ready",
     "allow-confirm-action",
+    "allow-confirmation-visibility",
     "allow-grant-provider-consent",
     "allow-handle-dictation",
     "allow-hide-command-bar",

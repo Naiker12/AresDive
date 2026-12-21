@@ -86,10 +86,10 @@ pub fn actions_update(
     if !inner.update(revision, snapshot.clone()) {
         return Ok(());
     }
-    if let Some(window) = app.get_webview_window("actions") {
-        window
-            .emit("actions:snapshot", (revision, snapshot))
-            .map_err(|e| e.to_string())?;
+    for label in ["actions", "confirmation"] {
+        if let Some(window) = app.get_webview_window(label) {
+            window.emit("actions:snapshot", (revision, snapshot.clone())).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
