@@ -1055,7 +1055,6 @@ ${text}`); } break;
                 ))}
               </div>
               {busy && <Button type="button" variant="ghost" size="icon" aria-label="Detener tarea" title="Detener tarea" onClick={() => void invoke("stop_task").catch(e => setNotice(String(e)))}><Square /></Button>}
-              {(busy || speaking || expanded || uiState === "error") && <Button type="button" variant="ghost" size="icon" aria-label={expanded ? "Cerrar detalles" : "Ver actividad"} title="Actividad" onClick={()=>{if(!confirmation && !consentPrompt)setExpanded(!expanded)}}><span aria-hidden>•••</span></Button>}
               <Button
                 ref={micButton}
                 type="button"

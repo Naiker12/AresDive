@@ -729,6 +729,7 @@ fn start_task(
 fn maybe_capture_screenshot<R: Runtime>(
     app: &tauri::AppHandle<R>,
     target: &executor::Target,
+    last_sig: &mut Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]>,
 ) -> Option<String> {
     let prefs = settings::load_preferences(app.clone()).ok()?;
     if !prefs.send_screenshots {
@@ -739,6 +740,20 @@ fn maybe_capture_screenshot<R: Runtime>(
     if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,") {
         return None;
     }
+    let b64 = preview.data_url.strip_prefix("data:image/png;base64,")?;
+    let sig_bytes = b64.as_bytes();
+    // Fast deterministic content hash mapped into the signature slot so static PNGs are skipped.
+    let mut sig = [0u8; capture::THUMB_SIDE * capture::THUMB_SIDE];
+    let step = (sig_bytes.len() / sig.len()).max(1);
+    for (i, slot) in sig.iter_mut().enumerate() {
+        *slot = sig_bytes.get(i * step).copied().unwrap_or(0);
+    }
+    if let Some(prev) = last_sig.as_ref() {
+        if !capture::frames_differ(prev, &sig, 0) {
+            return None;
+        }
+    }
+    *last_sig = Some(sig);
     emit_capture_indicator(app);
     Some(preview.data_url)
 }
@@ -785,6 +800,7 @@ fn run_session<R: Runtime>(
     let mut approval: Option<Value> = None;
     let mut approval_deadline: Option<Instant> = None;
     let mut snapshot: Option<binding::Snapshot> = None;
+    let mut last_frame_sig: Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]> = None;
     let expected_target = if real_mode {
         let (_, _, _, _, application, window, _) = observation.as_ref().ok_or("Falta observación.")?;
         json!({"device":"local-win", "app":application, "window":window})
@@ -900,7 +916,7 @@ fn run_session<R: Runtime>(
                     task["frame_epoch"] = json!(epoch);
                     task["observation"] = json!(elements);
                     if real_mode {
-                        if let Some(shot) = maybe_capture_screenshot(app, target) {
+                        if let Some(shot) = maybe_capture_screenshot(app, target, &mut last_frame_sig) {
                             task["screenshot"] = json!(shot);
                         }
                     }
@@ -1036,6 +1052,9 @@ fn run_session<R: Runtime>(
                                 let new_epoch = IDS.fetch_add(1, Ordering::Relaxed);
                                 result["frame_epoch"] = json!(new_epoch);
                                 result["observation"] = json!(new_elements);
+                                if let Some(shot) = maybe_capture_screenshot(app, &new_target, &mut last_frame_sig) {
+                                    result["screenshot"] = json!(shot);
+                                }
                                 if let Some(snap) = snapshot.as_mut() {
                                     snap.epoch = new_epoch;
                                     snap.elements = new_map.clone();

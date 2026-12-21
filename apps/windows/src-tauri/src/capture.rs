@@ -422,3 +422,64 @@ pub fn capture_region_interactive(faces: bool, text: bool) -> Result<Option<Prev
         data_url: format!("data:image/png;base64,{}", STANDARD.encode(png)),
     }))
 }
+
+pub(crate) const THUMB_SIDE: usize = 16;
+
+/// Compute a tiny 16x16 grayscale signature directly from RGB pixels for cheap frame-change detection.
+pub(crate) fn thumbnail_signature(rgb: &[u8], width: u32, height: u32) -> [u8; THUMB_SIDE * THUMB_SIDE] {
+    let mut sig = [0u8; THUMB_SIDE * THUMB_SIDE];
+    if width == 0 || height == 0 || rgb.len() < (width as usize * height as usize * 3) {
+        return sig;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    for ty in 0..THUMB_SIDE {
+        let sy = (ty * h) / THUMB_SIDE;
+        for tx in 0..THUMB_SIDE {
+            let sx = (tx * w) / THUMB_SIDE;
+            let idx = (sy * w + sx) * 3;
+            let r = rgb[idx] as u32;
+            let g = rgb[idx + 1] as u32;
+            let b = rgb[idx + 2] as u32;
+            sig[ty * THUMB_SIDE + tx] = ((r * 3 + g * 6 + b) / 10) as u8;
+        }
+    }
+    sig
+}
+
+/// Returns true when the mean absolute luminance difference exceeds `threshold`.
+pub(crate) fn frames_differ(
+    prev: &[u8; THUMB_SIDE * THUMB_SIDE],
+    next: &[u8; THUMB_SIDE * THUMB_SIDE],
+    threshold: u8,
+) -> bool {
+    let total: u32 = prev
+        .iter()
+        .zip(next.iter())
+        .map(|(a, b)| u32::from(a.abs_diff(*b)))
+        .sum();
+    let mean = total / (prev.len() as u32);
+    mean > u32::from(threshold)
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::*;
+
+    #[test]
+    fn static_frames_do_not_differ_and_changed_frames_do() {
+        let a = vec![40u8; 64 * 64 * 3];
+        let mut b = a.clone();
+        let sa = thumbnail_signature(&a, 64, 64);
+        let sb = thumbnail_signature(&b, 64, 64);
+        assert!(!frames_differ(&sa, &sb, 2));
+
+        for px in b.chunks_exact_mut(3) {
+            px[0] = 200;
+            px[1] = 200;
+            px[2] = 200;
+        }
+        let sc = thumbnail_signature(&b, 64, 64);
+        assert!(frames_differ(&sa, &sc, 2));
+    }
+}
