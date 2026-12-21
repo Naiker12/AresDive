@@ -737,20 +737,13 @@ fn maybe_capture_screenshot<R: Runtime>(
         return None;
     }
     let hwnd = windows::Win32::Foundation::HWND(target.hwnd as *mut std::ffi::c_void);
-    let preview = capture::capture_protected(hwnd, prefs.redact_faces, prefs.redact_text).ok()?;
+    let (preview, sig) =
+        capture::capture_for_model(hwnd, prefs.redact_faces, prefs.redact_text, 1280).ok()?;
     if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,") {
         return None;
     }
-    let b64 = preview.data_url.strip_prefix("data:image/png;base64,")?;
-    let sig_bytes = b64.as_bytes();
-    // Fast deterministic content hash mapped into the signature slot so static PNGs are skipped.
-    let mut sig = [0u8; capture::THUMB_SIDE * capture::THUMB_SIDE];
-    let step = (sig_bytes.len() / sig.len()).max(1);
-    for (i, slot) in sig.iter_mut().enumerate() {
-        *slot = sig_bytes.get(i * step).copied().unwrap_or(0);
-    }
     if let Some(prev) = last_sig.as_ref() {
-        if !capture::frames_differ(prev, &sig, 0) {
+        if !capture::frames_differ(prev, &sig, 2) {
             return None;
         }
     }

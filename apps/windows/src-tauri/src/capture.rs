@@ -462,9 +462,97 @@ pub(crate) fn frames_differ(
     mean > u32::from(threshold)
 }
 
+/// Fast box-sampled RGB downscaler preserving aspect ratio when exceeding `max_side`.
+pub(crate) fn downscale_rgb(rgb: &[u8], width: u32, height: u32, max_side: u32) -> (Vec<u8>, u32, u32) {
+    let max_dim = width.max(height);
+    if max_side == 0 || max_dim <= max_side || width == 0 || height == 0 {
+        return (rgb.to_vec(), width, height);
+    }
+    let scale = f64::from(max_side) / f64::from(max_dim);
+    let nw = ((f64::from(width) * scale).round() as u32).max(1);
+    let nh = ((f64::from(height) * scale).round() as u32).max(1);
+    let mut out = Vec::with_capacity(nw as usize * nh as usize * 3);
+    for y in 0..nh {
+        let sy = ((y as u64 * height as u64) / nh as u64) as usize;
+        for x in 0..nw {
+            let sx = ((x as u64 * width as u64) / nw as u64) as usize;
+            let idx = (sy * width as usize + sx) * 3;
+            out.extend_from_slice(&rgb[idx..idx + 3]);
+        }
+    }
+    (out, nw, nh)
+}
+
+/// Capture, redact, and downscale a protected window PNG for multimodal model requests.
+pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u32) -> Result<(Preview, [u8; THUMB_SIDE * THUMB_SIDE]), String> {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 || pid == std::process::id() {
+        return Err("Selecciona otra ventana válida.".into());
+    }
+    let target = crate::executor::Target::bind(hwnd.0 as isize, pid).map_err(str::to_string)?;
+    let mut affinity = 0;
+    unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) }
+        .map_err(|_| "No se pudo verificar la protección de captura de la ventana.")?;
+    if affinity != 0 {
+        return Err("La ventana tiene protección de captura.".into());
+    }
+    verify_observation(hwnd, pid)?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }
+        .map_err(|_| "No se pudo determinar el tamaño de la ventana.")?;
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
+        return Err("Tamaño de ventana no compatible.".into());
+    }
+    target.verify().map_err(str::to_string)?;
+    let mut pixels = unsafe { capture_pixels(hwnd, width, height)? };
+    if faces || text {
+        crate::redact::apply(&mut pixels, width as u32, height as u32, faces, text)?;
+    }
+    target.verify().map_err(str::to_string)?;
+    verify_observation(hwnd, pid)?;
+    let (scaled, sw, sh) = downscale_rgb(&pixels, width as u32, height as u32, max_side);
+    let sig = thumbnail_signature(&scaled, sw, sh);
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, sw, sh);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|_| "No se pudo preparar la imagen.")?;
+        writer
+            .write_image_data(&scaled)
+            .map_err(|_| "No se pudo codificar la imagen.")?;
+    }
+    Ok((
+        Preview {
+            width: sw,
+            height: sh,
+            process_id: pid,
+            data_url: format!("data:image/png;base64,{}", STANDARD.encode(png)),
+        },
+        sig,
+    ))
+}
+
 #[cfg(test)]
 mod diff_tests {
     use super::*;
+
+    #[test]
+    fn downscales_large_rgb_preserving_aspect_ratio() {
+        let rgb = vec![120u8; 2000 * 1000 * 3];
+        let (out, w, h) = downscale_rgb(&rgb, 2000, 1000, 1000);
+        assert_eq!((w, h), (1000, 500));
+        assert_eq!(out.len(), 1000 * 500 * 3);
+        let (_, uw, uh) = downscale_rgb(&out, w, h, 1280);
+        assert_eq!((uw, uh), (1000, 500));
+    }
 
     #[test]
     fn static_frames_do_not_differ_and_changed_frames_do() {
