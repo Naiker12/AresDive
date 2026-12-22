@@ -166,6 +166,7 @@ pub(crate) fn start_task(
     stop_hook::clear();
     PAUSED.store(false, Ordering::SeqCst);
     CANCELLED.store(false, Ordering::SeqCst);
+    gestures::suspend();
     *slot = Some(tx);
     drop(slot);
     std::thread::spawn(move || {

@@ -26,6 +26,8 @@ export interface GestureFrameInput {
 
 export type GestureCommand =
   | { type: "move"; x: number; y: number }
+  | { type: "stop" }
+  | { type: "scroll"; delta: number }
   | { type: "click" }
   | { type: "double_click" }
   | { type: "right_click" }
@@ -69,6 +71,7 @@ export class GestureMachine {
 
   private resetTimers(): void {
     this.holdGesture = "none";
+    this.lastShortClickMs = -10_000;
     this.holdStartMs = 0;
     this.holdFired = false;
     this.pinchStartMs = null;
@@ -90,6 +93,12 @@ export class GestureMachine {
       return { state: this.state, commands };
     }
 
+    if (!handPresent) {
+      this.holdGesture = "none";
+      if (this.state !== "dragging") this.pinchStartMs = null;
+      return { state: this.state, commands };
+    }
+
     if (gesture !== this.holdGesture) {
       this.holdGesture = gesture;
       this.holdStartMs = nowMs;
@@ -107,7 +116,15 @@ export class GestureMachine {
       return { state: this.state, commands };
     }
 
-    if (agentBusy) return { state: this.state, commands };
+    if (gesture === "fist") {
+      if (this.state !== "dragging") this.pinchStartMs = null;
+      return { state: this.state, commands };
+    }
+    if (agentBusy && gesture !== "thumb_up" && gesture !== "thumb_down") {
+      this.pinchStartMs = null;
+      if (this.state === "dragging") this.state = "idle";
+      return { state: this.state, commands };
+    }
 
     if (this.state === "idle") {
       if (handPresent && gesture === "open_palm" && heldMs >= 1000 && !this.holdFired) {
@@ -129,11 +146,12 @@ export class GestureMachine {
       commands.push({ type: "start_listening" });
     }
 
+    if (agentBusy) return { state: this.state, commands };
     if (cursor && (gesture === "pointing_up" || this.state === "dragging")) {
       commands.push({ type: "move", x: cursor.x, y: cursor.y });
     }
 
-    if (middlePinch && !this.wasMiddlePinch) {
+    if (!indexPinch && this.pinchStartMs === null && middlePinch && !this.wasMiddlePinch) {
       commands.push({ type: "right_click" });
     }
     this.wasMiddlePinch = middlePinch;

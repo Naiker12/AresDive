@@ -2,6 +2,8 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
+                "gesture_window",
+                "gesture_frame",
                 "accelerator_sample",
                 "active_app_context",
                 "actions_update",

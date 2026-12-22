@@ -6,6 +6,7 @@ pub(super) fn run() {
         return;
     }
     stop_hook::start();
+    gestures::watchdog();
     tauri::Builder::default()
         .manage(KeyBindings::default())
         .manage(notice::NoticeState::default())
@@ -292,6 +293,9 @@ pub(super) fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label()=="gesture" && matches!(event,WindowEvent::CloseRequested{..}|WindowEvent::Destroyed) {
+                gestures::disable();
+            }
             if window.label() == "command-bar" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -331,6 +335,8 @@ pub(super) fn run() {
         .manage(telemetry::TelemetryState::default())
         .manage(install::InstallState::default())
         .invoke_handler(tauri::generate_handler![
+            gestures::gesture_window,
+            gestures::gesture_frame,
             whisper::install_whisper,
             whisper::whisper_status,
             whisper::delete_whisper_model,
@@ -412,6 +418,7 @@ pub(super) fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 TRAY_MONITOR_ACTIVE.store(false, Ordering::SeqCst);
+                gestures::disable();
                 desktop::restore_audio_ducking();
                 app.state::<brain_ipc::BrainProcess>().shutdown();
             }

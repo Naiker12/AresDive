@@ -56,3 +56,20 @@ test("GestureMachine activates on palm, drags, and releases on fist or missing h
   assert.equal(fistStop.state, "idle");
   assert.deepEqual(fistStop.commands, [{ type: "drag_end" }, { type: "release_all" }]);
 });
+
+test("a lost hand cancels short pinches and releases a drag after two seconds", () => {
+  const m = new GestureMachine();
+  m.enable();
+  const step = (nowMs: number, indexPinch = false, handPresent = true) =>
+    m.step({ nowMs, handPresent, gesture: nowMs <= 1000 ? "open_palm" : "none", indexPinch, middlePinch: false });
+  step(0);
+  step(1000);
+  step(1100, true);
+  assert.deepEqual(step(1150, false, false).commands, []);
+  assert.deepEqual(step(1200).commands, []);
+  step(1300, true);
+  assert.equal(step(1700, true).state, "dragging");
+  assert.deepEqual(step(3700, false, false), {
+    state: "idle", commands: [{ type: "drag_end" }, { type: "release_all" }],
+  });
+});

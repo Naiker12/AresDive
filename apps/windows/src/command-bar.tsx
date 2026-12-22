@@ -259,6 +259,10 @@ export function CommandBar() {
     setNotice("Modo temporal · " + label);
     void invoke("show_notice", { text: `Modo: ${label}`, kind: "info", key: "mode" }).catch(() => undefined);
   };
+  const gestureDecision = useRef<(accept: boolean) => void>(() => {});
+  gestureDecision.current = (accept) => {
+    if (confirmation && (!accept || confirmation.risk === "R1")) void respond(accept);
+  };
   confirmRef.current = () => { if(confirmation && remaining>0) void respond(true); };
   closeRef.current = () => {
     gearMotion.current?.cancel();
@@ -329,6 +333,7 @@ export function CommandBar() {
           }).catch(() => undefined);
         }),
         listen<string>("voice:session", (e) => sessionEventRef.current(e.payload)),
+        listen<boolean>("gesture:decision", e => gestureDecision.current(e.payload)),
         listen("task:confirm", () => confirmRef.current()),
         listen("task:cycle-mode",()=>modeRef.current()),
         listen("shortcut:sound", () =>

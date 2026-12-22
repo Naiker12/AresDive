@@ -6,6 +6,7 @@ import { MotionConfig, LazyMotion, domAnimation } from "motion/react";
 import { Toaster } from "sonner";
 import { Mic, Settings2, ScanSearch, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GestureWindow } from "./features/gestures/GestureWindow";
 import { CommandBar } from "./command-bar";
 import { Notice } from "./notice";
 import { Actions } from "./actions";
@@ -114,7 +115,7 @@ const isPointerLayer = new URLSearchParams(window.location.search).get("surface"
 document.documentElement.dataset.surface = isConfirmation ? "confirmation" : isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isSettings ? "settings" : "dashboard";
 
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
+  new URLSearchParams(location.search).get("surface") === "gesture" ? <GestureWindow /> : <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domAnimation}>
         {!isPointerLayer && !isNotice && !isActions && !isConfirmation && <PreferencesRoot />}

@@ -4,6 +4,7 @@
   "windows": ["settings"],
   "permissions": [
     "core:event:default",
+    "allow-gesture-window",
     "core:window:allow-start-dragging",
     "allow-accelerator-sample",
     "allow-audio-outputs",

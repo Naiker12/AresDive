@@ -1,0 +1,6 @@
+{
+  "identifier": "gesture",
+  "description": "Envío de acciones locales de la cámara",
+  "windows": ["gesture"],
+  "permissions": ["allow-gesture-frame"]
+}

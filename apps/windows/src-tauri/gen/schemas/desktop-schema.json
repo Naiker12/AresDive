@@ -321,6 +321,18 @@
           "markdownDescription": "Enables the edit_shortcut command without any pre-configured scope."
         },
         {
+          "description": "Enables the gesture_frame command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-gesture-frame",
+          "markdownDescription": "Enables the gesture_frame command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the gesture_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-gesture-window",
+          "markdownDescription": "Enables the gesture_window command without any pre-configured scope."
+        },
+        {
           "description": "Enables the grant_provider_consent command without any pre-configured scope.",
           "type": "string",
           "const": "allow-grant-provider-consent",
@@ -769,6 +781,18 @@
           "type": "string",
           "const": "deny-edit-shortcut",
           "markdownDescription": "Denies the edit_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the gesture_frame command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-gesture-frame",
+          "markdownDescription": "Denies the gesture_frame command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the gesture_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-gesture-window",
+          "markdownDescription": "Denies the gesture_window command without any pre-configured scope."
         },
         {
           "description": "Denies the grant_provider_consent command without any pre-configured scope.",
