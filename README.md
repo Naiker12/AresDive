@@ -190,4 +190,12 @@ cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml fixture -
 - La redacción visual puede fallar en reconocer información. Algunas capacidades de las imágenes de diseño, como el límite de CPU, la aceleración seleccionable y la detección exhaustiva de datos personales, siguen pendientes.
 - Las imágenes de referencia son objetivos de diseño. Sus datos, modelos y cifras no son indicadores reales de la aplicación.
 
-Para el contexto histórico consulta el [documento maestro](docs/documento-maestro-original.md).
+Para el contexto histórico consulta el [documento maestro](docs/archivo/documento-maestro-original.md).
+
+## Licencia
+
+El código de AresDive se publica bajo la [Licencia MIT](LICENSE).
+
+Avisos de terceros conservados en el repositorio:
+- Partes adaptadas de Freefall: [Licencia MIT de Freefall](docs/Freefall-LICENSE.txt).
+- Módulo WASM de MediaPipe (`@mediapipe/tasks-vision`): licencia Apache-2.0 (`LICENSE` y `NOTICE` en [apps/windows/public/mediapipe/](apps/windows/public/mediapipe/SOURCES.md)).
