@@ -308,6 +308,12 @@ async def live_socket(ws: WebSocket):
                     continue
                 msg_type = payload.get('type')
                 if msg_type == 'stop':
+                    # Drain already-received CommandResult messages before stopping so
+                    # executed/simulated counters reflect commands that completed first.
+                    for _ in range(5):
+                        if cmd_result_queue.empty():
+                            break
+                        await asyncio.sleep(0)
                     state['heard_stop'] = True
                     stop_event.set()
                     return
