@@ -30,6 +30,36 @@ class FixtureConfiguredProvider(FixtureProvider):
         return {}
 
 
+class FixtureLive:
+    """No remote SDK or key. Respond only after receiving the frame and intent."""
+
+    def __init__(self, request):
+        self.ready = asyncio.Event()
+        self.has_frame = False
+
+    async def connect(self, **kwargs):
+        pass
+
+    async def send_frame(self, frame):
+        self.has_frame = bool(frame.data_b64)
+        return True
+
+    async def send_text(self, text):
+        if self.has_frame and text == "Describe la prueba":
+            self.ready.set()
+
+    async def events(self):
+        from aresdive_brain.live import LiveEvent
+
+        await self.ready.wait()
+        yield LiveEvent("transcript_out", text="Cuadro recibido", final=True)
+        await asyncio.Event().wait()
+
+    async def close(self):
+        pass
+
+
+server.live_adapter_factory = FixtureLive
 server.provider = FixtureProvider()
 server.RealProvider = FixtureConfiguredProvider
 uvicorn.run(server.app, host='127.0.0.1', port=int(sys.argv[1]), log_level='error')

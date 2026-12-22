@@ -5,13 +5,13 @@ use windows::Win32::{
     Graphics::Gdi::ClientToScreen,
     UI::{
         Input::KeyboardAndMouse::{
-            MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
-            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
-            VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_D, VK_DELETE, VK_DOWN, VK_E, VK_END, VK_ESCAPE,
-            VK_F, VK_HOME, VK_L, VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NEXT, VK_PRIOR, VK_R,
-            VK_RETURN, VK_RIGHT, VK_RWIN, VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X,
-            VK_Z,
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_HWHEEL,
+            MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+            MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_A, VK_BACK, VK_C,
+            VK_CONTROL, VK_D, VK_DELETE, VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_F, VK_HOME, VK_L,
+            VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NEXT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT, VK_RWIN,
+            VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X, VK_Z,
         },
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
@@ -47,7 +47,10 @@ fn ease_in_out(t: f64) -> f64 {
 
 /// Cubic Bézier curve with subtle deterministic curvature; starts at `a` and ends EXACT at `b`.
 pub fn path(a: P, b: P, step_ms: u64, speed_pct: u16) -> Vec<P> {
-    let dur = duration_ms(((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt(), speed_pct);
+    let dur = duration_ms(
+        ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt(),
+        speed_pct,
+    );
     if dur == 0 {
         return vec![b];
     }
@@ -72,8 +75,14 @@ pub fn path(a: P, b: P, step_ms: u64, speed_pct: u16) -> Vec<P> {
             let t = ease_in_out(i as f64 / n as f64);
             let u = 1.0 - t;
             P {
-                x: u * u * u * a.x + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * b.x,
-                y: u * u * u * a.y + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * b.y,
+                x: u * u * u * a.x
+                    + 3.0 * u * u * t * c1.x
+                    + 3.0 * u * t * t * c2.x
+                    + t * t * t * b.x,
+                y: u * u * u * a.y
+                    + 3.0 * u * u * t * c1.y
+                    + 3.0 * u * t * t * c2.y
+                    + t * t * t * b.y,
             }
         })
         .collect();
@@ -87,7 +96,12 @@ fn pointer_diverged(expected: P, actual: POINT) -> bool {
     (expected.x - f64::from(actual.x)).hypot(expected.y - f64::from(actual.y)) > 6.0
 }
 
-fn move_along_path(hwnd: HWND, points: &[P], step_ms: u64, cancelled: impl Fn() -> bool) -> Result<(), String> {
+fn move_along_path(
+    hwnd: HWND,
+    points: &[P],
+    step_ms: u64,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
     for pt in points {
         if cancelled() {
             return Err("Movimiento cancelado antes del clic.".into());
@@ -319,19 +333,41 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
                 .iter()
                 .any(|modifier| !matches!(*modifier, "CTRL" | "CONTROL" | "SHIFT" | "ALT" | "WIN"))
         {
-            return Err("Drive solo permite combinaciones Ctrl, Shift, Alt o Win aprobadas.".into());
+            return Err(
+                "Drive solo permite combinaciones Ctrl, Shift, Alt o Win aprobadas.".into(),
+            );
         }
         // Block dangerous system lockouts regardless of combination.
         let has_win = modifiers.contains(&"WIN");
         let has_ctrl = modifiers.iter().any(|m| matches!(*m, "CTRL" | "CONTROL"));
         let has_alt = modifiers.contains(&"ALT");
-        if (has_win && key_name == "L") || (has_ctrl && has_alt && matches!(key_name, "DEL" | "DELETE")) {
+        if (has_win && key_name == "L")
+            || (has_ctrl && has_alt && matches!(key_name, "DEL" | "DELETE"))
+        {
             return Err("Atajo del sistema bloqueado por seguridad.".into());
         }
         if !modifiers.is_empty()
             && !matches!(
                 key_name,
-                "A" | "C" | "D" | "E" | "F" | "L" | "N" | "R" | "S" | "T" | "V" | "W" | "X" | "Z" | "TAB" | "LEFT" | "RIGHT" | "UP" | "DOWN" | "ENTER"
+                "A" | "C"
+                    | "D"
+                    | "E"
+                    | "F"
+                    | "L"
+                    | "N"
+                    | "R"
+                    | "S"
+                    | "T"
+                    | "V"
+                    | "W"
+                    | "X"
+                    | "Z"
+                    | "TAB"
+                    | "LEFT"
+                    | "RIGHT"
+                    | "UP"
+                    | "DOWN"
+                    | "ENTER"
             )
         {
             return Err("Combinación de teclas no permitida en Drive.".into());
@@ -354,16 +390,26 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    if let Some(coordinates) = line.strip_prefix("double ").or_else(|| line.strip_prefix("move ")) {
+    if let Some(coordinates) = line
+        .strip_prefix("double ")
+        .or_else(|| line.strip_prefix("move "))
+    {
         let parts: Vec<&str> = coordinates.split_whitespace().collect();
         if parts.len() != 2 {
             return Err("Drive admite «double X Y» o «move X Y».".into());
         }
-        parts[0].parse::<i32>().map_err(|_| "Coordenada X inválida.")?;
-        parts[1].parse::<i32>().map_err(|_| "Coordenada Y inválida.")?;
+        parts[0]
+            .parse::<i32>()
+            .map_err(|_| "Coordenada X inválida.")?;
+        parts[1]
+            .parse::<i32>()
+            .map_err(|_| "Coordenada Y inválida.")?;
         return Ok(());
     }
-    if let Some(coordinates) = line.strip_prefix("drag ").or_else(|| line.strip_prefix("scroll ")) {
+    if let Some(coordinates) = line
+        .strip_prefix("drag ")
+        .or_else(|| line.strip_prefix("scroll "))
+    {
         let parts: Vec<&str> = coordinates.split_whitespace().collect();
         if parts.len() != 4 {
             return Err("Drive admite 4 enteros para drag o scroll.".into());
@@ -373,7 +419,10 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    Err("Drive admite únicamente click, double, move, drag, scroll, type y press permitidos.".into())
+    Err(
+        "Drive admite únicamente click, double, move, drag, scroll, type y press permitidos."
+            .into(),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -467,6 +516,7 @@ pub(crate) fn execute_cancellable(
         if text.is_empty() || text.chars().count() > 512 {
             return Err("El texto de Drive debe contener entre 1 y 512 caracteres.".into());
         }
+        crate::observe::ensure_writable_focus(hwnd)?;
         return type_unicode_text_cancellable(hwnd, &text, &cancelled);
     }
     if let Some(chord) = line.strip_prefix("press ") {
@@ -513,6 +563,7 @@ pub(crate) fn execute_cancellable(
                 true,
             ));
         }
+        crate::observe::ensure_writable_focus(hwnd)?;
         verify_foreground(hwnd)?;
         ensure_no_physical_modifiers()?;
         return send(&inputs);
@@ -520,8 +571,13 @@ pub(crate) fn execute_cancellable(
     // validate_command has already checked the arity and integer ranges.
     if let Some((verb, coordinates)) = line.split_once(' ') {
         let parts: Vec<_> = coordinates.split_whitespace().collect();
-        let number = |i: usize| parts.get(i).and_then(|v| v.parse::<i32>().ok()).ok_or("Coordenada inválida.");
-        let (x,y) = (number(0)?, number(1)?);
+        let number = |i: usize| {
+            parts
+                .get(i)
+                .and_then(|v| v.parse::<i32>().ok())
+                .ok_or("Coordenada inválida.")
+        };
+        let (x, y) = (number(0)?, number(1)?);
         let mut client = RECT::default();
         unsafe { GetClientRect(hwnd, &mut client) }.map_err(|_| "No se pudo leer la ventana.")?;
         let mut top_left = POINT {
@@ -579,62 +635,99 @@ pub(crate) fn execute_cancellable(
             return Err("El destino del clic cambió o está cubierto. Clic cancelado.".into());
         }
         verify_foreground(hwnd)?;
+        ensure_no_physical_modifiers()?;
         match verb {
             "move" => Ok(()),
             "scroll" => wheel(number(2)?, number(3)?),
             "drag" => {
-                let (end_x,end_y) = (number(2)?,number(3)?);
-                if !(top_left.x..bottom_right.x).contains(&end_x) || !(top_left.y..bottom_right.y).contains(&end_y) {
+                let (end_x, end_y) = (number(2)?, number(3)?);
+                if !(top_left.x..bottom_right.x).contains(&end_x)
+                    || !(top_left.y..bottom_right.y).contains(&end_y)
+                {
                     return Err("Arrastre fuera de la ventana.".into());
                 }
-                mouse(MOUSEEVENTF_LEFTDOWN,0,0,0)?;
+                mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)?;
                 let result = (|| {
                     for i in 1..=24 {
-                        let interpolate = |a:i32,b:i32| (a as f64 + (b as f64-a as f64)*i as f64/24.).round() as i32;
-                        let p=POINT{x:interpolate(x,end_x), y:interpolate(y,end_y)};
+                        let interpolate = |a: i32, b: i32| {
+                            (a as f64 + (b as f64 - a as f64) * i as f64 / 24.).round() as i32
+                        };
+                        let p = POINT {
+                            x: interpolate(x, end_x),
+                            y: interpolate(y, end_y),
+                        };
                         verify_foreground(hwnd)?;
-                        if cancelled() || unsafe {GetAncestor(WindowFromPoint(p),GA_ROOT)} != hwnd {
+                        if cancelled()
+                            || unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } != hwnd
+                        {
                             return Err("Arrastre interrumpido.".into());
                         }
-                        unsafe {SetCursorPos(p.x,p.y)}.map_err(|_|"No se pudo arrastrar.")?;
+                        unsafe { SetCursorPos(p.x, p.y) }.map_err(|_| "No se pudo arrastrar.")?;
                         std::thread::sleep(std::time::Duration::from_millis(8));
                     }
                     Ok(())
                 })();
-                result.and(mouse(MOUSEEVENTF_LEFTUP,0,0,0))
+                result.and(
+                    mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)
+                        .or_else(|_| mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)),
+                )
             }
             "double" => {
                 mouse_click(false)?;
                 verify_foreground(hwnd)?;
-                if cancelled() || unsafe {GetAncestor(WindowFromPoint(actual),GA_ROOT)} != hwnd {
+                unsafe { GetCursorPos(&mut actual) }
+                    .map_err(|_| "No pude verificar el puntero.")?;
+                if cancelled()
+                    || actual.x != x
+                    || actual.y != y
+                    || unsafe { GetAncestor(WindowFromPoint(actual), GA_ROOT) } != hwnd
+                {
                     return Err("Doble clic interrumpido.".into());
                 }
                 mouse_click(false)
             }
-            "click" => mouse_click(parts.get(2)==Some(&"right")),
-            _ => Err("Acción de ratón desconocida.".into())
+            "click" => mouse_click(parts.get(2) == Some(&"right")),
+            _ => Err("Acción de ratón desconocida.".into()),
         }
     } else {
         Err("Faltan coordenadas.".into())
     }
 }
 
-pub(crate) fn mouse(flags: MOUSE_EVENT_FLAGS, data:i32, dx:i32,dy:i32) -> Result<(),String> {
-    send(&[INPUT { r#type:INPUT_MOUSE, Anonymous:INPUT_0 {mi:MOUSEINPUT {
-        dwFlags:flags, mouseData:data as u32, dx,dy,
-        dwExtraInfo:crate::stop_hook::ARESDIVE_EXTRA_INFO, ..Default::default()
-    }}}])
+fn mouse_event(flags: MOUSE_EVENT_FLAGS, data: i32, dx: i32, dy: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                mouseData: data as u32,
+                dx,
+                dy,
+                dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
+                ..Default::default()
+            },
+        },
+    }
 }
 
-pub(crate) fn mouse_click(right:bool)->Result<(),String>{
-    let (down,up)=if right {(MOUSEEVENTF_RIGHTDOWN,MOUSEEVENTF_RIGHTUP)} else {(MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP)};
-    mouse(down,0,0,0)?;
-    mouse(up,0,0,0).or_else(|_|mouse(up,0,0,0))
+pub(crate) fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32, dx: i32, dy: i32) -> Result<(), String> {
+    send(&[mouse_event(flags, data, dx, dy)])
 }
 
-pub(crate) fn wheel(dx:i32,dy:i32)->Result<(),String>{
-    for (delta,flag) in [(dx,MOUSEEVENTF_HWHEEL),(dy,MOUSEEVENTF_WHEEL)] {
-        if delta!=0 { mouse(flag,delta.clamp(-20,20)*120,0,0)?; }
+pub(crate) fn mouse_click(right: bool) -> Result<(), String> {
+    let (down, up) = if right {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    };
+    send(&[mouse_event(down, 0, 0, 0), mouse_event(up, 0, 0, 0)])
+}
+
+pub(crate) fn wheel(dx: i32, dy: i32) -> Result<(), String> {
+    for (delta, flag) in [(dx, MOUSEEVENTF_HWHEEL), (dy, MOUSEEVENTF_WHEEL)] {
+        if delta != 0 {
+            mouse(flag, delta.clamp(-20, 20) * 120, 0, 0)?;
+        }
     }
     Ok(())
 }
@@ -662,7 +755,10 @@ mod tests {
     #[test]
     fn bezier_path_starts_at_origin_and_ends_exact_at_destination() {
         let a = P { x: 100.0, y: 120.0 };
-        let b = P { x: 1000.0, y: 120.0 };
+        let b = P {
+            x: 1000.0,
+            y: 120.0,
+        };
         let pts = path(a, b, 8, 100);
         assert!(pts.len() >= 10);
         assert_eq!(pts[0], a);
@@ -694,7 +790,10 @@ mod tests {
         let left_in = keyboard(VK_LEFT, false);
         unsafe {
             assert!(left_in.Anonymous.ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY));
-            assert_eq!(left_in.Anonymous.ki.dwExtraInfo, crate::stop_hook::ARESDIVE_EXTRA_INFO);
+            assert_eq!(
+                left_in.Anonymous.ki.dwExtraInfo,
+                crate::stop_hook::ARESDIVE_EXTRA_INFO
+            );
         }
 
         // Typed pieces map CRLF/LF -> VK_RETURN, TAB -> VK_TAB, and keep surrogate pairs intact

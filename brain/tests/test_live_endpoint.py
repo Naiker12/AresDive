@@ -22,6 +22,7 @@ class FakeLiveBackend:
         self.closed = False
         self.system_instruction = ""
         self.audio_chunks: list[tuple[bytes, int]] = []
+        self.intents: list[str] = []
         self.frames: list[ScreenFrame] = []
         self.tool_results: list[tuple[str, str, dict]] = []
         self._queue: asyncio.Queue[LiveEvent] = asyncio.Queue()
@@ -31,6 +32,9 @@ class FakeLiveBackend:
     async def connect(self, system_instruction: str = "", tools=()) -> None:
         self.connected = True
         self.system_instruction = system_instruction
+
+    async def send_text(self, text: str) -> None:
+        self.intents.append(text)
 
     async def send_audio(self, pcm16: bytes, sample_rate: int = 16_000) -> None:
         self.audio_chunks.append((pcm16, sample_rate))
@@ -139,6 +143,7 @@ def test_live_endpoint_gates_tools_confirms_gui_dedups_calls_and_filters_frames(
             ready = ws.receive_json()
             assert ready["type"] == "live_ready"
 
+            ws.send_json({"type": "intent", "text": "ayúdame"})
             # Differential frame filtering: identical second frame is skipped by ChangeGate
             frame_a = "data:image/png;base64," + base64.b64encode(bytes([10]) * 512).decode("ascii")
             frame_b = "data:image/png;base64," + base64.b64encode(bytes([200]) * 512).decode("ascii")
@@ -185,6 +190,7 @@ def test_live_endpoint_gates_tools_confirms_gui_dedups_calls_and_filters_frames(
 
     assert backend.closed is True
     # Only frame_a (1st) and frame_b (3rd) were sent; duplicate 2nd frame was dropped!
+    assert backend.intents == ["ayúdame"]
     assert len(backend.frames) == 2
     by_id = {cid: res for cid, _, res in backend.tool_results}
     assert by_id["c_smuggle"]["results"][0].startswith("denied:")

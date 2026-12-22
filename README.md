@@ -38,7 +38,7 @@ La transcripción puede usar Whisper local instalado por el usuario, OpenAI, Gro
 | General | Tema, transparencia, acento y cursor guía en vivo, tamaño y posición de la barra (**arriba por defecto**, configurable abajo), burbuja al ocultar, inicio con Windows, inicio en bandeja y notificaciones de tarea. |
 | Rendimiento | CPU y memoria del sistema y del proceso principal, GPU, NPU cuando Windows expone datos y tiempos de tarea y transcripción disponibles. Se puede cambiar la prioridad del proceso principal. |
 
-Las consultas parciales de voz remota envían audio varias veces y pueden consumir cuota. Las máscaras visuales son aproximadas, pueden omitir contenido y solo se aplican a la vista previa local. No modifican la ventana capturada ni eliminan datos de los nombres de controles enviados al proveedor. La captura se cancela si falla el análisis visual solicitado. La detección de rostros aún no se ha validado con un conjunto representativo de imágenes.
+Las consultas parciales de voz remota envían audio varias veces y pueden consumir cuota. Las máscaras visuales son aproximadas, pueden omitir contenido y se aplican a la vista previa y a las capturas enviadas al modelo cuando las activas. No modifican la ventana capturada ni eliminan datos de los nombres de controles enviados al proveedor. La captura se cancela si falla el análisis visual solicitado. La detección de rostros aún no se ha validado con un conjunto representativo de imágenes.
 
 ## Modos de trabajo
 
@@ -56,7 +56,18 @@ stateDiagram-v2
 
 - **Dictar** transcribe y escribe donde estaba el cursor o ejecuta órdenes locales rápidas sin IA ni coste.
 - **Actuar** (modo por defecto) prueba primero UI Automation y, si hace falta, usa teclado y ratón. Las acciones de lectura y reversibles se ejecutan automáticamente; las que modifican contenido o son sensibles (enviar, borrar, pagar) piden confirmación.
-- **En vivo** mantiene seguimiento continuo opcional de la pantalla mediante `/live` (consume más cuota y requiere permiso explícito).
+- **En vivo** usa /live con el modelo de Gemini Live u OpenAI Realtime que elijas en Modelos. Activa el envío de capturas en Privacidad y acepta compartir la ventana al comenzar la sesión. Se envía la petición escrita o transcrita y hasta una captura por segundo cuando cambia la imagen. Puede aumentar el coste. Pulsa Detener o doble Esc para finalizar.
+
+En Windows, open_app admite Bloc de notas, Calculadora, Explorador de archivos y navegador. open_url abre direcciones HTTP o HTTPS sin credenciales. Abrir una aplicación no transfiere el control a su ventana. Para actuar en ella, selecciónala como destino de la siguiente tarea.
+
+### Gestos opcionales
+
+En Ajustes → Privacidad, elige la cámara y pulsa Activar. Los cuadros de la cámara se procesan en el equipo con MediaPipe. Cierra la vista previa para apagar la cámara. Ajusta la zona útil y el umbral de pellizco con la cámara apagada.
+
+- Muestra la palma un segundo y apunta con el índice para mover el cursor.
+- Pellizca con el índice para hacer clic, dos veces para doble clic o mantén el pellizco para arrastrar. Usa el dedo medio para el clic derecho.
+- Mueve dos dedos en vertical para desplazarte. Mantén la V quieta un segundo para activar la escucha.
+- Cierra el puño medio segundo para detener el control. Si retiras la mano dos segundos se suelta el botón. El puntero por gestos se pausa durante las tareas. Las acciones sensibles requieren teclado o ratón físico.
 
 El control real requiere seleccionar una ventana y disponer de la parada global (doble Esc). La entrada física puede detener la automatización. Una acción que ya produjo un efecto no se puede deshacer automáticamente. Si activas el envío de capturas en Configuración, el modelo puede recibir una captura de la ventana objetivo (respetando el bloqueo de campos de contraseña y las máscaras opcionales); la captura se conserva entre turnos cuando la pantalla no cambia. Consulta [el modelo de amenazas](docs/threat-model.md) para conocer las restricciones.
 
@@ -146,10 +157,21 @@ Desde la raíz del repositorio:
 .\.venv\Scripts\python -m pytest brain/tests -q
 Set-Location apps/windows
 npm run build
+npm test
 cargo test --offline --manifest-path src-tauri/Cargo.toml desktop_ -- --nocapture
 ```
 
 Las pruebas de escritorio que utilizan ventanas de prueba requieren una sesión Windows interactiva. Algunos tests están marcados como omitidos cuando necesitan hardware, voces, servicios o fixtures adicionales. Una compilación o una prueba simulada no sustituye la comprobación completa con credenciales, micrófono y proveedor reales.
+
+Para ejecutar las tres pruebas de integración desde la raíz, deja libre el puntero unos segundos. Se abrirá una ventana temporal y se restaurará la posición del cursor al terminar. El servidor de prueba usa un proveedor simulado.
+
+~~~powershell
+$env:ARES_FIXTURE_POWERSHELL = (Get-Command pwsh.exe).Source
+$env:ARES_FIXTURE_SCRIPT = (Resolve-Path packages/fixtures/fixture_windows.ps1).Path
+$env:ARES_FIXTURE_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+$env:ARES_FIXTURE_BRAIN = (Resolve-Path brain/tests/fixture_brain.py).Path
+cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml fixture -- --ignored --test-threads=1
+~~~
 
 ## Limitaciones actuales
 

@@ -57,6 +57,7 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 static INSPECTING: AtomicBool = AtomicBool::new(false);
 static INSPECT_CANCELLED: AtomicBool = AtomicBool::new(false);
 static BAR_BUBBLE: AtomicBool = AtomicBool::new(false);
+mod live_client;
 mod session;
 use session::*;
 mod windows_ui;

@@ -108,7 +108,7 @@ pub enum LocalCommand {
 mod parser;
 mod local;
 pub use parser::{clean_dictation, match_local_command};
-pub(crate) use local::{launch_safe_app, open_web_url, is_browser_exe_name};
+pub(crate) use local::{launch_safe_app, open_web_url};
 use parser::normalize;
 use local::*;
 

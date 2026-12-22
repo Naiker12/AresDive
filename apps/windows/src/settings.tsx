@@ -1,6 +1,6 @@
 import { useModelCatalog } from "./model-picker";
 import { LocalAgentsSection } from "@/components/local-agents-section";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import "./i18n";
 import { listen } from "@tauri-apps/api/event";
@@ -26,7 +26,6 @@ import {
   Square,
   Check,
   Volume2,
-  type LucideIcon,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -35,7 +34,7 @@ import { Slider } from "@/components/ui/slider";
 import { ToggleGroup } from "radix-ui";
 import { Performance } from "./performance";
 import { version } from "../package.json";
-import { FieldGroup, FieldDescription } from "@/components/ui/field";
+import { FieldDescription } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { appearanceOf, defaults, type Preferences } from "./preferences";
 import { toast } from "sonner";
@@ -63,7 +62,7 @@ const modes = {
   ],
   live: [
     "En vivo",
-    "Seguimiento continuo opcional de la pantalla (consume más cuota y requiere tu permiso).",
+    "Comparte la ventana con un modelo Gemini Live u OpenAI Realtime. Requiere capturas y permiso por sesión. Consume más cuota.",
   ],
 };
 

@@ -39,6 +39,12 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 
+fn drag_start() -> Result<(), String> {
+    input::mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)?;
+    set_button_held(true);
+    Ok(())
+}
+
 fn release() -> Result<(), String> {
     if BUTTON_HELD.load(Ordering::SeqCst) {
         input::mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)?;
@@ -157,8 +163,7 @@ pub fn gesture_frame(app: tauri::AppHandle, actions: Vec<Action>) -> Result<bool
                 )?;
             }
             Action::DragStart if !BUTTON_HELD.load(Ordering::SeqCst) => {
-                input::mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)?;
-                set_button_held(true);
+                drag_start()?;
             }
             _ if BUTTON_HELD.load(Ordering::SeqCst) => continue,
             // The first pinch already sent one click. Windows groups the second.
@@ -172,6 +177,32 @@ pub fn gesture_frame(app: tauri::AppHandle, actions: Vec<Action>) -> Result<bool
         }
     }
     Ok(busy)
+}
+
+#[cfg(test)]
+pub(crate) fn check_fixture_timeout() {
+    use std::time::{Duration, Instant};
+    struct Cleanup;
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            disable();
+        }
+    }
+    let _cleanup = Cleanup;
+    assert!(unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } >= 0);
+    ENABLED.store(true, Ordering::SeqCst);
+    watchdog();
+    let start = Instant::now();
+    record_heartbeat(now());
+    drag_start().unwrap();
+    std::thread::sleep(Duration::from_millis(70));
+    assert!(unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0);
+    while BUTTON_HELD.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(start.elapsed() >= Duration::from_millis(499));
+    assert!(!BUTTON_HELD.load(Ordering::SeqCst));
+    assert!(unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } >= 0);
 }
 
 #[cfg(test)]

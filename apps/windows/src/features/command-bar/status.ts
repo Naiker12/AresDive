@@ -46,6 +46,8 @@ export function deriveProviderStatus(
 }
 
 export type Event =
+  | { type: "live_transcript"; role: string; text: string }
+  | { type: "live_action_blocked" }
   | Message
   | { type: "client_error"; message: string }
   | { type: "stopped" }

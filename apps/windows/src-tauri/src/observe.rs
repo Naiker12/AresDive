@@ -6,7 +6,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-    UIA_IsDialogPropertyId, UIA_PROPERTY_ID, UIA_WindowIsModalPropertyId,
+    UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_PROPERTY_ID,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
@@ -71,7 +71,8 @@ pub fn sanitize_element_name(raw: &str) -> String {
 }
 
 fn mask_token(word: &str) -> String {
-    let core = word.trim_matches(|c: char| matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\''));
+    let core =
+        word.trim_matches(|c: char| matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\''));
     // Email pattern: local@domain.tld
     if let Some((local, domain)) = core.split_once('@') {
         if !local.is_empty() && domain.contains('.') && !domain.contains('@') {
@@ -86,7 +87,9 @@ fn mask_token(word: &str) -> String {
         || lower.starts_with("aiza")
         || lower.starts_with("xox")
         || (core.len() >= 24
-            && core.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            && core
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
             && core.bytes().any(|b| b.is_ascii_digit())
             && core.bytes().any(|b| b.is_ascii_alphabetic()))
     {
@@ -114,6 +117,28 @@ impl Drop for ComGuard {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
     }
+}
+
+pub(crate) fn ensure_writable_focus(hwnd: HWND) -> Result<(), String> {
+    let error = "No se pudo verificar que el campo activo admita texto sin protección.";
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(|_| error)?;
+        let _com = ComGuard;
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(|_| error)?;
+        let element = automation.GetFocusedElement().map_err(|_| error)?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0
+            || element.CurrentProcessId().map_err(|_| error)? as u32 != pid
+            || element.CurrentIsPassword().map_err(|_| error)?.as_bool()
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn inspect_window(hwnd: HWND) -> Result<Observation, String> {
@@ -262,20 +287,22 @@ fn walk(
     let rect = if password {
         None
     } else {
-        unsafe { element.CurrentBoundingRectangle() }.ok().and_then(|r| {
-            let w = r.right - r.left;
-            let h = r.bottom - r.top;
-            if w > 0 && h > 0 && w <= 16_384 && h <= 16_384 {
-                Some(ElementRect {
-                    x: r.left,
-                    y: r.top,
-                    w,
-                    h,
-                })
-            } else {
-                None
-            }
-        })
+        unsafe { element.CurrentBoundingRectangle() }
+            .ok()
+            .and_then(|r| {
+                let w = r.right - r.left;
+                let h = r.bottom - r.top;
+                if w > 0 && h > 0 && w <= 16_384 && h <= 16_384 {
+                    Some(ElementRect {
+                        x: r.left,
+                        y: r.top,
+                        w,
+                        h,
+                    })
+                } else {
+                    None
+                }
+            })
     };
     output.push(Element {
         id: output.len() as u32 + 1,
@@ -469,12 +496,91 @@ mod tests {
 
     #[test]
     fn detects_classic_win32_and_modern_uia_dialogs() {
-        assert!(is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "#32770", false, false));
+        assert!(is_dialog_node(
+            UIA_WINDOW_CONTROL_TYPE,
+            "#32770",
+            false,
+            false
+        ));
         assert!(!is_dialog_node(50000, "#32770", false, false));
         assert!(is_dialog_node(50033, "Chrome_WidgetWin_1", true, false));
-        assert!(is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "CustomModal", false, true));
-        assert!(!is_dialog_node(UIA_WINDOW_CONTROL_TYPE, "Notepad", false, false));
+        assert!(is_dialog_node(
+            UIA_WINDOW_CONTROL_TYPE,
+            "CustomModal",
+            false,
+            true
+        ));
+        assert!(!is_dialog_node(
+            UIA_WINDOW_CONTROL_TYPE,
+            "Notepad",
+            false,
+            false
+        ));
     }
+    #[test]
+    #[ignore = "requires interactive Windows desktop, temporarily moves pointer inside fixture"]
+    fn pointer_fixture_window() {
+        use windows::Win32::{
+            Foundation::POINT,
+            Graphics::Gdi::ClientToScreen,
+            UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, SetCursorPos},
+        };
+        let child = Child(
+            Command::new(std::env::var("ARES_FIXTURE_POWERSHELL").unwrap())
+                .args(["-NoProfile", "-STA", "-File"])
+                .arg(std::env::var("ARES_FIXTURE_SCRIPT").unwrap())
+                .env("ARESDIVE_FIXTURE_NO_PASSWORD", "1")
+                .creation_flags(0x08000000)
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let hwnd = loop {
+            if let Ok(h) = unsafe { FindWindowW(None, w!("AresDive UIA Capture Fixture")) } {
+                if unsafe { GetForegroundWindow() } == h {
+                    break h;
+                }
+            }
+            assert!(Instant::now() < deadline, "fixture did not take focus");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let target = crate::executor::Target::bind(hwnd.0 as isize, child.0.id()).unwrap();
+        let mut point = POINT { x: 370, y: 180 };
+        let mut original = POINT::default();
+        unsafe {
+            assert!(ClientToScreen(hwnd, &mut point).as_bool());
+            GetCursorPos(&mut original).unwrap();
+        }
+        struct Restore(POINT);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = SetCursorPos(self.0.x, self.0.y);
+                }
+            }
+        }
+        let _restore = Restore(original);
+        let (x, y) = (point.x, point.y);
+        let end = x + 25;
+        for line in [
+            format!("move {x} {y}"),
+            format!("scroll {x} {y} 0 -1"),
+            format!("double {x} {y}"),
+            format!("drag {x} {y} {end} {y}"),
+        ] {
+            target.verify().unwrap();
+            assert_eq!(unsafe { GetForegroundWindow() }, hwnd);
+            crate::input::execute(target.hwnd, &line).unwrap();
+        }
+        unsafe {
+            GetCursorPos(&mut point).unwrap();
+        }
+        assert_eq!((point.x, point.y), (end, y));
+        assert_eq!(unsafe { GetForegroundWindow() }, hwnd);
+        crate::gestures::check_fixture_timeout();
+        assert!(crate::input::execute(target.hwnd, "move -2147483648 0").is_err());
+    }
+
     #[test]
     #[ignore = "requires a Windows desktop and fixture variables"]
     fn captures_fixture_without_protected_fields() {
@@ -675,6 +781,43 @@ mod tests {
             &format!("ws://127.0.0.1:{port}/ws"),
         ).expect("Tauri task cycle should finish through the fixture brain");
         handle.unlisten(listener);
+        // Exercise the real authenticated /live endpoint with an in-memory image.
+        // The fixture contains a password control, so never capture that window.
+        use base64::Engine;
+        let mut live = crate::brain_ipc::connect_and_auth(
+            &format!("ws://127.0.0.1:{port}/live"),
+            &fixture_token,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let live_target = serde_json::json!({"device":"local-win","app":target.executable().unwrap(),
+            "window":format!("{}:{}", target.process_id,target.hwnd)});
+        let config =
+            serde_json::json!({"provider":"OpenAI","model":"fixture","key":"","endpoint":""});
+        let intent = "Describe la prueba";
+        let request = crate::live_client::start(&config, intent, &live_target, 1).unwrap();
+        crate::send(&mut live, &request).unwrap();
+        let receive = |socket: &mut crate::brain_ipc::BrainSocket| -> serde_json::Value {
+            serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap()
+        };
+        assert_eq!(receive(&mut live)["type"], "live_ready");
+        let data =
+            base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/32x32.png"));
+        crate::send(
+            &mut live,
+            &serde_json::json!({"type":"frame","data_url":format!("data:image/png;base64,{data}")}),
+        )
+        .unwrap();
+        crate::send(
+            &mut live,
+            &serde_json::json!({"type":"intent","text":intent}),
+        )
+        .unwrap();
+        let reply = receive(&mut live);
+        assert_eq!(reply["type"], "live_transcript");
+        assert_eq!(reply["text"], "Cuadro recibido");
+        crate::send(&mut live, &crate::envelope("stop")).unwrap();
+        assert_eq!(receive(&mut live)["state"], "idle");
         let name_index = approved_elements
             .iter()
             .find(|(_, id)| id.as_str() == "name_input")

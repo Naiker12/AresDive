@@ -73,7 +73,10 @@ pub(crate) fn emit_phase<R: Runtime>(app: &tauri::AppHandle<R>, phase: &str, det
     });
     let _ = app.emit("agent-phase", &payload);
     if let Some(state) = ui_state::from_phase(phase, PAUSED.load(Ordering::SeqCst)) {
-        let _ = app.emit("ui:event", json!({ "state": state, "phase": phase, "detail": detail, "ts": payload["ts"] }));
+        let _ = app.emit(
+            "ui:event",
+            json!({ "state": state, "phase": phase, "detail": detail, "ts": payload["ts"] }),
+        );
     }
 }
 
@@ -82,14 +85,20 @@ pub(crate) fn phase_for_event(event: &Value) -> Option<(&'static str, Option<Str
     match kind {
         "select-window" => {
             let secs = event["seconds"].as_u64().unwrap_or(0);
-            Some(("proposing", Some(format!("Selecciona una ventana ({secs} s)"))))
+            Some((
+                "proposing",
+                Some(format!("Selecciona una ventana ({secs} s)")),
+            ))
         }
         "confirm_request" => Some(("awaiting_confirmation", None)),
         "command" => Some(("proposing", None)),
         "action-start" => Some(("acting", None)),
         "action-result" => {
             let ok = event["ok"].as_bool().unwrap_or(false);
-            Some(("verifying", Some(if ok { "OK".into() } else { "Falló".into() })))
+            Some((
+                "verifying",
+                Some(if ok { "OK".into() } else { "Falló".into() }),
+            ))
         }
         "state" => match event["state"].as_str() {
             Some("thinking") => Some(("interpreting", None)),
@@ -101,10 +110,9 @@ pub(crate) fn phase_for_event(event: &Value) -> Option<(&'static str, Option<Str
             _ => None,
         },
         "stopped" => Some(("stopped", None)),
-        "error" | "client_error" => Some((
-            "error",
-            event["message"].as_str().map(|s| s.to_string()),
-        )),
+        "error" | "client_error" => {
+            Some(("error", event["message"].as_str().map(|s| s.to_string())))
+        }
         _ => None,
     }
 }
@@ -115,7 +123,9 @@ pub(crate) fn notify<R: Runtime>(app: &tauri::AppHandle<R>, event: Value) {
     if let Ok(prefs) = settings::load_preferences(app.clone()) {
         let done = kind == "state" && event["state"] == "done";
         let failed = kind == "client_error" || kind == "error";
-        let bar_visible = app.get_webview_window("command-bar").is_some_and(|bar| bar.is_visible().unwrap_or(false));
+        let bar_visible = app
+            .get_webview_window("command-bar")
+            .is_some_and(|bar| bar.is_visible().unwrap_or(false));
         if !bar_visible && prefs.notifications && ((done && prefs.notify_completion) || failed) {
             notifications::show(
                 app,
@@ -140,6 +150,7 @@ pub(crate) fn start_task(
     observe_window: Option<bool>,
     real_mode: Option<bool>,
     drive_mode: Option<bool>,
+    live_consent: Option<bool>,
 ) -> Result<(), String> {
     if text.trim().is_empty() || text.chars().count() > 4096 {
         return Err("Escribe una tarea de hasta 4096 caracteres.".into());
@@ -149,10 +160,22 @@ pub(crate) fn start_task(
     if real_mode && (!observe_window.unwrap_or(false) || !stop_hook::available()) {
         return Err("El modo real requiere una ventana y parada global disponible.".into());
     }
-    let desktop = real_mode.then(|| desktop_control::reserve(&app)).transpose()?;
+    let desktop = real_mode
+        .then(|| desktop_control::reserve(&app))
+        .transpose()?;
     let profile = settings::load_preferences(app.clone())?;
     privacy::ensure_consent(&app, &profile.provider, &profile.endpoint)?;
-    let (endpoint, token) = app.state::<brain_ipc::BrainProcess>().endpoint_and_token("ws")?;
+    let live = live_consent.unwrap_or(false);
+    if live && (!drive_mode || !profile.send_screenshots) {
+        return Err("En vivo requiere activar el envío de capturas en Privacidad.".into());
+    }
+    if live {
+        live_client::provider(&profile.provider)?;
+    }
+    let path = if live { "live" } else { "ws" };
+    let (endpoint, token) = app
+        .state::<brain_ipc::BrainProcess>()
+        .endpoint_and_token(path)?;
     let provider_config = providers::configuration_with_fallback(&app, &profile)?;
     let provider_name = profile.provider.clone();
     let provider_is_local = privacy::is_local_provider(&profile.provider, &profile.endpoint);
@@ -173,9 +196,8 @@ pub(crate) fn start_task(
         let _desktop = desktop;
         let observation = if observe_window.unwrap_or(false) {
             let external_fg = || {
-                let candidate = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
-                };
+                let candidate =
+                    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
                 if candidate.0.is_null() {
                     return None;
                 }
@@ -192,7 +214,8 @@ pub(crate) fn start_task(
                     None
                 }
             };
-            let hwnd = if let Some(active) = external_fg().or_else(dictate::previous_external_hwnd) {
+            let hwnd = if let Some(active) = external_fg().or_else(dictate::previous_external_hwnd)
+            {
                 active
             } else {
                 notify(&app, json!({"type":"select-window","seconds":3}));
@@ -213,7 +236,10 @@ pub(crate) fn start_task(
                     std::thread::sleep(Duration::from_millis(25));
                 }
                 let Some(selected) = picked else {
-                    notify(&app, json!({"type":"client_error", "message":"No se seleccionó una ventana externa. Activa la aplicación y reintenta."}));
+                    notify(
+                        &app,
+                        json!({"type":"client_error", "message":"No se seleccionó una ventana externa. Activa la aplicación y reintenta."}),
+                    );
                     if let Ok(mut slot) = app.state::<Session>().0.lock() {
                         *slot = None;
                     }
@@ -303,20 +329,22 @@ pub(crate) fn start_task(
                             item
                         })
                         .collect();
-                    let rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
-                        observation
-                            .elements
-                            .iter()
-                            .filter_map(|e| {
-                                let r = e.rect?;
-                                let label = if e.password {
-                                    None
-                                } else {
-                                    Some(observe::sanitize_element_name(&e.name))
-                                };
-                                Some((e.id, (r, label)))
-                            })
-                            .collect();
+                    let rects: std::collections::HashMap<
+                        u32,
+                        (observe::ElementRect, Option<String>),
+                    > = observation
+                        .elements
+                        .iter()
+                        .filter_map(|e| {
+                            let r = e.rect?;
+                            let label = if e.password {
+                                None
+                            } else {
+                                Some(observe::sanitize_element_name(&e.name))
+                            };
+                            Some((e.id, (r, label)))
+                        })
+                        .collect();
                     let application = data["application"].as_str().unwrap_or_default().to_string();
                     let window = format!("{}:{}", target.process_id, target.hwnd);
                     stop_hook::watch_process(target.process_id);
@@ -361,8 +389,11 @@ pub(crate) fn start_task(
         let control_count = observation
             .as_ref()
             .map_or(0, |(_, elements, _, _, _, _, _)| elements.len());
-        app.state::<privacy::SessionEgress>()
-            .record_task(&provider_name, provider_is_local, control_count);
+        app.state::<privacy::SessionEgress>().record_task(
+            &provider_name,
+            provider_is_local,
+            control_count,
+        );
         if let Err(reason) = run_session(
             &app,
             &token,
@@ -397,7 +428,8 @@ pub(crate) fn maybe_capture_screenshot<R: Runtime>(
     let hwnd = windows::Win32::Foundation::HWND(target.hwnd as *mut std::ffi::c_void);
     let (preview, sig) =
         capture::capture_for_model(hwnd, prefs.redact_faces, prefs.redact_text, 1280).ok()?;
-    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,") {
+    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,")
+    {
         return None;
     }
     if let Some(prev) = last_sig.as_ref() {
@@ -433,19 +465,7 @@ pub(crate) fn run_session<R: Runtime>(
     let mut observation = observation;
     let mut task_auto_approve = false;
     let mut socket = brain_ipc::connect_and_auth(endpoint, token, Duration::from_millis(200))?;
-    send(&mut socket, &provider_config)?;
-    let mut hello = envelope("hello");
-    hello["platform"] = json!("windows");
-    hello["capabilities"] = if real_mode {
-        if drive_mode {
-            json!(["dry-run", "background", "drive"])
-        } else {
-            json!(["dry-run", "background"])
-        }
-    } else {
-        json!(["dry-run"])
-    };
-    send(&mut socket, &hello)?;
+    let live = endpoint.ends_with("/live");
     let mut started = false;
     let mut pending: Option<String> = None;
     let mut pending_details: Option<Value> = None;
@@ -454,11 +474,34 @@ pub(crate) fn run_session<R: Runtime>(
     let mut snapshot: Option<binding::Snapshot> = None;
     let mut last_frame_sig: Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]> = None;
     let expected_target = if real_mode {
-        let (_, _, _, _, application, window, _) = observation.as_ref().ok_or("Falta observación.")?;
+        let (_, _, _, _, application, window, _) =
+            observation.as_ref().ok_or("Falta observación.")?;
         json!({"device":"local-win", "app":application, "window":window})
     } else {
         json!({"device":"local-win", "app":null, "window":null})
     };
+    let ready_deadline = Instant::now() + Duration::from_secs(30);
+    let mut next_frame = Instant::now();
+    let mut first_frame = true;
+    if live {
+        let epoch = observation.as_ref().ok_or("Falta ventana para En vivo.")?.2;
+        let start = live_client::start(&provider_config, text, &expected_target, epoch)?;
+        send(&mut socket, &start)?;
+    } else {
+        send(&mut socket, &provider_config)?;
+        let mut hello = envelope("hello");
+        hello["platform"] = json!("windows");
+        hello["capabilities"] = if real_mode {
+            if drive_mode {
+                json!(["dry-run", "background", "drive"])
+            } else {
+                json!(["dry-run", "background"])
+            }
+        } else {
+            json!(["dry-run"])
+        };
+        send(&mut socket, &hello)?;
+    }
     loop {
         if stop_hook::take_human_input() {
             let _ = send(&mut socket, &envelope("stop"));
@@ -528,6 +571,50 @@ pub(crate) fn run_session<R: Runtime>(
                 }
             }
         }
+        if live && !started && Instant::now() >= ready_deadline {
+            return Err("El proveedor no inició En vivo en 30 segundos.".into());
+        }
+        if live
+            && started
+            && pending.is_none()
+            && approval.is_none()
+            && Instant::now() >= next_frame
+        {
+            let prefs = settings::load_preferences(app.clone())?;
+            if !prefs.send_screenshots
+                || prefs.provider != provider_config["provider"].as_str().unwrap_or_default()
+                || prefs.endpoint != provider_config["endpoint"].as_str().unwrap_or_default()
+                || !app
+                    .get_webview_window("command-bar")
+                    .is_some_and(|w| w.is_visible().unwrap_or(false))
+            {
+                return Err(
+                    "En vivo se detuvo al cambiar el permiso, el proveedor o la barra.".into(),
+                );
+            }
+            privacy::ensure_consent(app, &prefs.provider, &prefs.endpoint)?;
+            let target = &observation.as_ref().ok_or("Falta ventana.")?.0;
+            target.verify().map_err(str::to_string)?;
+            if let Some(shot) = maybe_capture_screenshot(app, target, &mut last_frame_sig) {
+                if CANCELLED.load(Ordering::SeqCst)
+                    || stop_hook::is_stopped()
+                    || stop_hook::take_human_input()
+                    || PAUSED.load(Ordering::SeqCst)
+                {
+                    continue;
+                }
+                send(&mut socket, &json!({"type":"frame","data_url":shot}))?;
+                if first_frame {
+                    send(&mut socket, &json!({"type":"intent","text":text}))?;
+                    first_frame = false;
+                }
+            } else if first_frame {
+                return Err(
+                    "No se pudo compartir la ventana. Comprueba que admite capturas.".into(),
+                );
+            }
+            next_frame = Instant::now() + Duration::from_secs(1);
+        }
         let message = match socket.read() {
             Ok(m) => m,
             Err(tungstenite::Error::Io(e))
@@ -546,13 +633,32 @@ pub(crate) fn run_session<R: Runtime>(
         if !message.is_text() {
             continue;
         }
-        let value: Value = serde_json::from_str(message.to_text().map_err(|_| "Mensaje inválido")?)
-            .map_err(|_| "Mensaje inválido")?;
+        let mut value: Value =
+            serde_json::from_str(message.to_text().map_err(|_| "Mensaje inválido")?)
+                .map_err(|_| "Mensaje inválido")?;
+        if live {
+            match value["type"].as_str() {
+                Some("live_ready") if !started => {
+                    started = true;
+                    value = json!({"v":1,"type":"state","state":"thinking","task":value["task"]});
+                }
+                Some("live_transcript" | "live_action_blocked") => {
+                    notify(app, value);
+                    continue;
+                }
+                Some("live_interrupted") if value["reason"] == "user_stop" => {
+                    notify(app, json!({"type":"stopped"}));
+                    return Ok(());
+                }
+                Some("live_interrupted") => continue,
+                _ => {}
+            }
+        }
         if value["v"] != 1 {
             return Err("Versión del protocolo incompatible.".into());
         }
         match value["type"].as_str() {
-            Some("state") if value["state"] == "idle" && !started => {
+            Some("state") if !live && value["state"] == "idle" && !started => {
                 started = true;
                 let mut task = envelope("task_start");
                 task["text"] = json!(text);
@@ -569,7 +675,9 @@ pub(crate) fn run_session<R: Runtime>(
                     task["frame_epoch"] = json!(epoch);
                     task["observation"] = json!(elements);
                     if real_mode {
-                        if let Some(shot) = maybe_capture_screenshot(app, target, &mut last_frame_sig) {
+                        if let Some(shot) =
+                            maybe_capture_screenshot(app, target, &mut last_frame_sig)
+                        {
                             task["screenshot"] = json!(shot);
                         }
                     }
@@ -613,10 +721,7 @@ pub(crate) fn run_session<R: Runtime>(
                     {
                         return Err("Comando rechazado: no coincide con la aprobación.".into());
                     }
-                } else if drive_mode && matches!(line.split_whitespace().next(),Some("move"|"scroll"|"open_app"|"open_url")) {
-                    // The authenticated brain only omits the card for R1. Still bind it once.
-                    approval = Some(json!({"task":value["task"],"target":value["target"],"action":line}));
-                } else if !is_informational(line) {
+                } else if !is_informational(line) && !(drive_mode && binding::reversible(line)) {
                     return Err("Comando rechazado: falta aprobación local.".into());
                 }
                 notify(app, value.clone());
@@ -626,7 +731,9 @@ pub(crate) fn run_session<R: Runtime>(
                 // Preserve the pre-action bounds even if the click closes its window.
                 let mut visual = if real_mode && !is_informational(line) {
                     emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd)
-                } else { None };
+                } else {
+                    None
+                };
                 if is_informational(line) {
                     annotations::emit_from_command(app, id, line, target_rects);
                 }
@@ -640,9 +747,12 @@ pub(crate) fn run_session<R: Runtime>(
                 }
                 let execution = if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
-                    let _trace = if drive_mode && visual.as_ref().is_some_and(|v| v["click"] == true) {
-                        trace_drive_click(app, id)
-                    } else { None };
+                    let _trace =
+                        if drive_mode && visual.as_ref().is_some_and(|v| v["click"] == true) {
+                            trace_drive_click(app, id)
+                        } else {
+                            None
+                        };
                     binding::execute_approved(
                         binding,
                         &value,
@@ -660,7 +770,11 @@ pub(crate) fn run_session<R: Runtime>(
                     Ok(())
                 };
                 if let Some(event) = &mut visual {
-                    event["phase"] = json!(if execution.is_ok() { "done" } else { "rejected" });
+                    event["phase"] = json!(if execution.is_ok() {
+                        "done"
+                    } else {
+                        "rejected"
+                    });
                     let _ = app.emit("agent-target", &*event);
                 }
                 let mut result = envelope("command_result");
@@ -677,8 +791,12 @@ pub(crate) fn run_session<R: Runtime>(
                         ) {
                             if let (Ok(new_target), Ok(new_obs), Ok(new_map)) = (
                                 serde_json::from_value::<executor::Target>(data["target"].clone()),
-                                serde_json::from_value::<observe::Observation>(data["observation"].clone()),
-                                serde_json::from_value::<std::collections::HashMap<u32, String>>(data["mapping"].clone()),
+                                serde_json::from_value::<observe::Observation>(
+                                    data["observation"].clone(),
+                                ),
+                                serde_json::from_value::<std::collections::HashMap<u32, String>>(
+                                    data["mapping"].clone(),
+                                ),
                             ) {
                                 let new_elements: Vec<Value> = new_obs
                                     .elements
@@ -691,7 +809,8 @@ pub(crate) fn run_session<R: Runtime>(
                                             "control_type": e.control_type
                                         });
                                         if let Some(r) = e.rect {
-                                            item["rect"] = json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
+                                            item["rect"] =
+                                                json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
                                         }
                                         if e.dialog {
                                             item["dialog"] = json!(true);
@@ -699,32 +818,42 @@ pub(crate) fn run_session<R: Runtime>(
                                         item
                                     })
                                     .collect();
-                                let new_rects: std::collections::HashMap<u32, (observe::ElementRect, Option<String>)> =
-                                    new_obs
-                                        .elements
-                                        .iter()
-                                        .filter_map(|e| {
-                                            let r = e.rect?;
-                                            let label = if e.password {
-                                                None
-                                            } else {
-                                                Some(observe::sanitize_element_name(&e.name))
-                                            };
-                                            Some((e.id, (r, label)))
-                                        })
-                                        .collect();
+                                let new_rects: std::collections::HashMap<
+                                    u32,
+                                    (observe::ElementRect, Option<String>),
+                                > = new_obs
+                                    .elements
+                                    .iter()
+                                    .filter_map(|e| {
+                                        let r = e.rect?;
+                                        let label = if e.password {
+                                            None
+                                        } else {
+                                            Some(observe::sanitize_element_name(&e.name))
+                                        };
+                                        Some((e.id, (r, label)))
+                                    })
+                                    .collect();
                                 let new_epoch = IDS.fetch_add(1, Ordering::Relaxed);
                                 result["frame_epoch"] = json!(new_epoch);
                                 result["observation"] = json!(new_elements);
-                                if let Some(shot) = maybe_capture_screenshot(app, &new_target, &mut last_frame_sig) {
-                                    result["screenshot"] = json!(shot);
+                                if !live {
+                                    if let Some(shot) = maybe_capture_screenshot(
+                                        app,
+                                        &new_target,
+                                        &mut last_frame_sig,
+                                    ) {
+                                        result["screenshot"] = json!(shot);
+                                    }
                                 }
                                 if let Some(snap) = snapshot.as_mut() {
                                     snap.epoch = new_epoch;
                                     snap.elements = new_map.clone();
                                 }
-                                let app_name = data["application"].as_str().unwrap_or_default().to_string();
-                                let window = format!("{}:{}", new_target.process_id, new_target.hwnd);
+                                let app_name =
+                                    data["application"].as_str().unwrap_or_default().to_string();
+                                let window =
+                                    format!("{}:{}", new_target.process_id, new_target.hwnd);
                                 observation = Some((
                                     new_target,
                                     new_elements,
@@ -769,15 +898,29 @@ pub(crate) fn run_session<R: Runtime>(
                 if let Some(action_line) = value["action"].as_str() {
                     let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
-                    let _ = emit_agent_target(app, &req_id, "confirming", action_line, target_rects, target_hwnd);
+                    let _ = emit_agent_target(
+                        app,
+                        &req_id,
+                        "confirming",
+                        action_line,
+                        target_rects,
+                        target_hwnd,
+                    );
                 }
                 // If user explicitly opted in to approve safe actions for the remainder of this
                 // exact (task, app, window), consume the confirmation immediately.
-                if task_auto_approve && value["risk"] == "R1" && !CANCELLED.load(Ordering::SeqCst) && !stop_hook::is_stopped() {
-                    if let Some(mut reply) = confirmation_reply(&mut Some(req_id.clone()), &req_id, true) {
+                if task_auto_approve
+                    && value["risk"] == "R1"
+                    && !CANCELLED.load(Ordering::SeqCst)
+                    && !stop_hook::is_stopped()
+                {
+                    if let Some(mut reply) =
+                        confirmation_reply(&mut Some(req_id.clone()), &req_id, true)
+                    {
                         approval = Some(value.clone());
                         approval_deadline = Some(Instant::now() + Duration::from_secs(seconds));
-                        reply["ts"] = json!(START.get_or_init(Instant::now).elapsed().as_millis() as u64);
+                        reply["ts"] =
+                            json!(START.get_or_init(Instant::now).elapsed().as_millis() as u64);
                         send(&mut socket, &reply)?;
                         continue;
                     }
@@ -785,7 +928,8 @@ pub(crate) fn run_session<R: Runtime>(
                 let anchor = value["action"].as_str().and_then(|line| {
                     let rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
-                    hwnd.and_then(|handle| target_rect(line, rects, Some(handle))).map(|(rect, _, label)| (req_id.clone(), rect, label))
+                    hwnd.and_then(|handle| target_rect(line, rects, Some(handle)))
+                        .map(|(rect, _, label)| (req_id.clone(), rect, label))
                 });
                 app.state::<confirmation::ConfirmationAnchor>().set(anchor);
                 pending = Some(req_id);

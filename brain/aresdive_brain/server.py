@@ -351,6 +351,7 @@ async def live_socket(ws: WebSocket):
                         else:
                             state['heard_stop'] = False
                             state['intent'] = text.strip()[:4096]
+                            await live_adapter.send_text(state['intent'])
                 elif msg_type == 'target_update':
                     raw_target = payload.get('target')
                     raw_epoch = payload.get('frame_epoch')

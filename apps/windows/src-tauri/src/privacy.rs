@@ -101,7 +101,7 @@ fn save_consents<R: tauri::Runtime>(
     std::fs::rename(tmp, path).map_err(|_| "No se pudo actualizar consentimientos.".into())
 }
 
-pub fn has_consent_for(app: &tauri::AppHandle, provider: &str, endpoint: &str) -> Result<bool, String> {
+pub fn has_consent_for<R: tauri::Runtime>(app: &tauri::AppHandle<R>, provider: &str, endpoint: &str) -> Result<bool, String> {
     if is_local_provider(provider, endpoint) {
         return Ok(true);
     }
@@ -112,7 +112,7 @@ pub fn has_consent_for(app: &tauri::AppHandle, provider: &str, endpoint: &str) -
     Ok(load_consents(app)?.contains(&entry))
 }
 
-pub fn ensure_consent(app: &tauri::AppHandle, provider: &str, endpoint: &str) -> Result<(), String> {
+pub fn ensure_consent<R: tauri::Runtime>(app: &tauri::AppHandle<R>, provider: &str, endpoint: &str) -> Result<(), String> {
     if has_consent_for(app, provider, endpoint)? {
         return Ok(());
     }

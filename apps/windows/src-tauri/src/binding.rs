@@ -13,6 +13,14 @@ pub(crate) struct Snapshot {
     pub elements: HashMap<u32, String>,
 }
 
+/// Only these validated Drive actions may arrive without a confirmation card
+/// from the authenticated brain. A received card always takes precedence.
+pub(crate) fn reversible(line: &str) -> bool {
+    crate::open::is_launch(line)
+        || ((line.starts_with("move ") || line.starts_with("scroll "))
+            && crate::input::validate_command(line).is_ok())
+}
+
 pub(crate) fn execute_approved(
     snapshot: &Snapshot,
     command: &Value,
@@ -24,7 +32,7 @@ pub(crate) fn execute_approved(
     if cancelled() {
         return Err("Tarea detenida.");
     }
-    let accepted = approval.take().ok_or("Falta aprobación.")?;
+    let accepted = approval.take();
     let line = command
         .get("line")
         .and_then(Value::as_str)
@@ -35,9 +43,10 @@ pub(crate) fn execute_approved(
         || target.get("device").and_then(Value::as_str) != Some("local-win")
         || target.get("app").and_then(Value::as_str) != Some(snapshot.app.as_str())
         || target.get("window").and_then(Value::as_str) != Some(snapshot.window.as_str())
-        || accepted.get("task") != command.get("task")
-        || accepted.get("target") != Some(target)
-        || accepted.get("action").and_then(Value::as_str) != Some(line)
+        || match accepted {
+            Some(card) => !crate::matches_approval(command, &card),
+            None => !drive_mode || !reversible(line),
+        }
     {
         return Err("La aprobación, el destino o la observación no coinciden.");
     }
@@ -46,12 +55,17 @@ pub(crate) fn execute_approved(
             snapshot.target.verify()?;
             return crate::open::launch(line);
         }
-        crate::input::validate_command(line).map_err(|_|"Acción no admitida en Drive.")?;
+        crate::input::validate_command(line).map_err(|_| "Acción no admitida en Drive.")?;
         // Never kill a child while it holds the mouse button. Run the bounded drag here.
         if line.starts_with("drag ") {
             snapshot.target.verify()?;
-            return crate::input::execute_cancellable(snapshot.target.hwnd,line,pointer_speed,cancelled)
-                .map_err(|_|"Arrastre interrumpido.");
+            return crate::input::execute_cancellable(
+                snapshot.target.hwnd,
+                line,
+                pointer_speed,
+                cancelled,
+            )
+            .map_err(|_| "Arrastre interrumpido.");
         }
         #[cfg(test)]
         return executor::handle_worker_request(WorkerRequest::Drive {
@@ -131,5 +145,21 @@ pub(crate) fn execute_approved(
         )
         .map(|_| ())
         .map_err(|_| "UIA falló, se detuvo o agotó 15 segundos; revisa el estado de la ventana.")
+    }
+}
+
+#[test]
+fn reversible_actions_exclude_clicks_text_and_arbitrary_launches() {
+    assert!(reversible("move -40 2"));
+    assert!(reversible("scroll 20 30 0 -1"));
+    for line in [
+        "double 20 30",
+        "drag 1 2 3 4",
+        "click 20 30",
+        "press ENTER",
+        "move 1",
+        r#"open_app "cmd.exe""#,
+    ] {
+        assert!(!reversible(line));
     }
 }

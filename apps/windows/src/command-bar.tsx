@@ -15,7 +15,6 @@ import { playCloudTts, stopCloudTts } from "./tts-player";
 import { defaults, type ExecutionMode, type Preferences } from "./preferences";
 import { variants } from "@/motion/tokens";
 import type {
-  Message,
   ConfirmRequest,
 } from "../../../packages/protocol/message";
 import { AgentMark } from "@/components/agent-mark";
@@ -23,9 +22,11 @@ import { uiLabels, validUiState, type UiState } from "./ui-state";
 import { noticeFor, voiceSummary } from "./human-notice";
 import { decisionMatches } from "./actions-guards";
 import { updateTarget, updateResult, type TaskStep } from "./task-steps";
-import type { ProviderStatusInfo } from "./actions";
 
-import { LOCAL_PROVIDERS, deriveProviderStatus, Event, ConsentPrompt, SetupPrompt, AppContextInfo, parseSetupError, parseConsentError, formatOutcomeMessage } from "./features/command-bar/status";
+import {
+  deriveProviderStatus, parseSetupError, parseConsentError, formatOutcomeMessage,
+  type Event, type ConsentPrompt, type SetupPrompt, type AppContextInfo,
+} from "./features/command-bar/status";
 
 export function CommandBar() {
   // Tauri hides the native window until ready. Render before its first show event.
@@ -63,6 +64,8 @@ export function CommandBar() {
   const [remaining, setRemaining] = useState(0);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastProviderError, setLastProviderError] = useState<string | null>(null);
+  const [liveActive, setLiveActive] = useState(false);
+  const liveText = useRef("");
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
   const [typedText, setTypedText] = useState("");
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -392,7 +395,15 @@ export function CommandBar() {
           setSteps(old => updateTarget(old, payload.cmd_id, payload.phase, payload.label));
         }),
         listen<Event>("brain-event", ({ payload: e }) => {
-          if (e.type === "command") {
+          if (e.type === "live_transcript") {
+            if (e.role === "assistant") {
+              liveText.current = (liveText.current + e.text).slice(-500);
+              setNotice(liveText.current);
+              void invoke("show_notice", { text: liveText.current, kind: "live", key: "task" }).catch(() => {});
+            }
+          } else if (e.type === "live_action_blocked") {
+            setActivity("Acción bloqueada");
+          } else if (e.type === "command") {
             if (!/^(say|done)\s/.test(e.line.trim()))
               setSteps((old) => [...old, { id: e.id, line: e.line, status: "pending" }]);
             const match = /^(say|done)\s+(.+)$/.exec(e.line.trim());
@@ -405,7 +416,7 @@ export function CommandBar() {
             }
           } else if (e.type === "action-start") {
             const kind=e.line.trim().split(/\s+/)[0];
-            const labels:Record<string,string>={move:"Moviendo cursor",click:"Haciendo clic",double:"Haciendo doble clic",type:"Escribiendo",press:"Pulsando tecla",scroll:"Desplazando",wait:"Esperando",open:"Abriendo",say:"Preparando respuesta",done:"Finalizando"};
+            const labels:Record<string,string>={open_app:"Abriendo aplicación",open_url:"Abriendo enlace",drag:"Arrastrando",move:"Moviendo cursor",click:"Haciendo clic",double:"Haciendo doble clic",type:"Escribiendo",press:"Pulsando tecla",scroll:"Desplazando",wait:"Esperando",open:"Abriendo",say:"Preparando respuesta",done:"Finalizando"};
             setActivity(labels[kind]||"Ejecutando acción");
           } else if (e.type === "action-result") {
             setSteps(old => updateResult(old, e.cmd_id, e.ok));
@@ -737,6 +748,19 @@ export function CommandBar() {
       submitting.current = false;
       setLocalPending(false);
     }
+    const live = mode === "live";
+    if (live && !current.current.send_screenshots) {
+      setActivity("Capturas desactivadas");
+      setInlineError("Activa el envío de capturas en Privacidad para usar En vivo.");
+      return;
+    }
+    if (live && !window.confirm("¿Compartir la ventana seleccionada con " + current.current.provider +
+      " durante esta sesión? Se enviará tu petición y hasta una captura por segundo cuando haya cambios. Puede aumentar el coste. Pulsa Detener para terminar.")) {
+      setActivity("En vivo cancelado");
+      return;
+    }
+    liveText.current = "";
+    setLiveActive(live);
     replies.current = [];
     setActivity("Conectando…");
     setSteps([]);
@@ -747,7 +771,8 @@ export function CommandBar() {
         text: trimmed,
         observeWindow: mode !== "dictate",
         realMode: mode !== "dictate",
-        driveMode: mode === "actuar" || mode === "live",
+        driveMode: mode === "actuar" || live,
+        liveConsent: live,
       });
     } catch (e) {
       const msg = String(e);
@@ -892,7 +917,7 @@ ${text}`); } break;
               }
             }}
           >
-            {bubble ? (
+            {bubble && !(busy && liveActive) ? (
               <div
                 className="bubble-content"
                 data-state={uiState}
@@ -949,6 +974,7 @@ ${text}`); } break;
               <div className="voice-copy">
                 {voice.phase === "recording" || isTranscribing || isRequesting || listenSession.active || confirmation || speaking || busy || localPending ? (
                   <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
+                    {busy && liveActive && "● En vivo · "}
                     {voice.phase === "recording"
                       ? "Escuchando…"
                       : isTranscribing
