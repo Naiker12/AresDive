@@ -37,7 +37,7 @@ pub(crate) fn shortcut_status(app: tauri::AppHandle) -> bool {
     app.state::<KeyBindings>()
         .0
         .lock()
-        .is_ok_and(|v| v.0.len() == 8)
+        .is_ok_and(|v| v.0.len() == 7)
 }
 #[derive(Default)]
 pub(crate) struct KeyBindings(pub(crate) std::sync::Mutex<(Vec<Shortcut>, bool)>);
@@ -48,7 +48,6 @@ pub(crate) fn parse_keys(p: &settings::Preferences) -> Result<Vec<Shortcut>, Str
         &p.bar_key,
         &p.settings_key,
         &p.confirm_key,
-        &p.mode_key,
         &p.clipboard_key,
         &p.pause_key,
         &p.capture_area_key,

@@ -123,3 +123,31 @@ class TaskBudget:
     def check_time(self) -> None:
         if self.elapsed_seconds() >= self.max_seconds:
             raise BudgetExceeded('time_limit')
+
+
+# Adaptive turn budget ported from Benson's TurnBudgetPolicy.cs (MIT License).
+BASE_TURNS = 30
+EXTENSION_TURNS = 10
+HARD_CAP_TURNS = 60
+PROGRESS_WINDOW = 6
+MIN_DISTINCT_PROGRESS = 3
+
+
+def should_extend_turns(
+    turn: int,
+    limit: int,
+    progress_notes: list[str],
+    consecutive_failures: int = 0,
+    unchanged_streak: int = 0,
+) -> bool:
+    if turn < limit or limit >= HARD_CAP_TURNS:
+        return False
+    if consecutive_failures >= 2 or unchanged_streak >= 2:
+        return False
+    recent = progress_notes[-PROGRESS_WINDOW:]
+    distinct = {" ".join(n.lower().split()) for n in recent if n and n.strip()}
+    return len(distinct) >= MIN_DISTINCT_PROGRESS
+
+
+def next_turn_limit(current_limit: int) -> int:
+    return min(HARD_CAP_TURNS, max(BASE_TURNS, current_limit) + EXTENSION_TURNS)

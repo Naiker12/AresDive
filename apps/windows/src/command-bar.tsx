@@ -29,6 +29,7 @@ import {
   type Event, type ConsentPrompt, type SetupPrompt, type AppContextInfo,
 } from "./features/command-bar/status";
 import { LuminousOrb } from "./features/command-bar/LuminousOrb";
+import { navigateHistoryDown, navigateHistoryUp, pushHistory } from "./features/command-bar/history";
 
 export function CommandBar() {
   // Tauri hides the native window until ready. Render before its first show event.
@@ -72,6 +73,9 @@ export function CommandBar() {
   const liveText = useRef("");
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
   const [typedText, setTypedText] = useState("");
+  const cmdHistory = useRef<string[]>([]);
+  const historyIdx = useRef<number | null>(null);
+  const historyDraft = useRef("");
   const gearRef = useRef<HTMLButtonElement>(null);
   const gearCursor = useRef<HTMLSpanElement>(null);
   const gearMotion = useRef<Animation | null>(null);
@@ -83,7 +87,6 @@ export function CommandBar() {
   const sessionEventRef = useRef<(cmd: string) => void>(() => undefined);
   const closeRef = useRef<() => void>(() => undefined);
   const confirmRef = useRef<() => void>(() => undefined);
-  const modeRef=useRef<()=>void>(()=>undefined);
   const deadline = useRef(0);
   const current = useRef(profile);
   current.current = profile;
@@ -243,11 +246,6 @@ export function CommandBar() {
       voice.toggle();
     }
   };
-  modeRef.current = () => {
-    setMode("actuar");
-    setNotice("Modo automático único activo (local → UI Automation → ratón).");
-    void invoke("show_notice", { text: "Modo automático único activo", kind: "info", key: "mode" }).catch(() => undefined);
-  };
   const gestureDecision = useRef<(accept: boolean) => void>(() => {});
   gestureDecision.current = (accept) => {
     if (confirmation && (!accept || confirmation.risk === "R1")) void respond(accept);
@@ -329,7 +327,6 @@ export function CommandBar() {
         listen<string>("voice:session", (e) => sessionEventRef.current(e.payload)),
         listen<boolean>("gesture:decision", e => gestureDecision.current(e.payload)),
         listen("task:confirm", () => confirmRef.current()),
-        listen("task:cycle-mode",()=>modeRef.current()),
         listen("shortcut:sound", () =>
           playCue("step", {
             sounds: true,
@@ -844,7 +841,6 @@ ${text}`); } break;
       case "pause": if (busy) void invoke("toggle_pause"); break;
       case "stop": if (busy) void invoke("stop_task").catch(e => setNotice(String(e))); break;
       case "stop-speech": stopCloudTts(); void invoke("stop_speech"); break;
-      case "cycle-mode": modeRef.current(); break;
       case "dismiss-setup": setSetupPrompt(null); break;
       case "open-setup": if (setupPrompt) { const tab = setupPrompt.tab; setSetupPrompt(null); void invoke("show_settings", { tab }).catch(e => setNotice(String(e))); } break;
       case "open-models": void invoke("show_settings", { tab: "models" }).catch(e => setNotice(String(e))); break;
@@ -1006,6 +1002,9 @@ ${text}`); } break;
                       const value = typedText.trim();
                       if (!value || busy) return;
                       setTypedText("");
+                      cmdHistory.current = pushHistory(cmdHistory.current, value);
+                      historyIdx.current = null;
+                      historyDraft.current = "";
                       setTranscript(value);
                       void submit(value);
                     }}
@@ -1022,8 +1021,22 @@ ${text}`); } break;
                       value={typedText}
                       onChange={(e) => { setInlineError(""); setTypedText(e.target.value); }}
                       onKeyDown={(e) => {
-                        if (e.key === "Escape" && typedText) {
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          const next = navigateHistoryUp(cmdHistory.current, historyIdx.current, typedText, historyDraft.current);
+                          historyIdx.current = next.index;
+                          historyDraft.current = next.draft;
+                          setTypedText(next.value);
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          const next = navigateHistoryDown(cmdHistory.current, historyIdx.current, typedText, historyDraft.current);
+                          historyIdx.current = next.index;
+                          historyDraft.current = next.draft;
+                          setTypedText(next.value);
+                        } else if (e.key === "Escape" && typedText) {
                           e.stopPropagation();
+                          historyIdx.current = null;
+                          historyDraft.current = "";
                           setTypedText("");
                         }
                       }}

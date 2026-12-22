@@ -74,13 +74,6 @@ pub(super) fn run() {
                             return;
                         }
                         Some(4) if pressed => {
-                            let _ = show_command_bar(app.clone());
-                            if let Some(bar) = app.get_webview_window("command-bar") {
-                                let _ = bar.emit("task:cycle-mode", ());
-                            }
-                            return;
-                        }
-                        Some(5) if pressed => {
                             let text = desktop::read_clipboard_text();
                             let _ = show_command_bar(app.clone());
                             if let Some(bar) = app.get_webview_window("command-bar") {
@@ -88,11 +81,11 @@ pub(super) fn run() {
                             }
                             return;
                         }
-                        Some(6) if pressed => {
+                        Some(5) if pressed => {
                             toggle_pause_inner(app);
                             return;
                         }
-                        Some(7) if pressed => {
+                        Some(6) if pressed => {
                             let handle = app.clone();
                             std::thread::spawn(move || {
                                 let hwnd = unsafe {

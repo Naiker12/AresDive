@@ -1,0 +1,58 @@
+"""Tests for ported Benson core helpers: StreamingActionScanner, PausePolicy, TurnBudget."""
+from aresdive_brain.agent import (
+    EXPIRY_SECONDS,
+    PAUSED_STATUS_LABEL,
+    RESUME_NOTE,
+    StreamingActionScanner,
+    is_resume_command,
+)
+from aresdive_brain.budget import BASE_TURNS, HARD_CAP_TURNS, next_turn_limit, should_extend_turns
+
+
+def test_streaming_action_scanner_emits_each_object_incrementally():
+    scanner = StreamingActionScanner()
+    emitted: list[dict] = []
+    chunks = [
+        '{"say":"Voy","actions":[',
+        '{"op":"open_app","app":"Notepad"},',
+        '{"op":"type_text","text":"hola {mundo}"}',
+        '],"done":true}',
+    ]
+    scanner.feed(chunks[0], emitted.append)
+    assert emitted == []
+    scanner.feed(chunks[1], emitted.append)
+    assert emitted == [{"op": "open_app", "app": "Notepad"}]
+    scanner.feed(chunks[2], emitted.append)
+    assert len(emitted) == 2
+    assert emitted[1] == {"op": "type_text", "text": "hola {mundo}"}
+    scanner.feed(chunks[3], emitted.append)
+    assert scanner.emitted_count == 2
+    assert not scanner.failed
+
+
+def test_streaming_action_scanner_halts_on_invalid_json():
+    scanner = StreamingActionScanner()
+    emitted: list[dict] = []
+    scanner.feed('{"actions":[{bad json},{"op":"wait_for","ms":10}]}', emitted.append)
+    assert scanner.failed
+    assert emitted == []
+
+
+def test_pause_policy_recognizes_spanish_and_english_resume():
+    assert EXPIRY_SECONDS == 300.0
+    assert PAUSED_STATUS_LABEL
+    assert RESUME_NOTE
+    for phrase in ("continúa", "ok por favor sigue", "Continue", "hey ares resume", "dale"):
+        assert is_resume_command(phrase), f"should match {phrase}"
+    for phrase in ("", "borra todo ahora", "abre youtube y busca música relajante para dormir"):
+        assert not is_resume_command(phrase), f"should not match {phrase}"
+
+
+def test_adaptive_turn_budget():
+    assert BASE_TURNS == 30 and HARD_CAP_TURNS == 60
+    assert should_extend_turns(30, 30, ["step 1", "step 2", "step 3"])
+    assert not should_extend_turns(30, 30, ["same", "same", "same"])
+    assert not should_extend_turns(30, 30, ["a", "b", "c"], consecutive_failures=2)
+    assert not should_extend_turns(60, 60, ["a", "b", "c"])
+    assert next_turn_limit(30) == 40
+    assert next_turn_limit(55) == 60

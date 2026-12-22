@@ -173,7 +173,7 @@ mod session_tests {
 #[test]
 fn desktop_keys() {
     let mut p = settings::Preferences::default();
-    assert_eq!(parse_keys(&p).unwrap().len(), 8);
+    assert_eq!(parse_keys(&p).unwrap().len(), 7);
     p.bar_key = p.talk_key.clone();
     assert!(parse_keys(&p).is_err());
 }

@@ -66,7 +66,6 @@ fn valid_request(id: &str) -> bool {
             | "pause"
             | "stop"
             | "stop-speech"
-            | "cycle-mode"
             | "dismiss-setup"
             | "open-setup"
             | "open-models"

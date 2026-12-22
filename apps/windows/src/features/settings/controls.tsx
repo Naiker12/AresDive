@@ -136,7 +136,7 @@ export function ShortcutEditor({
   useEffect(() => {
     if (!capture || !isTauri()) return;
     const sub = listen<number>("shortcut:existing", (e) => {
-      update([saved.talk_key, saved.bar_key, saved.settings_key, saved.confirm_key, saved.mode_key, saved.clipboard_key, saved.pause_key, saved.capture_area_key][e.payload]);
+      update([saved.talk_key, saved.bar_key, saved.settings_key, saved.confirm_key, saved.clipboard_key, saved.pause_key, saved.capture_area_key][e.payload]);
       setCapture(false);
     });
     void invoke("edit_shortcut", { active: true });
