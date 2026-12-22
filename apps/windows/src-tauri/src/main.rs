@@ -14,6 +14,7 @@ mod executor;
 mod gestures;
 mod history;
 mod input;
+mod open;
 mod install;
 mod local_agents;
 mod notifications;
@@ -102,7 +103,7 @@ fn is_informational(line: &str) -> bool {
 }
 
 fn is_drive_allowed(line: &str) -> bool {
-    input::validate_command(line).is_ok()
+    open::is_launch(line) || input::validate_command(line).is_ok()
 }
 
 fn matches_approval(command: &Value, approval: &Value) -> bool {
@@ -1023,6 +1024,9 @@ fn run_session<R: Runtime>(
                     {
                         return Err("Comando rechazado: no coincide con la aprobación.".into());
                     }
+                } else if drive_mode && matches!(line.split_whitespace().next(),Some("move"|"scroll"|"open_app"|"open_url")) {
+                    // The authenticated brain only omits the card for R1. Still bind it once.
+                    approval = Some(json!({"task":value["task"],"target":value["target"],"action":line}));
                 } else if !is_informational(line) {
                     return Err("Comando rechazado: falta aprobación local.".into());
                 }
@@ -1180,7 +1184,7 @@ fn run_session<R: Runtime>(
                 }
                 // If user explicitly opted in to approve safe actions for the remainder of this
                 // exact (task, app, window), consume the confirmation immediately.
-                if task_auto_approve && !CANCELLED.load(Ordering::SeqCst) && !stop_hook::is_stopped() {
+                if task_auto_approve && value["risk"] == "R1" && !CANCELLED.load(Ordering::SeqCst) && !stop_hook::is_stopped() {
                     if let Some(mut reply) = confirmation_reply(&mut Some(req_id.clone()), &req_id, true) {
                         approval = Some(value.clone());
                         approval_deadline = Some(Instant::now() + Duration::from_secs(seconds));

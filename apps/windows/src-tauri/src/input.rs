@@ -5,7 +5,7 @@ use windows::Win32::{
     Graphics::Gdi::ClientToScreen,
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
             KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
             MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
             VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_D, VK_DELETE, VK_DOWN, VK_E, VK_END, VK_ESCAPE,
@@ -517,23 +517,11 @@ pub(crate) fn execute_cancellable(
         ensure_no_physical_modifiers()?;
         return send(&inputs);
     }
-    if let Some(coordinates) = line.strip_prefix("click ") {
-        let parts: Vec<&str> = coordinates.split_whitespace().collect();
-        if !(parts.len() == 2 || parts.len() == 3) {
-            return Err("Drive admite «click X Y [left|right]».".into());
-        }
-        let x = parts[0]
-            .parse::<i32>()
-            .map_err(|_| "Coordenada X inválida.")?;
-        let y = parts[1]
-            .parse::<i32>()
-            .map_err(|_| "Coordenada Y inválida.")?;
-        let button = if parts.len() == 2 { "left" } else { parts[2] };
-        let (down, up) = match button {
-            "left" => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-            "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            _ => return Err("Drive solo admite clic izquierdo o derecho.".into()),
-        };
+    // validate_command has already checked the arity and integer ranges.
+    if let Some((verb, coordinates)) = line.split_once(' ') {
+        let parts: Vec<_> = coordinates.split_whitespace().collect();
+        let number = |i: usize| parts.get(i).and_then(|v| v.parse::<i32>().ok()).ok_or("Coordenada inválida.");
+        let (x,y) = (number(0)?, number(1)?);
         let mut client = RECT::default();
         unsafe { GetClientRect(hwnd, &mut client) }.map_err(|_| "No se pudo leer la ventana.")?;
         let mut top_left = POINT {
@@ -591,31 +579,64 @@ pub(crate) fn execute_cancellable(
             return Err("El destino del clic cambió o está cubierto. Clic cancelado.".into());
         }
         verify_foreground(hwnd)?;
-        send(&[
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dwFlags: down,
-                        dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dwFlags: up,
-                        dwExtraInfo: crate::stop_hook::ARESDIVE_EXTRA_INFO,
-                        ..Default::default()
-                    },
-                },
-            },
-        ])
+        match verb {
+            "move" => Ok(()),
+            "scroll" => wheel(number(2)?, number(3)?),
+            "drag" => {
+                let (end_x,end_y) = (number(2)?,number(3)?);
+                if !(top_left.x..bottom_right.x).contains(&end_x) || !(top_left.y..bottom_right.y).contains(&end_y) {
+                    return Err("Arrastre fuera de la ventana.".into());
+                }
+                mouse(MOUSEEVENTF_LEFTDOWN,0,0,0)?;
+                let result = (|| {
+                    for i in 1..=24 {
+                        let interpolate = |a:i32,b:i32| (a as f64 + (b as f64-a as f64)*i as f64/24.).round() as i32;
+                        let p=POINT{x:interpolate(x,end_x), y:interpolate(y,end_y)};
+                        verify_foreground(hwnd)?;
+                        if cancelled() || unsafe {GetAncestor(WindowFromPoint(p),GA_ROOT)} != hwnd {
+                            return Err("Arrastre interrumpido.".into());
+                        }
+                        unsafe {SetCursorPos(p.x,p.y)}.map_err(|_|"No se pudo arrastrar.")?;
+                        std::thread::sleep(std::time::Duration::from_millis(8));
+                    }
+                    Ok(())
+                })();
+                result.and(mouse(MOUSEEVENTF_LEFTUP,0,0,0))
+            }
+            "double" => {
+                mouse_click(false)?;
+                verify_foreground(hwnd)?;
+                if cancelled() || unsafe {GetAncestor(WindowFromPoint(actual),GA_ROOT)} != hwnd {
+                    return Err("Doble clic interrumpido.".into());
+                }
+                mouse_click(false)
+            }
+            "click" => mouse_click(parts.get(2)==Some(&"right")),
+            _ => Err("Acción de ratón desconocida.".into())
+        }
     } else {
-        Err("Drive admite únicamente click X Y, type «texto» y press con teclas permitidas.".into())
+        Err("Faltan coordenadas.".into())
     }
+}
+
+pub(crate) fn mouse(flags: MOUSE_EVENT_FLAGS, data:i32, dx:i32,dy:i32) -> Result<(),String> {
+    send(&[INPUT { r#type:INPUT_MOUSE, Anonymous:INPUT_0 {mi:MOUSEINPUT {
+        dwFlags:flags, mouseData:data as u32, dx,dy,
+        dwExtraInfo:crate::stop_hook::ARESDIVE_EXTRA_INFO, ..Default::default()
+    }}}])
+}
+
+pub(crate) fn mouse_click(right:bool)->Result<(),String>{
+    let (down,up)=if right {(MOUSEEVENTF_RIGHTDOWN,MOUSEEVENTF_RIGHTUP)} else {(MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP)};
+    mouse(down,0,0,0)?;
+    mouse(up,0,0,0).or_else(|_|mouse(up,0,0,0))
+}
+
+pub(crate) fn wheel(dx:i32,dy:i32)->Result<(),String>{
+    for (delta,flag) in [(dx,MOUSEEVENTF_HWHEEL),(dy,MOUSEEVENTF_WHEEL)] {
+        if delta!=0 { mouse(flag,delta.clamp(-20,20)*120,0,0)?; }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

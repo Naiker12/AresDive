@@ -42,11 +42,16 @@ pub(crate) fn execute_approved(
         return Err("La aprobación, el destino o la observación no coinciden.");
     }
     if drive_mode {
-        if !matches!(
-            line.split_whitespace().next(),
-            Some("click" | "type" | "press")
-        ) {
-            return Err("Acción no admitida en Drive.");
+        if crate::open::is_launch(line) {
+            snapshot.target.verify()?;
+            return crate::open::launch(line);
+        }
+        crate::input::validate_command(line).map_err(|_|"Acción no admitida en Drive.")?;
+        // Never kill a child while it holds the mouse button. Run the bounded drag here.
+        if line.starts_with("drag ") {
+            snapshot.target.verify()?;
+            return crate::input::execute_cancellable(snapshot.target.hwnd,line,pointer_speed,cancelled)
+                .map_err(|_|"Arrastre interrumpido.");
         }
         #[cfg(test)]
         return executor::handle_worker_request(WorkerRequest::Drive {

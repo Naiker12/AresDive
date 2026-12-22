@@ -109,6 +109,10 @@ fn open_https_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Solo se permiten enlaces HTTPS seguros.".into());
     }
+    open_web_url(url)
+}
+
+pub(crate) fn open_web_url(url: &str) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -130,7 +134,7 @@ fn open_https_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn launch_safe_app(app: SafeApp) -> Result<&'static str, String> {
+pub(crate) fn launch_safe_app(app: SafeApp) -> Result<&'static str, String> {
     match app {
         SafeApp::Notepad => {
             std::process::Command::new("notepad.exe")
