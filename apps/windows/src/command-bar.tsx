@@ -656,7 +656,12 @@ export function CommandBar() {
 
   async function submit(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || busyRef.current || submitting.current || confirmStateRef.current) return;
+    if (!trimmed) return;
+    if (paused && /^(?:ok\s+|por favor\s+)?(?:contin[uú]a|continuar|reanuda|reanudar|sigue|continue|resume)$/i.test(trimmed)) {
+      void invoke("toggle_pause").catch(() => undefined);
+      return;
+    }
+    if (busyRef.current || submitting.current || confirmStateRef.current) return;
     submitting.current = true;
     setInlineError("");
     setVoiceIssue("");
@@ -966,7 +971,9 @@ ${text}`); } break;
                 mood={
                   confirmation
                     ? "confirming"
-                    : voice.phase === "recording" || listenSession.state === "capturing" || listenSession.state === "listening"
+                    : paused
+                      ? "paused"
+                      : voice.phase === "recording" || listenSession.state === "capturing" || listenSession.state === "listening"
                       ? "listening"
                       : isTranscribing || isRequesting || localPending
                         ? "thinking"

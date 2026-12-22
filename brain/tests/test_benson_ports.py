@@ -92,3 +92,46 @@ def test_adaptive_turn_budget():
     assert not should_extend_turns(60, 60, ["a", "b", "c"])
     assert next_turn_limit(30) == 40
     assert next_turn_limit(55) == 60
+
+
+def test_real_provider_stream_batch_emits_lines_from_tool_deltas(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from pydantic import SecretStr
+    import aresdive_brain.real_provider as rp
+
+    chunks = [
+        '{"say":"Voy","actions":[',
+        '{"op":"open_app","app":"Notepad"},',
+        '{"op":"type_text","text":"hola"}],',
+        '"done":true,"expect":"Sin título"}',
+    ]
+
+    async def fake_acompletion(**kwargs):
+        assert kwargs["tools"][0]["function"]["name"] == "execute_batch"
+
+        async def gen():
+            for delta in chunks:
+                tc = SimpleNamespace(function=SimpleNamespace(arguments=delta))
+                yield SimpleNamespace(
+                    usage=None,
+                    choices=[SimpleNamespace(delta=SimpleNamespace(tool_calls=[tc]))],
+                )
+            yield SimpleNamespace(
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=8),
+                choices=[],
+            )
+
+        return gen()
+
+    monkeypatch.setattr(rp, "sdk", lambda: SimpleNamespace(acompletion=fake_acompletion))
+    cfg = rp.ProviderConfig(provider="OpenAI", model="gpt-4o-mini", key=SecretStr("sk-test"))
+    provider = rp.RealProvider(cfg)
+    obs = (ObservedElement(id=1, name="Sin título - Bloc de notas", control_type=50020),)
+
+    async def collect():
+        return [line async for line in provider.stream_batch("abre bloc y escribe hola", obs)]
+
+    out = asyncio.run(collect())
+    assert out == ['open_app "Notepad"\n', 'type "hola"\n', 'say "Voy"\n', 'done "Voy"\n']
+    assert provider.last_usage == {"prompt_tokens": 12, "completion_tokens": 8}

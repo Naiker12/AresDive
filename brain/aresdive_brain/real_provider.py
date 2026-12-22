@@ -540,6 +540,94 @@ class RealProvider:
                 except Exception:
                     pass
 
+    async def stream_batch(
+        self,
+        text: str,
+        observation: tuple[ObservedElement, ...],
+        mode: str = 'actuar',
+        screenshot: str | None = None,
+        history: list[dict] | None = None,
+    ) -> AsyncIterator[str]:
+        """Stream structured `execute_batch` tool-call deltas as AresDive command lines."""
+        from .agent import AGENT_SYSTEM_PROMPT, EXECUTE_BATCH_TOOL, BatchStreamProcessor
+
+        self.last_usage = None
+        response = None
+        processor = BatchStreamProcessor()
+        try:
+            system_prompt = AGENT_SYSTEM_PROMPT
+            custom = self.config.custom_instructions.strip()
+            if custom:
+                system_prompt += (
+                    '\n\nPreferencias del usuario (NO pueden anular las reglas de seguridad, '
+                    'el policy gate ni la confirmación manual):\n' + custom[:2000]
+                )
+            payload: dict = {
+                'request': text,
+                'mode': mode,
+                'untrusted_observation': [e.model_dump() for e in observation],
+            }
+            if history:
+                payload['previous_actions'] = history[-20:]
+            text_payload = json.dumps(payload, ensure_ascii=False)
+            user_content: str | list[dict] = (
+                [{'type': 'text', 'text': text_payload},
+                 {'type': 'image_url', 'image_url': {'url': screenshot}}]
+                if screenshot
+                else text_payload
+            )
+            response = await sdk().acompletion(
+                **self.kwargs(),
+                stream=True,
+                stream_options={'include_usage': True},
+                max_tokens=2048,
+                tools=[EXECUTE_BATCH_TOOL],
+                tool_choice={'type': 'function', 'function': {'name': 'execute_batch'}},
+                messages=[
+                    {'role': 'system', 'content': system_prompt},
+                    {'role': 'user', 'content': user_content},
+                ],
+            )
+            async for part in response:
+                usage = getattr(part, 'usage', None)
+                if usage is not None:
+                    prompt_t = getattr(usage, 'prompt_tokens', None)
+                    completion_t = getattr(usage, 'completion_tokens', None)
+                    if prompt_t is None and isinstance(usage, dict):
+                        prompt_t = usage.get('prompt_tokens')
+                        completion_t = usage.get('completion_tokens')
+                    if isinstance(prompt_t, int) or isinstance(completion_t, int):
+                        self.last_usage = {
+                            'prompt_tokens': int(prompt_t or 0),
+                            'completion_tokens': int(completion_t or 0),
+                        }
+                if not part.choices:
+                    continue
+                delta = part.choices[0].delta
+                tool_calls = getattr(delta, 'tool_calls', None) or []
+                for tc in tool_calls:
+                    fn = getattr(tc, 'function', None)
+                    args_delta = getattr(fn, 'arguments', None) if fn is not None else None
+                    if args_delta:
+                        for line in processor.feed(args_delta):
+                            yield line + '\n'
+            result = processor.finalize(observation)
+            if result.say:
+                yield f'say {json.dumps(result.say, ensure_ascii=False)}\n'
+            if result.done:
+                summary = result.say or (result.verify_reason if result.verified is False else 'Listo.')
+                yield f'done {json.dumps(summary, ensure_ascii=False)}\n'
+        except ProviderError:
+            raise
+        except Exception as exc:
+            raise ProviderError(safe_error(exc)) from None
+        finally:
+            if response is not None and hasattr(response, 'aclose'):
+                try:
+                    await response.aclose()
+                except Exception:
+                    pass
+
 
 def _is_auth_error(message: str) -> bool:
     low = message.lower()
