@@ -44,24 +44,21 @@ Las consultas parciales de voz remota envían audio varias veces y pueden consum
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Ensayo
-    Ensayo --> Preparar: Dictar petición
-    Preparar --> Propuesta: Recibir comandos
-    Propuesta --> Fin: Mostrar resultado
-    state "Acciones reales" as Real {
-        Seleccionar --> Confirmacion: Seleccionar ventana
-        Confirmacion --> Ejecutar: Aprobar acción vigente
-        Confirmacion --> Detener: Rechazar o vencer
-        Ejecutar --> Confirmacion: Siguiente acción
-    }
-    Fin --> [*]
+    [*] --> Actuar
+    Actuar --> Observar: Dictar o escribir petición
+    Observar --> Planificar: Captura opcional + UI Automation
+    Planificar --> Confirmacion: Acción que modifica o sensible
+    Confirmacion --> Ejecutar: Aprobar acción
+    Confirmacion --> Detener: Rechazar o vencer
+    Planificar --> Ejecutar: Acción de lectura o reversible
+    Ejecutar --> [*]
 ```
 
-- **Ensayo** prepara una respuesta sin controlar ventanas.
-- **Segundo plano** usa UI Automation en la ventana seleccionada y admite las acciones soportadas por el backend con confirmación por acción.
-- **Teclado y ratón** utiliza entrada sobre la ventana seleccionada, dentro de las restricciones del ejecutor y con confirmación.
+- **Dictar** transcribe y escribe donde estaba el cursor o ejecuta órdenes locales rápidas sin IA ni coste.
+- **Actuar** (modo por defecto) prueba primero UI Automation y, si hace falta, usa teclado y ratón. Las acciones de lectura y reversibles se ejecutan automáticamente; las que modifican contenido o son sensibles (enviar, borrar, pagar) piden confirmación.
+- **En vivo** mantiene seguimiento continuo opcional de la pantalla mediante `/live` (consume más cuota y requiere permiso explícito).
 
-El control real requiere seleccionar una ventana y disponer de la parada global. La entrada física puede detener la automatización. Una acción que ya produjo un efecto no se puede deshacer automáticamente. El modelo no recibe una captura visual en el flujo actual y no debe suponer coordenadas. Consulta [el modelo de amenazas](docs/threat-model.md) para conocer las restricciones.
+El control real requiere seleccionar una ventana y disponer de la parada global (doble Esc). La entrada física puede detener la automatización. Una acción que ya produjo un efecto no se puede deshacer automáticamente. Si activas el envío de capturas en Configuración, el modelo puede recibir una captura de la ventana objetivo (respetando el bloqueo de campos de contraseña y las máscaras opcionales); la captura se conserva entre turnos cuando la pantalla no cambia. Consulta [el modelo de amenazas](docs/threat-model.md) para conocer las restricciones.
 
 ## Requisitos
 
@@ -99,7 +96,7 @@ En **Voz y audio**, configura por separado el motor de reconocimiento y sus cred
 
 Al ocultar la barra, AresDive sigue ejecutándose y muestra una burbuja flotante. Un clic en ella restaura la barra; la X visible al pasar el cursor cierra la aplicación. En **Configuración → General → Apariencia de la barra** puedes elegir dejar solo el icono de bandeja. Por defecto, un clic izquierdo en ese icono alterna la barra y la burbuja; el menú contextual permite abrir el panel, iniciar una tarea, abrir Configuración o salir. Si hay una tarea activa, Salir pide confirmación antes de detenerla.
 
-En **Configuración → General** puedes elegir la posición superior o inferior de la barra y la burbuja, qué hace el clic izquierdo, iniciar directamente en la bandeja y, por separado, iniciar AresDive con Windows. Configuración se abre junto a la barra como un panel vertical independiente y ofrece un botón para alternar entre tamaño amplio y compacto. Permanecer en la bandeja es independiente del modo de ejecución **Segundo plano**, que determina cómo actúa el agente durante una tarea.
+En **Configuración → General** puedes elegir la posición superior o inferior de la barra y la burbuja, qué hace el clic izquierdo, iniciar directamente en la bandeja y, por separado, iniciar AresDive con Windows. Configuración se abre junto a la barra como un panel vertical independiente y ofrece un botón para alternar entre tamaño amplio y compacto. Permanecer en la bandeja es independiente del modo de ejecución **Actuar**, que determina cómo actúa el agente durante una tarea.
 
 ### Whisper local y Ollama
 
