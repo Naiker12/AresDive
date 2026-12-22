@@ -11,6 +11,7 @@ mod desktop_control;
 mod dock;
 mod dictate;
 mod executor;
+mod gestures;
 mod history;
 mod input;
 mod install;
