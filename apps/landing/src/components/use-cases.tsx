@@ -38,7 +38,7 @@ export function UseCases() {
           <h2 className="section-title">Qué puedes pedirle a AresDive</h2>
           <p className="section-lead">
             Desde preparar borradores de correo hasta consultar controles de
-            una ventana en modo Ensayo sin mover tu ratón.
+            una ventana en modo Dictar o Actuar con confirmación.
           </p>
         </Reveal>
 

@@ -286,7 +286,7 @@ export function HeroSection({
 
                 {/* Mode pill bar */}
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#f3f3f6] border border-[var(--line)] text-[11px] font-medium">
-                  {(["Ensayo", "Segundo plano", "Teclado y ratón"] as const).map(
+                  {(["Dictar", "Actuar", "En vivo"] as const).map(
                     (mode) => (
                       <div
                         key={mode}
@@ -296,7 +296,7 @@ export function HeroSection({
                             : "text-[var(--muted)]"
                         }`}
                       >
-                        {mode === "Segundo plano" ? "2.º plano" : mode === "Teclado y ratón" ? "Ratón" : mode}
+                        {mode}
                       </div>
                     )
                   )}

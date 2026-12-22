@@ -91,7 +91,7 @@ const ROWS: CompareEntry[] = [
     id: "pointer",
     icon: MousePointerClick,
     label: "Actúa sin mover tu puntero",
-    ares: "Sí, modo Segundo plano (UI Automation)",
+    ares: "Sí, modo Actuar (UI Automation primero)",
     aresBadge: "yes",
     other: "Variable; suele depender de píxeles",
     otherBadge: "dash",

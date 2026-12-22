@@ -12,7 +12,7 @@ const HIGHLIGHTS = [
   {
     icon: TargetWindowIcon,
     title: "Modos claros en un clic",
-    desc: "Cambia entre Ensayo, Segundo plano y Teclado y ratón desde la pestaña Modelos.",
+    desc: "Cambia entre Dictar, Actuar y En vivo desde la barra o la pestaña Modelos.",
   },
   {
     icon: VoiceWaveIcon,

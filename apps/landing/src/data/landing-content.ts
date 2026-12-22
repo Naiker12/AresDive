@@ -61,7 +61,7 @@ export const PLATFORMS: PlatformInfo[] = [
       "Soporte progresivo de accesibilidad (AT-SPI)",
       "Integración con llavero del sistema (Secret Service)",
       "Atajos globales adaptados al entorno gráfico",
-      "Mismos modos: Ensayo, Segundo plano y entrada directa",
+      "Mismos modos: Dictar, Actuar y En vivo",
     ],
     note: "En planificación. Actualmente no hay paquete AppImage, .deb ni binario Linux publicado.",
   },
@@ -80,7 +80,7 @@ export const PLATFORMS: PlatformInfo[] = [
       "Vinculación explícita a app/pantalla antes de actuar",
       "Conexión con el mismo protocolo del Brain",
     ],
-    note: "Aún en etapa de diseño. No hay APK publicado todavía; puedes consultar la visión en docs/documento-maestro-original.md.",
+    note: "Aún en etapa de diseño. No hay APK publicado todavía; puedes consultar la visión en docs/archivo/documento-maestro-original.md.",
   },
 ];
 
@@ -154,7 +154,7 @@ export interface HeroDemoScenario {
   prompt: string;
   windowTitle: string;
   address: string;
-  mode: "Ensayo" | "Segundo plano" | "Teclado y ratón";
+  mode: "Dictar" | "Actuar" | "En vivo";
   steps: { text: string; time: string; done?: boolean }[];
 }
 
@@ -165,7 +165,7 @@ export const HERO_SCENARIOS: HeroDemoScenario[] = [
     prompt: "Redacta una respuesta amable confirmando la reunión del martes",
     windowTitle: "Correo — Bandeja de entrada",
     address: "correo.ejemplo/recibidos/reunion-martes",
-    mode: "Segundo plano",
+    mode: "Actuar",
     steps: [
       { text: "Voz transcrita localmente", time: "0.4 s", done: true },
       { text: "Ventana vinculada: Correo", time: "0.6 s", done: true },
@@ -178,7 +178,7 @@ export const HERO_SCENARIOS: HeroDemoScenario[] = [
     prompt: "Abre el bloc de notas y pega el resumen de tareas de hoy",
     windowTitle: "Bloc de notas — notas-hoy.txt",
     address: "Windows · UI Automation",
-    mode: "Segundo plano",
+    mode: "Actuar",
     steps: [
       { text: "Control destino verificado", time: "0.3 s", done: true },
       { text: "Texto preparado sin tocar tu ratón", time: "0.8 s", done: true },
@@ -186,12 +186,12 @@ export const HERO_SCENARIOS: HeroDemoScenario[] = [
     ],
   },
   {
-    id: "ensayo",
-    label: "Simular en modo ensayo",
-    prompt: "Explícame los pasos para organizar mi carpeta de Descargas",
-    windowTitle: "AresDive — Vista de Ensayo",
-    address: "Ensayo local · sin controlar ventanas",
-    mode: "Ensayo",
+    id: "dictar",
+    label: "Dictar sin IA",
+    prompt: "Transcribe y escribe directamente donde está el cursor",
+    windowTitle: "AresDive — Dictado local",
+    address: "Dictado local · sin enviar a la nube",
+    mode: "Dictar",
     steps: [
       { text: "Intención interpretada", time: "0.5 s", done: true },
       { text: "Plan de 3 pasos generado", time: "1.1 s", done: true },
@@ -256,10 +256,10 @@ export const HOW_STEPS: HowStep[] = [
     title: "Actúa",
     short: "Propone comandos claros y ejecuta paso a paso lo aprobado.",
     detail:
-      "Elige entre Ensayo (solo respuesta), Segundo plano (UI Automation sin robar el foco) o Teclado y ratón sobre la ventana vinculada.",
+      "Elige entre Dictar (sin IA), Actuar (UI Automation primero y teclado/ratón si hace falta) o En vivo con consentimiento.",
     halo: "rgba(200, 16, 46, 0.16)",
     bullets: [
-      "Tres modos claros: Ensayo, Segundo plano, Teclado y ratón",
+      "Tres modos claros: Dictar, Actuar y En vivo",
       "Protocolo WebSocket local autenticado entre Tauri y Brain",
       "Métricas en vivo de CPU, GPU, NPU y tiempos",
     ],
@@ -364,7 +364,7 @@ export interface UseCaseItem {
   desc: string;
   prompt: string;
   appName: string;
-  mode: "Ensayo" | "Segundo plano" | "Teclado y ratón";
+  mode: "Dictar" | "Actuar" | "En vivo";
   steps: string[];
   resultTitle: string;
   resultBody: string;
@@ -377,7 +377,7 @@ export const USE_CASES: UseCaseItem[] = [
     desc: "Dicta la idea y deja listo el borrador para revisar y confirmar antes de enviar.",
     prompt: "Responde a Laura diciendo que el informe estará listo mañana por la tarde",
     appName: "Cliente de correo",
-    mode: "Segundo plano",
+    mode: "Actuar",
     steps: ["Leer estructura de la ventana", "Preparar texto en el compositor", "Esperar tu confirmación"],
     resultTitle: "Borrador listo para revisar",
     resultBody: "Hola Laura, te confirmo que el informe estará listo mañana por la tarde. Un saludo.",
@@ -388,21 +388,21 @@ export const USE_CASES: UseCaseItem[] = [
     desc: "Encuentra contenido técnico o tutoriales y navega hasta el resultado sin perder ritmo.",
     prompt: "Busca una guía actualizada de UI Automation en Windows",
     appName: "Navegador",
-    mode: "Segundo plano",
+    mode: "Actuar",
     steps: ["Enfocar barra de búsqueda", "Escribir consulta solicitada", "Mostrar resultados en pantalla"],
     resultTitle: "3 resultados encontrados",
     resultBody: "Documentación oficial de UI Automation, tutorial paso a paso y ejemplos en Rust.",
   },
   {
-    id: "ensayo",
-    title: "Pensar en modo ensayo",
-    desc: "Consulta pasos, resúmenes o comandos sin permitir ninguna acción sobre tus ventanas.",
-    prompt: "Dame un checklist para preparar el lanzamiento de mi proyecto",
-    appName: "AresDive · Ensayo",
-    mode: "Ensayo",
-    steps: ["Procesar solicitud en el Brain", "Generar lista estructurada", "Sin acciones en Windows"],
-    resultTitle: "Checklist en modo seguro",
-    resultBody: "1. Verificar compilación. 2. Probar instalador. 3. Revisar threat-model.md.",
+    id: "dictar",
+    title: "Dictar texto sin coste de IA",
+    desc: "Transcribe voz localmente y ejecuta órdenes rápidas del sistema sin enviar nada a un LLM.",
+    prompt: "Abre YouTube y escribe el título de mi nota",
+    appName: "AresDive · Dictar",
+    mode: "Dictar",
+    steps: ["Transcribir audio en el equipo", "Reconocer orden local", "Escribir en el cursor"],
+    resultTitle: "Listo sin usar API",
+    resultBody: "El texto y los atajos locales se ejecutan al instante.",
   },
   {
     id: "archivos",
@@ -410,7 +410,7 @@ export const USE_CASES: UseCaseItem[] = [
     desc: "Vuelca pendientes o resúmenes en la aplicación abierta mientras sigues trabajando.",
     prompt: "Pega la lista de compras de esta semana en mi nota abierta",
     appName: "Bloc de notas",
-    mode: "Segundo plano",
+    mode: "Actuar",
     steps: ["Validar proceso permitido", "Confirmar inserción de texto", "Finalizar con aviso breve"],
     resultTitle: "Nota actualizada",
     resultBody: "Se agregaron 5 elementos pendientes tras tu confirmación explícita.",
@@ -421,7 +421,7 @@ export const USE_CASES: UseCaseItem[] = [
     desc: "Pregunta qué controles expone la ventana activa para entender cómo automatizarla mejor.",
     prompt: "¿Qué botones y pestañas están disponibles en esta ventana?",
     appName: "Inspección UIA",
-    mode: "Ensayo",
+    mode: "Actuar",
     steps: ["Consultar árbol de accesibilidad", "Filtrar campos de contraseña", "Listar nombres y tipos"],
     resultTitle: "Inspección completada",
     resultBody: "Botón Guardar, Pestaña Modelos, Pestaña Voz y audio, Switch Transparencia.",
@@ -432,7 +432,7 @@ export const USE_CASES: UseCaseItem[] = [
     desc: "Habla con naturalidad y deja el texto estructurado antes de pulsar enviar tú mismo.",
     prompt: "Escribe un mensaje breve avisando que llego 10 minutos tarde",
     appName: "Mensajería",
-    mode: "Teclado y ratón",
+    mode: "Actuar",
     steps: ["Ubicar campo de mensaje", "Solicitar aprobación", "Escribir borrador sin enviar"],
     resultTitle: "Mensaje preparado",
     resultBody: "Voy en camino, llego unos 10 minutos tarde. Gracias por esperar.",
@@ -487,14 +487,14 @@ export const STORIES: StoryItem[] = [
     id: "enfoque",
     eyebrow: "Productividad",
     title: "Opera una ventana elegida sin perder el hilo",
-    body: "El modo Segundo plano actúa por UI Automation sobre la ventana vinculada, evitando mover innecesariamente tu puntero principal.",
+    body: "El modo Actuar prueba primero UI Automation sobre la ventana vinculada y solo recurre a teclado y ratón cuando hace falta.",
     quote: "“Una barra compacta que aparece cuando la llamas y se retira al terminar.”",
-    chips: ["Segundo plano", "Barra compacta", "Rendimiento"],
+    chips: ["Actuar", "Barra compacta", "Gestos opcionales"],
     accent: "#8f1d31",
     surface: "linear-gradient(155deg, #1e1c26 0%, #3a232e 100%)",
     metric: "UI Automation",
     principleLabel: "Flujo sin fricción",
-    principleText: "Ensayo, Segundo plano y Teclado y ratón desde la misma barra.",
+    principleText: "Dictar, Actuar y En vivo desde la misma barra.",
     detailLine: "Métricas en vivo de CPU, RAM, GPU, NPU y tiempos.",
   },
   {
@@ -534,7 +534,7 @@ export const COMPARE_ROWS = [
   { label: "Modelos y voz", ares: "Cualquier proveedor + Whisper local y Ollama", other: "Un solo proveedor fijo" },
   { label: "Dónde se guardan las claves", ares: "Administrador de credenciales de Windows", other: "Servidores del tercero" },
   { label: "Confirmación por acción", ares: "Sí, obligatoria en acciones reales", other: "Variable o automática" },
-  { label: "Modo Ensayo", ares: "Incluido (propuesta sin tocar ventanas)", other: "No siempre disponible" },
+  { label: "Modo Dictar sin IA", ares: "Incluido (transcripción y órdenes locales)", other: "No siempre disponible" },
   { label: "UI Automation", ares: "Sí, segundo plano en ventana elegida", other: "Suele basarse solo en píxeles" },
   { label: "Parada de emergencia", ares: "Doble Esc global + entrada física pausa", other: "Botón dentro de la interfaz" },
   { label: "Exclusiones por ejecutable", ares: "Configurables por app", other: "Limitadas" },
@@ -573,7 +573,7 @@ export const FAQ_ITEMS = [
   },
   {
     q: "¿Qué hacen los tres modos de trabajo?",
-    a: "Ensayo prepara una propuesta sin controlar ventanas; Segundo plano usa UI Automation sobre la ventana elegida; Teclado y ratón utiliza entrada directa dentro de las restricciones del ejecutor y con confirmación.",
+    a: "Dictar transcribe y ejecuta órdenes locales sin IA ni coste; Actuar prueba primero UI Automation y luego teclado/ratón pidiendo confirmación en acciones sensibles; En vivo añade seguimiento continuo opcional de la pantalla con consentimiento.",
   },
   {
     q: "¿Qué tan confiables son las máscaras de privacidad en capturas?",
