@@ -51,21 +51,6 @@ import icon from "@/assets/brand/aresdive-app-icon.svg";
 import { GestureSettings } from "./features/gestures/GestureSettings";
 import { Section, Row, InputMeter, ShortcutEditor, Keys } from "./features/settings/controls";
 
-const modes = {
-  dictate: [
-    "Dictar",
-    "Transcribe y escribe donde estaba el cursor (o copia) y ejecuta comandos locales rápidos, sin IA ni coste.",
-  ],
-  actuar: [
-    "Actuar",
-    "Prueba primero UI Automation y, si hace falta, usa teclado y ratón. Pide confirmación en acciones sensibles.",
-  ],
-  live: [
-    "En vivo",
-    "Comparte la ventana con un modelo Gemini Live u OpenAI Realtime. Requiere capturas y permiso por sesión. Consume más cuota.",
-  ],
-};
-
 export function Settings() {
   const { t, i18n } = useTranslation();
   const [pointer, setPointer] = useState(0);
@@ -477,30 +462,6 @@ export function Settings() {
           </TabsList>
           <div className="settings-body" key={tab}>
             <TabsContent value="models">
-              <Section title="Modos de ejecución" icon={Settings2}>
-                <ToggleGroup.Root
-                  className="segments"
-                  type="single"
-                  aria-label="Modo de ejecución"
-                  value={draft.execution_mode}
-                  onValueChange={(v) => {
-                    if (v)
-                      change(
-                        "execution_mode",
-                        v as Preferences["execution_mode"],
-                      );
-                  }}
-                >
-                  {Object.entries(modes).map(([id, [name]]) => (
-                    <ToggleGroup.Item key={id} value={id}>
-                      {name}
-                    </ToggleGroup.Item>
-                  ))}
-                </ToggleGroup.Root>
-                <FieldDescription>
-                  {modes[draft.execution_mode]?.[1]}
-                </FieldDescription>
-              </Section>
               <Section title="Modelos de IA" icon={Cpu}>
                 <div className="pair">
                   <ProviderPicker
@@ -1233,7 +1194,7 @@ export function Settings() {
                 <Row label="Ocultar texto detectado"><Switch aria-label="Ocultar texto detectado" checked={draft.redact_text} onCheckedChange={v=>change("redact_text",v)}/></Row>
                 <GestureSettings />
                 <Row label="Enviar capturas redactadas al modelo (experimental)"><Switch aria-label="Enviar capturas redactadas al modelo" checked={draft.send_screenshots} onCheckedChange={v=>change("send_screenshots",v)}/></Row>
-                <FieldDescription>Opcional y apagado por defecto. Solo envía una imagen PNG (máx. 2 MB) en modo Segundo plano o Teclado y ratón a tu proveedor configurado, respetando exclusiones, bloqueo de contraseñas y la redacción local de rostros/texto. Si la captura falla, continúa solo con UI Automation.</FieldDescription>
+                <FieldDescription>Opcional y apagado por defecto. Solo envía una imagen PNG (máx. 2 MB) a tu proveedor configurado, respetando exclusiones, bloqueo de contraseñas y la redacción local de rostros/texto. Si la captura falla, continúa solo con UI Automation.</FieldDescription>
                 <Row label="Captura solo a petición (bajo demanda)">
                   <Switch aria-label="Captura solo a petición" checked disabled />
                 </Row>

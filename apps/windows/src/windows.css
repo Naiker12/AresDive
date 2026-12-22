@@ -12,9 +12,9 @@
   --wine: #ffeef2;
 }
 :root.dark {
-  --pane: #191d27;
-  --tint: #172537;
-  --wine: #321d28;
+  --pane: #242426;
+  --tint: #242426;
+  --wine: #242426;
 }
 :root[data-transparency="off"] {
   --glass: 1;
@@ -724,7 +724,11 @@
 .launcher-row > button.voice-mic[aria-pressed="false"]:hover { background: var(--secondary); }
 .launcher-row > button.voice-mic > svg { width: 16px; height: 16px; }
 @media (forced-colors: none) {
-  .dark .launcher.command-card:not(.launcher-bubble) { background: #242426; }
+  .dark .launcher.command-card:not(.launcher-bubble),
+  .dark .settings-window,
+  .dark .pointer {
+    background: #242426;
+  }
 }
 
 .launcher-row > button.launcher-settings { position: relative; overflow: visible; }
@@ -734,3 +738,83 @@
   filter: drop-shadow(0 1px 2px #0009);
 }
 .launcher-settings .gear-cursor svg { width: 20px; height: 20px; }
+
+/* Benson-inspired 5-lobe luminous orb, morphing capsule & click ripple */
+.launcher.command-card {
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 220ms ease;
+}
+
+.ad-orb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 9999px;
+}
+
+.ad-orb-glow {
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--orb-glow) 0%, transparent 70%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.ad-orb-lobes {
+  position: absolute;
+  inset: 1px;
+  border-radius: 9999px;
+  will-change: transform;
+}
+
+.ad-orb-lobe {
+  position: absolute;
+  left: 25%;
+  top: 25%;
+  width: 50%;
+  height: 50%;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 50% 50%, var(--orb-rim) 10%, var(--orb-outer) 58%, var(--orb-core) 100%);
+  opacity: 0.85;
+}
+
+.ad-orb-core {
+  position: relative;
+  width: 58%;
+  height: 58%;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 28%, var(--orb-rim) 8%, var(--orb-outer) 54%, var(--orb-core) 100%);
+  box-shadow: 0 1px 6px var(--orb-glow);
+}
+
+.ad-orb[data-active="true"] .ad-orb-lobes {
+  animation: ad-orb-rotate 9s linear infinite;
+}
+
+.ad-orb[data-active="true"] {
+  animation: ad-orb-breathe 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes ad-orb-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ad-orb-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+
+@keyframes ad-click-ripple {
+  from { transform: scale(0.25); opacity: 0.9; }
+  to { transform: scale(1.8); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ad-orb[data-active="true"],
+  .ad-orb[data-active="true"] .ad-orb-lobes {
+    animation: none;
+  }
+}

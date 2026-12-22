@@ -28,6 +28,7 @@ import {
   deriveProviderStatus, parseSetupError, parseConsentError, formatOutcomeMessage,
   type Event, type ConsentPrompt, type SetupPrompt, type AppContextInfo,
 } from "./features/command-bar/status";
+import { LuminousOrb } from "./features/command-bar/LuminousOrb";
 
 export function CommandBar() {
   // Tauri hides the native window until ready. Render before its first show event.
@@ -242,28 +243,10 @@ export function CommandBar() {
       voice.toggle();
     }
   };
-  modeRef.current=()=>{
-    if(busy || confirmation || voice.phase!=="idle"){
-      setNotice("Espera a terminar la tarea para cambiar de modo.");
-      void invoke("show_notice", { text: "Espera a terminar para cambiar de modo", kind: "warning", key: "mode" }).catch(() => undefined);
-      return;
-    }
-    const next: ExecutionMode =
-      mode === "dictate"
-        ? "actuar"
-        : mode === "actuar"
-          ? "live"
-          : "dictate";
-    setMode(next);
-    setActivity("Modo cambiado");
-    const label =
-      next === "dictate"
-        ? "Dictado (sin IA)"
-        : next === "actuar"
-          ? "Actuar"
-          : "En vivo";
-    setNotice("Modo temporal · " + label);
-    void invoke("show_notice", { text: `Modo: ${label}`, kind: "info", key: "mode" }).catch(() => undefined);
+  modeRef.current = () => {
+    setMode("actuar");
+    setNotice("Modo automático único activo (local → UI Automation → ratón).");
+    void invoke("show_notice", { text: "Modo automático único activo", kind: "info", key: "mode" }).catch(() => undefined);
   };
   const gestureDecision = useRef<(accept: boolean) => void>(() => {});
   gestureDecision.current = (accept) => {
@@ -983,6 +966,21 @@ ${text}`); } break;
                 }
               }}
             >
+              <LuminousOrb
+                mood={
+                  confirmation
+                    ? "confirming"
+                    : voice.phase === "recording" || listenSession.state === "capturing" || listenSession.state === "listening"
+                      ? "listening"
+                      : isTranscribing || isRequesting || localPending
+                        ? "thinking"
+                        : busy
+                          ? "working"
+                          : inlineError
+                            ? "error"
+                            : "idle"
+                }
+              />
               <span className="bar-grip" aria-hidden="true" />
               <div className="voice-copy">
                 {voice.phase === "recording" || isTranscribing || isRequesting || listenSession.active || confirmation || speaking || busy || localPending ? (

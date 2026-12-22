@@ -259,10 +259,8 @@ pub fn load_preferences<R: tauri::Runtime>(
                 preferences.model.clear();
                 preferences.endpoint.clear();
             }
-            if matches!(
-                preferences.execution_mode.as_str(),
-                "dry-run" | "background" | "drive"
-            ) {
+            // Single automatic execution mode: local command -> UI Automation -> mouse/keyboard.
+            if preferences.execution_mode != "actuar" {
                 preferences.execution_mode = "actuar".into();
             }
             Ok(preferences)
