@@ -106,7 +106,7 @@ export function formatOutcomeMessage(
     case "executed":
       return `Hecho: ${outcome.executed ?? 0} acciones ejecutadas`;
     case "simulated":
-      return "Simulación: no ejecuté nada. Cambia a Segundo plano o Teclado y ratón para actuar";
+      return "No se ejecutó ninguna acción.";
     case "needs_confirmation":
       return "Esperando tu confirmación";
     case "blocked":

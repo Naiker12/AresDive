@@ -717,7 +717,7 @@ export function CommandBar() {
         setConsentPrompt(null);
         if (outcome.text) setTranscript(outcome.text);
         setActivity(
-          outcome.mode === "simulated" ? "Ensayo" : outcome.mode === "local_command"
+          outcome.mode === "simulated" ? "Vista previa" : outcome.mode === "local_command"
             ? "Comando local"
             : outcome.destination === "typed"
               ? "Dictado escrito"

@@ -24,7 +24,7 @@ function ActionsPreview({
         <header>
           <div>
             <strong>{activity}</strong>
-            <small>AresDive · Ensayo · notepad.exe</small>
+            <small>AresDive · Automático · notepad.exe</small>
             <div className="provider-chip-row">
               <button type="button" className="provider-chip" data-state={providerState}>
                 <span className="provider-dot" aria-hidden="true" />

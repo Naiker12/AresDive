@@ -1007,7 +1007,6 @@ export function Settings() {
                   />
                 </Row>
                 <Row label="Pausar / Reanudar ejecución"><ShortcutEditor saved={saved} value={draft.pause_key} update={v=>change("pause_key",v)}/></Row>
-                <Row label="Alternar modo temporal"><ShortcutEditor saved={saved} value={draft.mode_key} update={v=>change("mode_key",v)}/></Row>
                 <Row label="Confirmar acción propuesta"><ShortcutEditor saved={saved} value={draft.confirm_key} update={v=>change("confirm_key",v)}/></Row>
                 <Row label="Capturar área específica de pantalla"><ShortcutEditor saved={saved} value={draft.capture_area_key} update={v=>change("capture_area_key",v)}/></Row>
                 <Row label="Analizar texto del portapapeles"><ShortcutEditor saved={saved} value={draft.clipboard_key} update={v=>change("clipboard_key",v)}/></Row>

@@ -59,7 +59,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Info: Story = {
-  args: { kind: "info", text: "Modo: Ensayo" },
+  args: { kind: "info", text: "Listo · Modo automático" },
 };
 
 export const Success: Story = {

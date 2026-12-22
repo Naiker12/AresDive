@@ -133,17 +133,7 @@ export function Actions() {
   if (!snapshot) return null;
   const s = snapshot;
   const token = s.confirmation?.id;
-  const modeLabel =
-    (
-      {
-        dictate: "Dictado",
-        actuar: "Actuar",
-        live: "En vivo",
-        "dry-run": "Ensayo",
-        background: "Segundo plano",
-        drive: "Teclado y ratón",
-      } as Record<string, string>
-    )[s.mode] ?? s.mode;
+  const modeLabel = "Automático";
   const ps = s.providerStatus;
 
   return (
