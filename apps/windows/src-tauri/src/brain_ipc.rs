@@ -227,33 +227,63 @@ fn find_python() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\py.exe"))
 }
 
+fn sidecar_candidates(exe_dir: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = exe_dir {
+        out.push(dir.join("aresdive-brain.exe"));
+        out.push(dir.join("binaries/aresdive-brain-x86_64-pc-windows-msvc.exe"));
+    }
+    if cfg!(debug_assertions) {
+        out.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("binaries/aresdive-brain-x86_64-pc-windows-msvc.exe"),
+        );
+    }
+    out
+}
+
+fn find_sidecar() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    sidecar_candidates(exe_dir.as_deref())
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
 fn spawn_brain() -> Result<RunningBrain, String> {
     use std::os::windows::process::CommandExt;
     let token_bytes = random_bytes::<MIN_TOKEN_BYTES>()?;
     let token = hex_encode(&token_bytes);
-    let python = find_python();
-    let mut cmd = Command::new(&python);
-    if python
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("py.exe"))
-    {
-        cmd.arg("-3");
-    }
-    cmd.args(["-m", "aresdive_brain.server", "--ephemeral"])
-        .env("ARESDIVE_TOKEN", &token)
-        .env_remove("PYLAUNCHER_ALLOW_INSTALL")
-        .env_remove("PYLAUNCHER_ALWAYS_INSTALL")
+    let mut cmd = if let Some(sidecar) = find_sidecar() {
+        let mut c = Command::new(sidecar);
+        c.arg("--ephemeral");
+        c
+    } else {
+        let python = find_python();
+        let mut c = Command::new(&python);
+        if python
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("py.exe"))
+        {
+            c.arg("-3");
+        }
+        c.args(["-m", "aresdive_brain.server", "--ephemeral"])
+            .env_remove("PYLAUNCHER_ALLOW_INSTALL")
+            .env_remove("PYLAUNCHER_ALWAYS_INSTALL");
+        if cfg!(debug_assertions) {
+            let brain_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../brain");
+            if brain_dir.is_dir() {
+                c.env("PYTHONPATH", brain_dir);
+            }
+        }
+        c
+    };
+    cmd.env("ARESDIVE_TOKEN", &token)
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-
-    if cfg!(debug_assertions) {
-        let brain_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../brain");
-        if brain_dir.is_dir() {
-            cmd.env("PYTHONPATH", brain_dir);
-        }
-    }
 
     let mut child = cmd
         .spawn()
@@ -375,5 +405,15 @@ mod tests {
         let url = format!("ws://127.0.0.1:{port}/ws");
         assert!(connect_and_auth(&url, &token, Duration::from_secs(1)).is_ok());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn sidecar_candidates_include_exe_sibling() {
+        let dir = std::path::Path::new(r"C:\Program Files\AresDive");
+        let list = sidecar_candidates(Some(dir));
+        assert!(list.iter().any(|p| p == &dir.join("aresdive-brain.exe")));
+        assert!(list
+            .iter()
+            .any(|p| p.ends_with("binaries/aresdive-brain-x86_64-pc-windows-msvc.exe")));
     }
 }

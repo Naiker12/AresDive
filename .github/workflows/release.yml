@@ -36,6 +36,9 @@ jobs:
       - name: Verify brain tests
         run: python -m pytest brain/tests -q
 
+      - name: Build standalone brain sidecar (no Python needed for end users)
+        run: python brain/build_sidecar.py
+
       - name: Build Windows frontend and tests
         working-directory: apps/windows
         run: |
@@ -49,6 +52,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/windows
+          args: --config src-tauri/tauri.release.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: "AresDive ${{ github.ref_name }}"
           releaseBody: |
