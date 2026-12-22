@@ -1,0 +1,201 @@
+.onboarding-shell {
+  width: 100%;
+  max-width: 520px;
+  min-height: 460px;
+  margin: 0 auto;
+  padding: 20px 26px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-radius: 18px;
+  background: #242426;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f4f4f5;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.52);
+  box-sizing: border-box;
+}
+
+.onboarding-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(12, 12, 14, 0.78);
+  backdrop-filter: blur(8px);
+  z-index: 90;
+}
+
+.onboarding-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-step-label {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 500;
+}
+
+.onboarding-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.onboarding-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.onboarding-dot[data-active="true"] {
+  width: 20px;
+  background: #c8102e;
+}
+
+.onboarding-dot[data-done="true"] {
+  background: rgba(200, 16, 46, 0.55);
+}
+
+.onboarding-skip {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.onboarding-skip:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.onboarding-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  padding: 4px 8px;
+}
+
+.onboarding-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.onboarding-body h1 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.onboarding-body p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.72);
+  max-width: 420px;
+  margin-inline: auto;
+}
+
+.onboarding-card {
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.onboarding-row small {
+  display: block;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+.onboarding-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.onboarding-pill {
+  padding: 5px 11px;
+  border-radius: 9999px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.onboarding-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  text-align: left;
+}
+
+.onboarding-mini {
+  padding: 11px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.onboarding-mini strong {
+  display: block;
+  font-size: 12px;
+  color: #fff;
+  margin-bottom: 3px;
+}
+
+.onboarding-mini span {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.onboarding-kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}

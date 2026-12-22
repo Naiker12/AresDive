@@ -262,7 +262,7 @@ export function InstallSection({
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
-                        <span>Windows 10/11 · 64 bits</span>
+                        <span>Windows 10/11 · 64 bits · SHA-256</span>
                         <a
                           href={WINDOWS_RELEASES_URL}
                           target="_blank"
@@ -273,6 +273,10 @@ export function InstallSection({
                           <ArrowUpRight className="size-3.5" aria-hidden="true" />
                         </a>
                       </div>
+                      <p className="m-0 text-[11px] leading-relaxed text-[var(--muted)]">
+                        Nota: al ser un instalador nuevo sin firma digital, Windows SmartScreen
+                        puede mostrar un aviso inicial (<em>Más información → Ejecutar de todas formas</em>).
+                      </p>
                     </div>
                   </div>
 

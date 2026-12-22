@@ -1469,6 +1469,14 @@ export function Settings() {
                 <div className="actions" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
                   <Button
                     variant="outline"
+                    onClick={() => {
+                      if (isTauri()) void invoke("save_preferences", { preferences: { ...saved, onboarding_completed: false } }).then(() => invoke("show_window", { label: "main" })).catch(() => undefined);
+                    }}
+                  >
+                    Ver tour de 6 pasos
+                  </Button>
+                  <Button
+                    variant="outline"
                     disabled={checkingUpdates}
                     onClick={() => void runUpdateCheck()}
                   >

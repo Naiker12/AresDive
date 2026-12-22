@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test tests/*.test.mjs src/features/gestures/*.test.ts src/features/command-bar/*.test.ts",
+    "test": "node --test tests/*.test.mjs src/features/gestures/*.test.ts src/features/command-bar/*.test.ts src/features/onboarding/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

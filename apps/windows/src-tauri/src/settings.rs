@@ -92,6 +92,7 @@ pub struct Preferences {
     pub session_max_phrases_per_min: u16,
     pub session_max_minutes: u16,
     pub custom_instructions: String,
+    pub onboarding_completed: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -183,6 +184,7 @@ impl Default for Preferences {
             session_max_phrases_per_min: 30,
             session_max_minutes: 60,
             custom_instructions: String::new(),
+            onboarding_completed: false,
         }
     }
 }

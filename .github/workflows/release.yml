@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/windows/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Python brain dependencies
+        run: |
+          python -m pip install --require-hashes -r brain/requirements.lock
+          python -m pip install --no-deps -e brain
+          python -m pip install pyinstaller
+
+      - name: Verify brain tests
+        run: python -m pytest brain/tests -q
+
+      - name: Build Windows frontend and tests
+        working-directory: apps/windows
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Build Tauri installers (NSIS .exe & MSI)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/windows
+          tagName: ${{ github.ref_name }}
+          releaseName: "AresDive ${{ github.ref_name }}"
+          releaseBody: |
+            Instaladores de Windows para AresDive (`NSIS .exe` y `.msi`).
+            Nota: los ejecutables aún no están firmados digitalmente, por lo que Windows SmartScreen puede pedir confirmación ("Más información → Ejecutar de todas formas").
+            macOS y Linux se añadirán cuando se completen sus adaptadores nativos de accesibilidad y entrada.
+          releaseDraft: true
+          prerelease: false
+
+      - name: Generate SHA-256 checksums for built installers
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem apps/windows/src-tauri/target/release/bundle -Recurse -Include *.exe,*.msi -ErrorAction SilentlyContinue
+          if ($files) {
+            $files | ForEach-Object {
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+            } | Out-File -Encoding utf8 SHA256SUMS.txt
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-checksums
+          path: SHA256SUMS.txt
+          if-no-files-found: ignore

@@ -7,6 +7,7 @@ import { Toaster } from "sonner";
 import { Mic, Settings2, ScanSearch, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GestureWindow } from "./features/gestures/GestureWindow";
+import { OnboardingTour } from "./features/onboarding/OnboardingTour";
 import { CommandBar } from "./command-bar";
 import { Notice } from "./notice";
 import { Actions } from "./actions";
@@ -25,10 +26,21 @@ type Preview = { width: number; height: number; process_id: number; data_url: st
 
 function App() {
   const [modelProfile, setModelProfile] = useState(defaults);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [showTour, setShowTour] = useState(false);
   useEffect(() => {
     let active = true; let dispose: (() => void) | undefined;
-    void invoke<Preferences>("load_preferences").then(p => { if (active) setModelProfile(p); }).catch(() => undefined);
-    void listen<Preferences>("preferences:changed", e => setModelProfile(e.payload)).then(fn => { if (active) dispose = fn; else fn(); });
+    void invoke<Preferences>("load_preferences").then(p => {
+      if (active) {
+        setModelProfile(p);
+        setShowTour(!p.onboarding_completed);
+        setPrefsLoaded(true);
+      }
+    }).catch(() => { if (active) setPrefsLoaded(true); });
+    void listen<Preferences>("preferences:changed", e => {
+      setModelProfile(e.payload);
+      if (e.payload.onboarding_completed) setShowTour(false);
+    }).then(fn => { if (active) dispose = fn; else fn(); });
     return () => { active = false; dispose?.(); };
   }, []);
   const [observation, setObservation] = useState<Observation | null>(null);
@@ -101,6 +113,15 @@ function App() {
       {preview && <div><p>Proceso {preview.process_id} · {preview.width} × {preview.height}</p><img className="preview" src={preview.data_url} alt="Captura local de la ventana seleccionada" /><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Borrar captura</Button></div>}
       {observation && <><p>Proceso {observation.process_id} · {observation.elements.length} controles{observation.truncated ? " · vista limitada" : ""}</p><ol className="tree">{observation.elements.map(element => <li key={element.id} style={{ paddingLeft: `${element.depth * 12}px` }}><code>#{element.id} · {element.name || "(sin nombre)"}</code></li>)}</ol></>}
     </section><footer className="dashboard-footer"><span className="privacy-dot" /> El micrófono se activa al pulsar · {modelProfile.provider}{modelProfile.model ? ` · ${modelProfile.model}` : ""}</footer>
+    {prefsLoaded && showTour && (
+      <OnboardingTour
+        initialPreferences={modelProfile}
+        onFinish={(updated) => {
+          if (updated) setModelProfile(updated);
+          setShowTour(false);
+        }}
+      />
+    )}
   </main>;
 }
 
@@ -112,16 +133,17 @@ const isNotice = new URLSearchParams(window.location.search).get("surface") === 
 const isSettings = new URLSearchParams(window.location.search).get("surface") === "settings";
 const isCommandBar = new URLSearchParams(window.location.search).get("surface") === "command-bar";
 const isPointerLayer = new URLSearchParams(window.location.search).get("surface") === "pointer-layer";
-document.documentElement.dataset.surface = isConfirmation ? "confirmation" : isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isSettings ? "settings" : "dashboard";
+const isOnboarding = new URLSearchParams(window.location.search).get("surface") === "onboarding";
+document.documentElement.dataset.surface = isOnboarding ? "onboarding" : isConfirmation ? "confirmation" : isActions ? "actions" : isNotice ? "notice" : isPointerLayer ? "pointer-layer" : isCommandBar ? "command-bar" : isSettings ? "settings" : "dashboard";
 
 createRoot(document.getElementById("root")!).render(
   new URLSearchParams(location.search).get("surface") === "gesture" ? <GestureWindow /> : <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domAnimation}>
-        {!isPointerLayer && !isNotice && !isActions && !isConfirmation && <PreferencesRoot />}
+        {!isOnboarding && !isPointerLayer && !isNotice && !isActions && !isConfirmation && <PreferencesRoot />}
         {(isPointerLayer || isNotice || isActions || isConfirmation) && <VisualEventsRoot />}
-        {isConfirmation ? <Confirmation /> : isActions ? <Actions /> : isNotice ? <Notice /> : isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : <App />}
-        {!isConfirmation && !isActions && !isNotice && !isCommandBar && !isPointerLayer && <Toaster position="bottom-right" />}
+        {isOnboarding ? <OnboardingTour onFinish={() => window.location.assign("index.html")} /> : isConfirmation ? <Confirmation /> : isActions ? <Actions /> : isNotice ? <Notice /> : isPointerLayer ? <PointerLayer /> : isSettings ? <Settings /> : isCommandBar ? <CommandBar /> : <App />}
+        {!isOnboarding && !isConfirmation && !isActions && !isNotice && !isCommandBar && !isPointerLayer && <Toaster position="bottom-right" />}
       </LazyMotion>
     </MotionConfig>
   </React.StrictMode>,

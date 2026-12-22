@@ -122,7 +122,10 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "Naiker12",
+    "shortDescription": "Asistente de voz para Windows con confirmaciones y gestos locales opcionales.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
