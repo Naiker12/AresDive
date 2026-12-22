@@ -288,6 +288,10 @@ async def live_socket(ws: WebSocket):
         confirm_queue: asyncio.Queue[ConfirmResponse | None] = asyncio.Queue()
         cmd_result_queue: asyncio.Queue[CommandResult | None] = asyncio.Queue()
         stop_event = asyncio.Event()
+        cmd_processed = asyncio.Event()
+        cmd_processed.set()
+        received_cmds: set[str] = set()
+        state['awaiting_cmd'] = None
 
         async def wait_or_stop(queue: asyncio.Queue, timeout_s: float):
             getter = asyncio.create_task(queue.get())
@@ -336,12 +340,13 @@ async def live_socket(ws: WebSocket):
                     continue
                 msg_type = payload.get('type')
                 if msg_type == 'stop':
-                    # Drain already-received CommandResult messages before stopping so
-                    # executed/simulated counters reflect commands that completed first.
-                    for _ in range(5):
-                        if cmd_result_queue.empty():
-                            break
-                        await asyncio.sleep(0)
+                    # Wait deterministically if a CommandResult already arrived so executed/simulated
+                    # counters and tool_results reflect commands that completed before stop.
+                    if state['awaiting_cmd'] is not None and state['awaiting_cmd'] in received_cmds:
+                        try:
+                            await asyncio.wait_for(cmd_processed.wait(), timeout=1.0)
+                        except asyncio.TimeoutError:
+                            pass
                     state['heard_stop'] = True
                     stop_event.set()
                     return
@@ -397,7 +402,9 @@ async def live_socket(ws: WebSocket):
                         continue
                 elif msg_type == 'command_result':
                     try:
-                        await cmd_result_queue.put(CommandResult.model_validate(payload))
+                        parsed_res = CommandResult.model_validate(payload)
+                        received_cmds.add(parsed_res.cmd_id)
+                        await cmd_result_queue.put(parsed_res)
                     except ValidationError:
                         continue
 
@@ -553,34 +560,40 @@ async def live_socket(ws: WebSocket):
                             line=verdict.line,
                             frame_epoch=state['frame_epoch'],
                         )
-                        await ws_send_msg(cmd)
+                        cmd_processed.clear()
+                        state['awaiting_cmd'] = cmd.id
                         try:
-                            cmd_reply = await wait_or_stop(cmd_result_queue, 30.0)
-                        except asyncio.TimeoutError:
-                            batch_denied = True
-                            line_results.append('error: client_timeout')
-                            continue
-                        if cmd_reply is None:
-                            return
-                        if cmd_reply.cmd_id != cmd.id or not cmd_reply.ok:
-                            batch_denied = True
-                            line_results.append(f"error: {cmd_reply.error or 'command_failed'}")
-                            continue
-                        if cmd_reply.new_target is not None or (kind == "open_app" and req.mode == "drive"):
-                            if not valid_handoff(cmd_reply, kind, req.mode, state["target"], state["frame_epoch"], blocked_apps):
-                                await ws_send_msg(Error(**envelope(), code="command_failed", message="Cambio de ventana no válido."))
-                                stop_event.set()
+                            await ws_send_msg(cmd)
+                            try:
+                                cmd_reply = await wait_or_stop(cmd_result_queue, 30.0)
+                            except asyncio.TimeoutError:
+                                batch_denied = True
+                                line_results.append('error: client_timeout')
+                                continue
+                            if cmd_reply is None:
                                 return
-                            state["target"] = cmd_reply.new_target
-                            batch_denied = True  # Remaining actions were planned for the previous window.
-                            line_results.append(f"active window: {state['target'].app}; plan again")
-                        if cmd_reply.frame_epoch is not None and cmd_reply.frame_epoch > state['frame_epoch']:
-                            state['frame_epoch'] = cmd_reply.frame_epoch
-                        if req.mode == 'dry-run':
-                            state['simulated'] += 1
-                        else:
-                            state['executed'] += 1
-                        line_results.append(f'{verdict.line} (ok)')
+                            if cmd_reply.cmd_id != cmd.id or not cmd_reply.ok:
+                                batch_denied = True
+                                line_results.append(f"error: {cmd_reply.error or 'command_failed'}")
+                                continue
+                            if cmd_reply.new_target is not None or (kind == "open_app" and req.mode == "drive"):
+                                if not valid_handoff(cmd_reply, kind, req.mode, state["target"], state["frame_epoch"], blocked_apps):
+                                    await ws_send_msg(Error(**envelope(), code="command_failed", message="Cambio de ventana no válido."))
+                                    stop_event.set()
+                                    return
+                                state["target"] = cmd_reply.new_target
+                                batch_denied = True  # Remaining actions were planned for the previous window.
+                                line_results.append(f"active window: {state['target'].app}; plan again")
+                            if cmd_reply.frame_epoch is not None and cmd_reply.frame_epoch > state['frame_epoch']:
+                                state['frame_epoch'] = cmd_reply.frame_epoch
+                            if req.mode == 'dry-run':
+                                state['simulated'] += 1
+                            else:
+                                state['executed'] += 1
+                            line_results.append(f'{verdict.line} (ok)')
+                        finally:
+                            state['awaiting_cmd'] = None
+                            cmd_processed.set()
 
                     tool_payload = {'results': line_results}
                     if ev.call_id:
