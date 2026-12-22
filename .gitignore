@@ -11,3 +11,4 @@ node_modules/
 target/
 apps/windows/dist/
 apps/windows/storybook-static/
+storybook.lock
