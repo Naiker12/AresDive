@@ -4,9 +4,24 @@ from aresdive_brain.agent import (
     PAUSED_STATUS_LABEL,
     RESUME_NOTE,
     StreamingActionScanner,
+    estimated_image_tokens,
+    is_pure_non_visual,
     is_resume_command,
+    turn_wants_screenshot,
 )
 from aresdive_brain.budget import BASE_TURNS, HARD_CAP_TURNS, next_turn_limit, should_extend_turns
+
+
+def test_screenshot_policy():
+    assert is_pure_non_visual("hola")
+    assert is_pure_non_visual("qué hora es")
+    assert not is_pure_non_visual("mira qué hay en pantalla")
+    assert not is_pure_non_visual("hola, resume esta imagen")
+    assert not turn_wants_screenshot("hola")
+    assert turn_wants_screenshot("hola", forced=True)
+    assert turn_wants_screenshot("haz clic en aceptar")
+    assert estimated_image_tokens(280, 280) == 100
+    assert estimated_image_tokens(0, 100) == 0
 
 
 def test_streaming_action_scanner_emits_each_object_incrementally():

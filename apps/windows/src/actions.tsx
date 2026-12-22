@@ -6,6 +6,7 @@ import { Pin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ConfirmRequest } from "../../../packages/protocol/message";
 import { stepDescription, type TaskStep } from "./task-steps";
+import { useTypewriter } from "./features/command-bar/useTypewriter";
 import "./actions.css";
 
 export type ProviderHealthState = "connected" | "untested" | "slow" | "down" | "unconfigured" | "local";
@@ -130,6 +131,8 @@ export function Actions() {
     return () => window.clearTimeout(autoClose.current);
   }, [snapshot, pinned, hovered]);
 
+  const rawNotice = snapshot?.notice || "";
+  const typedNotice = useTypewriter(rawNotice);
   if (!snapshot) return null;
   const s = snapshot;
   const token = s.confirmation?.id;
@@ -199,7 +202,7 @@ export function Actions() {
       </header>
       <div className="actions-body">
         <p role="status">
-          {s.notice || "Habla para iniciar una tarea."}
+          {typedNotice || "Habla para iniciar una tarea."}
           {s.busy && s.elapsedMs > 0 ? ` · ${(s.elapsedMs / 1000).toFixed(1)} s` : ""}
         </p>
         {s.transcript && (

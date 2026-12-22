@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Callable
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
+from .agent import turn_wants_screenshot
 from .auth import accept_authenticated, token_valid
-from .budget import BudgetExceeded, TaskBudget, daily_tokens
+from .budget import BASE_TURNS, BudgetExceeded, TaskBudget, daily_tokens, next_turn_limit, should_extend_turns
 from .frame_ring import ChangeGate, FrameRing, ScreenFrame
 from .grammar import InvalidCommand, LineParser
 from .live import (
@@ -769,12 +770,17 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     current_epoch = task.frame_epoch
     current_screenshot = task.screenshot
     history: list[dict] = []
+    progress_notes: list[str] = []
     consecutive_failures = 0
-    max_turns = 30 if task.mode in {'background', 'drive', 'actuar', 'live'} else 1
-    for _turn in range(max_turns):
+    active_mode = task.mode in {'background', 'drive', 'actuar', 'live'}
+    turn_limit = BASE_TURNS if active_mode else 1
+    turn = 0
+    while turn < turn_limit:
+        turn += 1
         reobserved = False
         transferred = False
-        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot, history=history)
+        shot_for_turn = current_screenshot if (turn > 1 or turn_wants_screenshot(task.text)) else None
+        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
                   if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
         async for chunk in cancellable_stream(ws, stream):
             if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
@@ -868,6 +874,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     transferred = True
                 consecutive_failures = 0
                 history.append({'action': action.line, 'ok': True})
+                progress_notes.append(action.line)
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
                 if task.mode == 'dry-run':
                     simulated_count += 1
@@ -926,6 +933,8 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
         parser.finish()
         if not reobserved:
             break
+        if active_mode and should_extend_turns(turn, turn_limit, progress_notes, consecutive_failures):
+            turn_limit = next_turn_limit(turn_limit)
     await error(ws, 'incomplete_task', 'Provider finished without a done command.',
                 outcome=TaskOutcome(task=task_id, verdict='incomplete',
                                     executed=executed_count, simulated=simulated_count,

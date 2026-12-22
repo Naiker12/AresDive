@@ -589,3 +589,38 @@ pub(crate) fn align_notice(app: &tauri::AppHandle) {
         if n.is_visible().unwrap_or(false) { let _ = dock::position_auxiliary(app, &n); }
     }
 }
+
+/// Geometry helper inspired by Benson's `WithTemporaryDodgeAsync`:
+/// returns true when a click point lands inside the floating bar bounds plus `pad` pixels.
+pub(crate) fn point_hits_bar(
+    px: i32,
+    py: i32,
+    bar_x: i32,
+    bar_y: i32,
+    bar_w: i32,
+    bar_h: i32,
+    pad: i32,
+) -> bool {
+    if bar_w <= 0 || bar_h <= 0 {
+        return false;
+    }
+    let p = pad.max(0);
+    px >= bar_x.saturating_sub(p)
+        && px <= bar_x.saturating_add(bar_w).saturating_add(p)
+        && py >= bar_y.saturating_sub(p)
+        && py <= bar_y.saturating_add(bar_h).saturating_add(p)
+}
+
+#[cfg(test)]
+mod dodge_tests {
+    use super::point_hits_bar;
+
+    #[test]
+    fn bar_dodge_respects_padding_bounds() {
+        assert!(point_hits_bar(120, 50, 100, 40, 300, 44, 36));
+        assert!(point_hits_bar(64, 40, 100, 40, 300, 44, 36));
+        assert!(!point_hits_bar(63, 40, 100, 40, 300, 44, 36));
+        assert!(!point_hits_bar(120, 121, 100, 40, 300, 44, 36));
+        assert!(!point_hits_bar(100, 40, 100, 40, 0, 44, 36));
+    }
+}
