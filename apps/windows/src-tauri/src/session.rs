@@ -151,6 +151,7 @@ pub(crate) fn start_task(
     real_mode: Option<bool>,
     drive_mode: Option<bool>,
     live_consent: Option<bool>,
+    live_voice: Option<bool>,
 ) -> Result<(), String> {
     if text.trim().is_empty() || text.chars().count() > 4096 {
         return Err("Escribe una tarea de hasta 4096 caracteres.".into());
@@ -176,7 +177,14 @@ pub(crate) fn start_task(
     let (endpoint, token) = app
         .state::<brain_ipc::BrainProcess>()
         .endpoint_and_token(path)?;
-    let provider_config = providers::configuration_with_fallback(&app, &profile)?;
+    let mut provider_config = if live {
+        providers::configuration(&profile)?
+    } else {
+        providers::configuration_with_fallback(&app, &profile)?
+    };
+    if live {
+        provider_config["live_voice"] = json!(live_voice.unwrap_or(false));
+    }
     let provider_name = profile.provider.clone();
     let provider_is_local = privacy::is_local_provider(&profile.provider, &profile.endpoint);
     let pointer_speed = profile.pointer_speed;
@@ -464,8 +472,15 @@ pub(crate) fn run_session<R: Runtime>(
 ) -> Result<(), String> {
     let mut observation = observation;
     let mut task_auto_approve = false;
-    let mut socket = brain_ipc::connect_and_auth(endpoint, token, Duration::from_millis(200))?;
+    let mut note: Option<std::path::PathBuf> = None;
     let live = endpoint.ends_with("/live");
+    let voice = live && provider_config["live_voice"] == true;
+    let mut microphone: Option<live_client::Microphone> = None;
+    let mut socket = brain_ipc::connect_and_auth(
+        endpoint,
+        token,
+        Duration::from_millis(if voice { 40 } else { 200 }),
+    )?;
     let mut started = false;
     let mut pending: Option<String> = None;
     let mut pending_details: Option<Value> = None;
@@ -473,7 +488,7 @@ pub(crate) fn run_session<R: Runtime>(
     let mut approval_deadline: Option<Instant> = None;
     let mut snapshot: Option<binding::Snapshot> = None;
     let mut last_frame_sig: Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]> = None;
-    let expected_target = if real_mode {
+    let mut expected_target = if real_mode {
         let (_, _, _, _, application, window, _) =
             observation.as_ref().ok_or("Falta observación.")?;
         json!({"device":"local-win", "app":application, "window":window})
@@ -521,6 +536,9 @@ pub(crate) fn run_session<R: Runtime>(
             return Ok(());
         }
         if PAUSED.load(Ordering::SeqCst) {
+            if let Some(mic) = &microphone {
+                mic.drain(&mut socket, false)?;
+            }
             while let Ok(control) = rx.try_recv() {
                 if matches!(control, Control::Stop) {
                     PAUSED.store(false, Ordering::SeqCst);
@@ -607,6 +625,15 @@ pub(crate) fn run_session<R: Runtime>(
                 if first_frame {
                     send(&mut socket, &json!({"type":"intent","text":text}))?;
                     first_frame = false;
+                    if voice {
+                        let task = &snapshot.as_ref().ok_or("No hay sesión activa.")?.task;
+                        microphone = Some(live_client::Microphone::begin(task)?);
+                        app.emit_to("command-bar", "live:ready", task)
+                            .map_err(|_| "No se pudo iniciar el micrófono.")?;
+                        if let Some(egress) = app.try_state::<privacy::SessionEgress>() {
+                            egress.record_audio(&prefs.provider, false);
+                        }
+                    }
                 }
             } else if first_frame {
                 return Err(
@@ -614,6 +641,15 @@ pub(crate) fn run_session<R: Runtime>(
                 );
             }
             next_frame = Instant::now() + Duration::from_secs(1);
+        }
+        if let Some(mic) = &microphone {
+            let visible = app
+                .get_webview_window("command-bar")
+                .is_some_and(|w| w.is_visible().unwrap_or(false));
+            if !visible {
+                return Err("La barra se cerró. Audio detenido.".into());
+            }
+            mic.drain(&mut socket, pending.is_none() && approval.is_none())?;
         }
         let message = match socket.read() {
             Ok(m) => m,
@@ -650,7 +686,22 @@ pub(crate) fn run_session<R: Runtime>(
                     notify(app, json!({"type":"stopped"}));
                     return Ok(());
                 }
-                Some("live_interrupted") => continue,
+                Some("live_audio") if voice => {
+                    if let Some(snap) = &snapshot {
+                        if pending.is_none() && value["sample_rate"] == 24000 {
+                            let _ = app.emit_to(
+                                "command-bar",
+                                "live:play",
+                                json!({"task":snap.task,"pcm":value["pcm_b64"]}),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                Some("live_interrupted") => {
+                    let _ = app.emit_to("command-bar", "live:interrupt", ());
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -753,12 +804,38 @@ pub(crate) fn run_session<R: Runtime>(
                         } else {
                             None
                         };
+                    if open::is_launch(line) {
+                        note = None;
+                        if open::is_notepad(line)
+                            && matches!(
+                                dictate::match_local_command(text),
+                                Some(dictate::LocalCommand::SaveNotepad(_))
+                            )
+                        {
+                            let dir = app
+                                .path()
+                                .document_dir()
+                                .map_err(|_| "Documentos no disponible.")?
+                                .join("AresDive");
+                            note = Some(dictate::reserve_note(&dir)?);
+                        }
+                    } else if let Some(path) = &note {
+                        let hwnd = windows::Win32::Foundation::HWND(binding.target.hwnd as *mut _);
+                        let id = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .ok_or("Nota inválida.")?;
+                        if !dictate::title(hwnd).contains(id) {
+                            return Err("Cambió el documento de destino.".into());
+                        }
+                    }
                     binding::execute_approved(
                         binding,
                         &value,
                         &mut approval,
                         drive_mode,
                         pointer_speed,
+                        note.as_deref(),
                         || {
                             CANCELLED.load(Ordering::SeqCst)
                                 || stop_hook::is_stopped()
@@ -767,8 +844,39 @@ pub(crate) fn run_session<R: Runtime>(
                     )
                 } else {
                     approval.take();
-                    Ok(())
+                    Ok(None)
                 };
+                if execution.is_ok() && line.eq_ignore_ascii_case("press CTRL+S") {
+                    if let (Some(path), Some(dictate::LocalCommand::SaveNotepad(content))) =
+                        (&note, dictate::match_local_command(text))
+                    {
+                        let until = Instant::now() + Duration::from_secs(3);
+                        while !std::fs::read_to_string(path)
+                            .is_ok_and(|s| s.trim_start_matches('\u{feff}') == content)
+                        {
+                            if Instant::now() >= until
+                                || CANCELLED.load(Ordering::SeqCst)
+                                || stop_hook::is_stopped()
+                            {
+                                return Err("No se pudo verificar la nota guardada.".into());
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                }
+                if line.starts_with("open_app ") && execution.is_err() {
+                    return Err("No se pudo vincular la aplicación solicitada. No se enviarán acciones a la ventana anterior.".into());
+                }
+                let transfer = execution.as_ref().ok().copied().flatten();
+                if let Some(next) = transfer {
+                    next.verify().map_err(str::to_string)?;
+                    let hwnd = windows::Win32::Foundation::HWND(next.hwnd as *mut _);
+                    settings::verify_excluded(app, hwnd)?;
+                    stop_hook::watch_process(next.process_id);
+                    task_auto_approve = false;
+                    next_frame = Instant::now();
+                    last_frame_sig = None;
+                }
                 if let Some(event) = &mut visual {
                     event["phase"] = json!(if execution.is_ok() {
                         "done"
@@ -784,11 +892,31 @@ pub(crate) fn run_session<R: Runtime>(
                 // Re-observe target window after a real action succeeds so the brain can
                 // run a true multi-step observe -> think -> act -> re-observe loop.
                 if execution.is_ok() && real_mode && !is_informational(line) {
-                    if let Some(hwnd_val) = target_hwnd {
-                        if let Ok(Some(data)) = executor::run_worker(
-                            executor::WorkerRequest::Observe { hwnd: hwnd_val },
-                            || CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped(),
-                        ) {
+                    if let Some(hwnd_val) = transfer.map(|t| t.hwnd).or(target_hwnd) {
+                        let request = executor::WorkerRequest::Observe { hwnd: hwnd_val };
+                        #[cfg(test)]
+                        let refreshed = executor::handle_worker_request(request);
+                        #[cfg(not(test))]
+                        let refreshed = executor::run_worker(request, || {
+                            CANCELLED.load(Ordering::SeqCst) || stop_hook::is_stopped()
+                        });
+                        let refreshed = match (refreshed, transfer) {
+                            (Err(reason), Some(next))
+                                if drive_mode
+                                    && reason.contains("observación está incompleta")
+                                    && !CANCELLED.load(Ordering::SeqCst)
+                                    && !stop_hook::is_stopped() =>
+                            {
+                                // Complex XAML trees can exceed UIA limits. Never reuse the old tree.
+                                next.verify().map_err(str::to_string)?;
+                                Ok(Some(
+                                    json!({"target":next,"application":next.executable().map_err(str::to_string)?,
+                                    "observation":{"process_id":next.process_id,"truncated":true,"elements":[]},"mapping":{}}),
+                                ))
+                            }
+                            (other, _) => other,
+                        };
+                        if let Ok(Some(data)) = refreshed {
                             if let (Ok(new_target), Ok(new_obs), Ok(new_map)) = (
                                 serde_json::from_value::<executor::Target>(data["target"].clone()),
                                 serde_json::from_value::<observe::Observation>(
@@ -798,6 +926,22 @@ pub(crate) fn run_session<R: Runtime>(
                                     data["mapping"].clone(),
                                 ),
                             ) {
+                                if let Some(next) = transfer {
+                                    next.verify().map_err(str::to_string)?;
+                                    if next.hwnd!=new_target.hwnd || next.process_id!=new_target.process_id
+                                        || unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize != next.hwnd {
+                                        return Err("La ventana recién abierta cambió. Tarea detenida.".into());
+                                    }
+                                    let app_name = next.executable().map_err(str::to_string)?;
+                                    let window = format!("{}:{}", next.process_id, next.hwnd);
+                                    expected_target = json!({"device":"local-win","app":app_name,"window":window});
+                                    result["new_target"] = expected_target.clone();
+                                    let snap =
+                                        snapshot.as_mut().ok_or("Falta contexto de tarea.")?;
+                                    snap.target = next;
+                                    snap.app = app_name;
+                                    snap.window = window;
+                                }
                                 let new_elements: Vec<Value> = new_obs
                                     .elements
                                     .iter()
@@ -834,7 +978,7 @@ pub(crate) fn run_session<R: Runtime>(
                                         Some((e.id, (r, label)))
                                     })
                                     .collect();
-                                let new_epoch = IDS.fetch_add(1, Ordering::Relaxed);
+                                let new_epoch = IDS.fetch_add(1, Ordering::Relaxed).max(epoch + 1);
                                 result["frame_epoch"] = json!(new_epoch);
                                 result["observation"] = json!(new_elements);
                                 if !live {
@@ -866,6 +1010,9 @@ pub(crate) fn run_session<R: Runtime>(
                             }
                         }
                     }
+                }
+                if transfer.is_some() && result["new_target"].is_null() {
+                    return Err("No pude observar la nueva ventana. La tarea se detuvo.".into());
                 }
                 if let Err(reason) = execution {
                     result["error"] = json!(reason);

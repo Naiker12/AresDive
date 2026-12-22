@@ -70,6 +70,7 @@ class CommandResult(Base):
     type: Literal["command_result"] = "command_result"
     cmd_id: str
     ok: bool
+    new_target: Target | None = None
     error: str | None = None
     app_response_ms: float | None = None
     frame_epoch: int | None = Field(default=None, ge=0)

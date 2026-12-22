@@ -337,6 +337,7 @@ pub(super) fn run() {
         .invoke_handler(tauri::generate_handler![
             gestures::gesture_window,
             gestures::gesture_frame,
+            live_client::live_pcm,
             whisper::install_whisper,
             whisper::whisper_status,
             whisper::delete_whisper_model,

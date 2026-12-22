@@ -18,6 +18,7 @@ export interface CommandResult {
   "type"?: "command_result";
   "cmd_id": string;
   "ok": boolean;
+  "new_target"?: Target | null;
   "error"?: string | null;
   "app_response_ms"?: number | null;
   "frame_epoch"?: number | null;

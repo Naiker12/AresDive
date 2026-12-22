@@ -27,8 +27,9 @@ pub(crate) fn execute_approved(
     approval: &mut Option<Value>,
     drive_mode: bool,
     pointer_speed: u16,
+    document: Option<&std::path::Path>,
     cancelled: impl Fn() -> bool,
-) -> Result<(), &'static str> {
+) -> Result<Option<Target>, &'static str> {
     if cancelled() {
         return Err("Tarea detenida.");
     }
@@ -53,7 +54,7 @@ pub(crate) fn execute_approved(
     if drive_mode {
         if crate::open::is_launch(line) {
             snapshot.target.verify()?;
-            return crate::open::launch(line);
+            return crate::open::launch(line, document, cancelled);
         }
         crate::input::validate_command(line).map_err(|_| "Acción no admitida en Drive.")?;
         // Never kill a child while it holds the mouse button. Run the bounded drag here.
@@ -65,6 +66,7 @@ pub(crate) fn execute_approved(
                 pointer_speed,
                 cancelled,
             )
+            .map(|_| None)
             .map_err(|_| "Arrastre interrumpido.");
         }
         #[cfg(test)]
@@ -73,7 +75,7 @@ pub(crate) fn execute_approved(
             command: line.to_string(),
             pointer_speed,
         })
-        .map(|_| ())
+        .map(|_| None)
         .map_err(|_| {
             "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada."
         });
@@ -86,7 +88,7 @@ pub(crate) fn execute_approved(
             },
             cancelled,
         )
-        .map(|_| ())
+        .map(|_| None)
         .map_err(|_| {
             "Drive falló, se detuvo o agotó 15 segundos; revisa la ventana seleccionada."
         });
@@ -129,7 +131,7 @@ pub(crate) fn execute_approved(
             expected_id: id.clone(),
             action,
         })
-        .map(|_| ())
+        .map(|_| None)
         .map_err(|_| "Falló la operación UIA.")
     }
     #[cfg(not(test))]
@@ -143,7 +145,7 @@ pub(crate) fn execute_approved(
             },
             cancelled,
         )
-        .map(|_| ())
+        .map(|_| None)
         .map_err(|_| "UIA falló, se detuvo o agotó 15 segundos; revisa el estado de la ventana.")
     }
 }

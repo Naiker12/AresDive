@@ -56,9 +56,11 @@ stateDiagram-v2
 
 - **Dictar** transcribe y escribe donde estaba el cursor o ejecuta órdenes locales rápidas sin IA ni coste.
 - **Actuar** (modo por defecto) prueba primero UI Automation y, si hace falta, usa teclado y ratón. Las acciones de lectura y reversibles se ejecutan automáticamente; las que modifican contenido o son sensibles (enviar, borrar, pagar) piden confirmación.
-- **En vivo** usa /live con el modelo de Gemini Live u OpenAI Realtime que elijas en Modelos. Activa el envío de capturas en Privacidad y acepta compartir la ventana al comenzar la sesión. Se envía la petición escrita o transcrita y hasta una captura por segundo cuando cambia la imagen. Puede aumentar el coste. Pulsa Detener o doble Esc para finalizar.
+- **En vivo** usa `/live` con Gemini Live u OpenAI Realtime. Si el modelo elegido es de texto, el cliente usa `gemini-live-1` o `gpt-realtime` respectivamente. Activa el envío de capturas en Privacidad y acepta compartir la ventana al comenzar la sesión. Se envía la petición escrita o transcrita y hasta una captura por segundo cuando cambia la imagen. El micrófono continuo y las respuestas de voz se activan con un permiso adicional para esa sesión. El uso de audio e imágenes puede aumentar el coste. Pulsa Detener o doble Esc para finalizar.
 
-En Windows, open_app admite Bloc de notas, Calculadora, Explorador de archivos y navegador. open_url abre direcciones HTTP o HTTPS sin credenciales. Abrir una aplicación no transfiere el control a su ventana. Para actuar en ella, selecciónala como destino de la siguiente tarea.
+En Windows, `open_app` admite Bloc de notas, Calculadora, Explorador de archivos y navegador. Al identificar la nueva ventana, AresDive transfiere la tarea, descarta las acciones pendientes del destino anterior y vuelve a observar la interfaz. Si no puede identificar el destino con seguridad, detiene la transferencia. Este mecanismo es común a los proveedores de texto. `open_url` abre direcciones HTTP o HTTPS sin credenciales.
+
+«Abre el Bloc de notas, escribe hola y guárdalo» también funciona localmente. Se crea un archivo nuevo en `Documentos\AresDive\Nota-<id>.txt` y se comprueba su contenido después de guardar.
 
 ### Gestos opcionales
 
@@ -170,6 +172,8 @@ $env:ARES_FIXTURE_POWERSHELL = (Get-Command pwsh.exe).Source
 $env:ARES_FIXTURE_SCRIPT = (Resolve-Path packages/fixtures/fixture_windows.ps1).Path
 $env:ARES_FIXTURE_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
 $env:ARES_FIXTURE_BRAIN = (Resolve-Path brain/tests/fixture_brain.py).Path
+# Opcional. Abre el Bloc de notas real y crea una nota con el texto «hola».
+$env:ARES_TEST_NOTEPAD = "1"
 cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml fixture -- --ignored --test-threads=1
 ~~~
 

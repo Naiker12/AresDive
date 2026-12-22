@@ -51,14 +51,10 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "abre atajos" | "abrir atajos" | "atajos" => {
             Some(LocalCommand::OpenSettings(Some("shortcuts")))
         }
-        "oculta la barra"
-        | "ocultar barra"
-        | "oculta barra"
-        | "cierra la barra"
-        | "cerrar barra"
-        | "hide bar" => Some(LocalCommand::HideBar),
-        "abre aresdive" | "abrir aresdive" | "abre el panel" | "abrir panel" | "panel principal"
-        | "mostrar panel" => Some(LocalCommand::ShowDashboard),
+        "oculta la barra" | "ocultar barra" | "oculta barra" | "cierra la barra"
+        | "cerrar barra" | "hide bar" => Some(LocalCommand::HideBar),
+        "abre aresdive" | "abrir aresdive" | "abre el panel" | "abrir panel"
+        | "panel principal" | "mostrar panel" => Some(LocalCommand::ShowDashboard),
         "silencio" | "callate" | "deten la voz" | "detener voz" | "stop speaking" => {
             Some(LocalCommand::StopSpeech)
         }
@@ -68,17 +64,14 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "borra el historial" | "borrar historial" | "limpiar historial" | "clear history" => {
             Some(LocalCommand::ClearHistory)
         }
-        "muestra el puntero" | "muestra el mouse" | "muestra el raton"
-        | "muestrame el puntero" | "senala el centro de la pantalla"
+        "muestra el puntero"
+        | "muestra el mouse"
+        | "muestra el raton"
+        | "muestrame el puntero"
+        | "senala el centro de la pantalla"
         | "marca el centro de la pantalla" => Some(LocalCommand::ShowPointer),
-        "borra los dibujos"
-        | "borrar dibujos"
-        | "limpia la pantalla"
-        | "limpiar pantalla"
-        | "quitar dibujos"
-        | "quita los dibujos"
-        | "clear drawings"
-        | "clear screen"
+        "borra los dibujos" | "borrar dibujos" | "limpia la pantalla" | "limpiar pantalla"
+        | "quitar dibujos" | "quita los dibujos" | "clear drawings" | "clear screen"
         | "clear annotations" => Some(LocalCommand::ClearAnnotations),
         "abre el bloc de notas"
         | "abrir el bloc de notas"
@@ -100,10 +93,7 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         | "abrir explorador"
         | "explorador de archivos"
         | "open explorer" => Some(LocalCommand::OpenApp(SafeApp::Explorer)),
-        "abre el navegador"
-        | "abrir el navegador"
-        | "abre navegador"
-        | "abrir navegador"
+        "abre el navegador" | "abrir el navegador" | "abre navegador" | "abrir navegador"
         | "open browser" => Some(LocalCommand::OpenApp(SafeApp::Browser)),
         "abre el navegador en incognito"
         | "abrir el navegador en incognito"
@@ -116,12 +106,18 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         | "open incognito"
         | "open incognito browser"
         | "open browser in incognito" => Some(LocalCommand::OpenIncognitoBrowser(None)),
-        "abre youtube" | "abrir youtube" | "open youtube" => Some(LocalCommand::OpenSite(SafeSite::YouTube)),
+        "abre youtube" | "abrir youtube" | "open youtube" => {
+            Some(LocalCommand::OpenSite(SafeSite::YouTube))
+        }
         "abre gmail" | "abrir gmail" | "abre el correo" | "abrir el correo" | "open gmail" => {
             Some(LocalCommand::OpenSite(SafeSite::Gmail))
         }
-        "abre github" | "abrir github" | "open github" => Some(LocalCommand::OpenSite(SafeSite::GitHub)),
-        "abre whatsapp" | "abrir whatsapp" | "open whatsapp" => Some(LocalCommand::OpenSite(SafeSite::WhatsApp)),
+        "abre github" | "abrir github" | "open github" => {
+            Some(LocalCommand::OpenSite(SafeSite::GitHub))
+        }
+        "abre whatsapp" | "abrir whatsapp" | "open whatsapp" => {
+            Some(LocalCommand::OpenSite(SafeSite::WhatsApp))
+        }
         "sube el volumen" | "subir volumen" | "sube volumen" | "volume up" => {
             Some(LocalCommand::PressSafeKey(SafeKey::VolumeUp))
         }
@@ -143,12 +139,9 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
         "siguiente pestana" | "proxima pestana" | "next tab" => {
             Some(LocalCommand::PressSafeKey(SafeKey::NextTab))
         }
-        "pestana anterior" | "previous tab" => {
-            Some(LocalCommand::PressSafeKey(SafeKey::PrevTab))
-        }
-        "recarga la pagina" | "recargar pagina" | "recarga" | "recargar" | "reload page" | "refresh" => {
-            Some(LocalCommand::PressSafeKey(SafeKey::ReloadPage))
-        }
+        "pestana anterior" | "previous tab" => Some(LocalCommand::PressSafeKey(SafeKey::PrevTab)),
+        "recarga la pagina" | "recargar pagina" | "recarga" | "recargar" | "reload page"
+        | "refresh" => Some(LocalCommand::PressSafeKey(SafeKey::ReloadPage)),
         "cierra la pestana" | "cerrar pestana" | "cierra pestana" | "close tab" => {
             Some(LocalCommand::PressSafeKey(SafeKey::CloseTab))
         }
@@ -182,6 +175,8 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
                 .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ','))
                 .trim();
             for prefix in [
+                "abre el bloc de notas escribe ",
+                "abre bloc de notas escribe ",
                 "abre el bloc de notas y escribe ",
                 "abre el bloc de notas y di ",
                 "abrir el bloc de notas y escribe ",
@@ -194,12 +189,33 @@ pub fn match_local_command(raw: &str) -> Option<LocalCommand> {
                 "open notepad and say ",
             ] {
                 if normalized.starts_with(prefix) && raw_clean.len() > prefix.len() {
-                    let message = raw_clean
-                        .char_indices()
-                        .skip(prefix.chars().count())
-                        .next()
-                        .map(|(idx, _)| raw_clean[idx..].trim())
-                        .unwrap_or("");
+                    let mut message = raw_clean;
+                    for _ in prefix.split_whitespace() {
+                        message = message.split_once(char::is_whitespace)?.1.trim_start();
+                    }
+                    for suffix in [
+                        " y guárdalo",
+                        " y guardalo",
+                        " y guárdala",
+                        " y guardala",
+                        " and save it",
+                    ] {
+                        if message.to_lowercase().ends_with(suffix) {
+                            let cutoff = message
+                                .char_indices()
+                                .rev()
+                                .nth(suffix.chars().count() - 1)?
+                                .0;
+                            let content = message[..cutoff].trim_end_matches([',', ' ']);
+                            if !content.is_empty()
+                                && content.chars().count() <= 512
+                                && !content.contains(['\r', '\n'])
+                            {
+                                return Some(LocalCommand::SaveNotepad(content.into()));
+                            }
+                            return None;
+                        }
+                    }
                     if !message.is_empty() && message.chars().count() <= 512 {
                         return Some(LocalCommand::OpenNotepadAndType(message.to_string()));
                     }
@@ -280,4 +296,3 @@ pub fn clean_dictation(raw: &str, auto_punctuate: bool) -> String {
     }
     out
 }
-

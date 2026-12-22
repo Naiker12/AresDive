@@ -17,6 +17,7 @@
     "allow-handle-dictation",
     "allow-hide-command-bar",
     "allow-load-preferences",
+    "allow-live-pcm",
     "allow-quit-app",
     "allow-report-phase",
     "allow-resize-command-bar",

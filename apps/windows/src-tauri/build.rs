@@ -4,6 +4,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "gesture_window",
                 "gesture_frame",
+                "live_pcm",
                 "accelerator_sample",
                 "active_app_context",
                 "actions_update",

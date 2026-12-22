@@ -712,6 +712,7 @@ mod tests {
         use tauri::Manager;
         let app = tauri::test::mock_app();
         app.manage(crate::confirmation::ConfirmationAnchor::default());
+        app.manage(crate::settings::AppearanceState::default());
         let handle = app.handle().clone();
         let (confirmation_tx, confirmation_rx) = std::sync::mpsc::channel();
         let observed_confirmations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -781,6 +782,57 @@ mod tests {
             &format!("ws://127.0.0.1:{port}/ws"),
         ).expect("Tauri task cycle should finish through the fixture brain");
         handle.unlisten(listener);
+        if std::env::var_os("ARES_TEST_NOTEPAD").is_some() {
+            use serde_json::json;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let captured = seen.clone();
+            let monitor = handle.listen("brain-event", move |event| {
+                let v: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+                if v["type"] == "confirm_request" {
+                    let valid = v["target"]["app"] == "notepad.exe"
+                        && matches!(v["action"].as_str(), Some("type \"hola\"" | "press CTRL+S"));
+                    let _ = tx.send(crate::Control::Confirm(
+                        v["id"].as_str().unwrap().into(),
+                        valid,
+                        false,
+                    ));
+                }
+                if v["type"] == "command" {
+                    captured.lock().unwrap().push(v);
+                }
+            });
+            let app_name = target.executable().unwrap();
+            let window = format!("{}:{}", target.process_id, target.hwnd);
+            crate::run_session(&handle,&fixture_token,"Abre el Bloc de notas, escribe hola y guárdalo",rx,
+                Some((target,vec![],1,Default::default(),app_name,window,Default::default())),true,true,0,
+                json!({"type":"provider_config","provider":"Ollama","model":"fixture","endpoint":"http://127.0.0.1:11434","key":"","region":"","project":"","api_version":""}),
+                &format!("ws://127.0.0.1:{port}/ws")).unwrap();
+            handle.unlisten(monitor);
+            let commands = seen.lock().unwrap();
+            assert_eq!(commands.len(), 4, "{commands:?}");
+            assert_eq!(commands[0]["target"]["app"], "pwsh.exe");
+            assert!(commands[1..]
+                .iter()
+                .all(|v| v["target"]["app"] == "notepad.exe"));
+            let title = crate::dictate::title(unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+            });
+            let path = handle.path().document_dir().unwrap().join("AresDive");
+            let note = std::fs::read_dir(path)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    p.file_stem().is_some_and(|s| {
+                        s.to_string_lossy().starts_with("Nota-")
+                            && title.contains(s.to_string_lossy().as_ref())
+                    })
+                })
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), "hola");
+            println!("Transferencia y archivo verificados: {}", note.display());
+        }
         // Exercise the real authenticated /live endpoint with an in-memory image.
         // The fixture contains a password control, so never capture that window.
         use base64::Engine;
@@ -793,7 +845,7 @@ mod tests {
         let live_target = serde_json::json!({"device":"local-win","app":target.executable().unwrap(),
             "window":format!("{}:{}", target.process_id,target.hwnd)});
         let config =
-            serde_json::json!({"provider":"OpenAI","model":"fixture","key":"","endpoint":""});
+            serde_json::json!({"provider":"OpenAI","model":"fixture","key":"","endpoint":"","live_voice":true});
         let intent = "Describe la prueba";
         let request = crate::live_client::start(&config, intent, &live_target, 1).unwrap();
         crate::send(&mut live, &request).unwrap();
@@ -801,6 +853,12 @@ mod tests {
             serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap()
         };
         assert_eq!(receive(&mut live)["type"], "live_ready");
+        let mic = crate::live_client::Microphone::begin("fixture").unwrap();
+        for _ in 0..5 {
+            crate::live_client::live_pcm("fixture".into(), vec![0; 3200]).unwrap();
+            mic.drain(&mut live, true).unwrap();
+        }
+        drop(mic);
         let data =
             base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/32x32.png"));
         crate::send(
@@ -816,6 +874,9 @@ mod tests {
         let reply = receive(&mut live);
         assert_eq!(reply["type"], "live_transcript");
         assert_eq!(reply["text"], "Cuadro recibido");
+        let audio = receive(&mut live);
+        assert_eq!(audio["type"], "live_audio");
+        assert_eq!(audio["sample_rate"], 24_000);
         crate::send(&mut live, &crate::envelope("stop")).unwrap();
         assert_eq!(receive(&mut live)["state"], "idle");
         let name_index = approved_elements

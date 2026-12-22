@@ -404,7 +404,7 @@ responde directamente usando say "..." y termina inmediatamente con done "...".
 Ejemplo:
 say "Hola, estoy listo para ayudarte."
 done "Saludo enviado."
-Puedes abrir apps del menú Inicio con open_app "Nombre" y enlaces http/https con open_url "https://...". Nunca ejecutes programas arbitrarios ni rutas libres ni inventes ids.
+Puedes abrir Bloc de notas, Calculadora, Explorador o navegador con open_app "Nombre". Después de open_app espera la nueva observación y continúa en active_app sin volver a abrirla. Puedes abrir enlaces http/https con open_url "https://...". Nunca ejecutes programas arbitrarios ni rutas libres ni inventes ids.
 Si se adjunta una captura de la ventana objetivo, úsala junto con los elementos UI Automation
 para leer el contenido visible (por ejemplo resultados web) y decidir qué decir o dónde actuar.
 Si un elemento incluye "rect": {"x","y","w","h"}, esas son sus coordenadas de pantalla:

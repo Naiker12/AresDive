@@ -86,6 +86,17 @@
           "title": "Ok",
           "type": "boolean"
         },
+        "new_target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "error": {
           "anyOf": [
             {

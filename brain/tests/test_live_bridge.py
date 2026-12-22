@@ -78,10 +78,10 @@ def test_live_gate_bridge_and_tool_calls_enforce_policy():
         kind="tool_call",
         call_id="c1",
         name="draw",
-        args={"lines": ["arrow 10 10 100 100", "click 50 50"]},
+        args={"lines": ["arrow 10 10 100 100", "click 50 50", 'open_app "notepad"', "move 2 3"]},
     )
     verdicts = gate_tool_call(smuggled, "muestra dónde", target)
-    assert [v.decision for v in verdicts] == ["allow", "deny"]
+    assert [v.decision for v in verdicts] == ["allow", "deny", "deny", "deny"]
 
     unknown = LiveEvent(kind="tool_call", call_id="c2", name="shell_exec", args={"cmd": "dir"})
     assert gate_tool_call(unknown, "haz algo", target)[0].decision == "deny"
@@ -134,6 +134,8 @@ def test_openai_realtime_adapter_evicts_old_images():
     async def scenario():
         fake_ws = FakeWS(
             [
+                {"type": "session.created"},
+                {"type": "session.updated"},
                 {
                     "type": "response.output_item.done",
                     "item": {

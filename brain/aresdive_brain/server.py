@@ -165,6 +165,32 @@ async def provider_test(ws: WebSocket):
             pass
 
 
+def live_connection_error(exc: Exception) -> str:
+    if isinstance(exc, ProviderError):
+        return str(exc)
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    reason = getattr(getattr(exc, "rcvd", None), "reason", "").lower()
+    if status in (401, 403) or "api key" in reason or "permission" in reason:
+        return "El proveedor rechazó la clave o su permiso para En vivo. Revisa Modelos."
+    if status == 429 or "quota" in reason or "billing" in reason:
+        return "El proveedor rechazó la sesión por un límite de cuota o facturación."
+    if "model" in reason or "not supported" in reason:
+        return "El modelo seleccionado no está disponible para En vivo."
+    return "No se pudo conectar con el proveedor en vivo. Comprueba la red y el modelo."
+
+
+def valid_handoff(reply: CommandResult, kind: str, mode: str, target: Target,
+                  epoch: int, blocked: frozenset[str]) -> bool:
+    new = reply.new_target
+    return bool(
+        new and reply.ok and kind == "open_app" and mode == "drive"
+        and new.device == target.device and new.app and new.app.strip()
+        and new.app.casefold() not in blocked and new.window and new.window.strip()
+        and new.window != target.window and reply.frame_epoch is not None
+        and reply.frame_epoch > epoch and reply.observation is not None
+    )
+
+
 @app.websocket('/live')
 async def live_socket(ws: WebSocket):
     """Authenticated opt-in Live/Realtime voice + differential frame session.
@@ -220,8 +246,9 @@ async def live_socket(ws: WebSocket):
         try:
             live_adapter = live_adapter_factory(req)
             await live_adapter.connect(system_instruction=LIVE_SYSTEM_PROMPT, tools=LIVE_TOOLS)
-        except (ProviderError, ValidationError, ValueError) as exc:
-            msg = str(exc) if isinstance(exc, ProviderError) else 'Configuración Live no válida.'
+        except Exception as exc:
+            # Never forward WebSocket headers, raw exceptions or credential-bearing URLs.
+            msg = live_connection_error(exc)
             await ws_send_msg(
                 Error(
                     **envelope(),
@@ -424,7 +451,7 @@ async def live_socket(ws: WebSocket):
                                 'sample_rate': 24_000,
                             }
                         )
-                elif ev.kind in {'interrupted', 'tool_cancel'}:
+                elif ev.kind in {'interrupted', 'tool_cancel'} or (ev.kind == 'activity' and ev.active):
                     await ws_send_dict({'type': 'live_interrupted', 'reason': 'barge_in'})
                 elif ev.kind == 'tool_call':
                     if ev.call_id and ev.call_id in answered_calls:
@@ -538,6 +565,14 @@ async def live_socket(ws: WebSocket):
                             batch_denied = True
                             line_results.append(f"error: {cmd_reply.error or 'command_failed'}")
                             continue
+                        if cmd_reply.new_target is not None or (kind == "open_app" and req.mode == "drive"):
+                            if not valid_handoff(cmd_reply, kind, req.mode, state["target"], state["frame_epoch"], blocked_apps):
+                                await ws_send_msg(Error(**envelope(), code="command_failed", message="Cambio de ventana no válido."))
+                                stop_event.set()
+                                return
+                            state["target"] = cmd_reply.new_target
+                            batch_denied = True  # Remaining actions were planned for the previous window.
+                            line_results.append(f"active window: {state['target'].app}; plan again")
                         if cmd_reply.frame_epoch is not None and cmd_reply.frame_epoch > state['frame_epoch']:
                             state['frame_epoch'] = cmd_reply.frame_epoch
                         if req.mode == 'dry-run':
@@ -729,6 +764,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     blocked_count = 0
     blocked = frozenset(a.strip().casefold() for a in os.environ.get('ARESDIVE_BLOCKED_APPS', '').split(',') if a.strip())
     selected = selected_provider or provider
+    current_target = task.target
     current_observation = tuple(task.observation)
     current_epoch = task.frame_epoch
     current_screenshot = task.screenshot
@@ -737,6 +773,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     max_turns = 30 if task.mode in {'background', 'drive', 'actuar', 'live'} else 1
     for _turn in range(max_turns):
         reobserved = False
+        transferred = False
         stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot, history=history)
                   if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
         async for chunk in cancellable_stream(ws, stream):
@@ -755,7 +792,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
             for line in parser.feed(clean_chunk):
                 budget.add_step(line)
                 try:
-                    action = normalize(line, task.target)
+                    action = normalize(line, current_target)
                 except InvalidCommand:
                     await error(ws, 'invalid_command', 'Provider produced an invalid command; discarded.')
                     continue
@@ -822,6 +859,13 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                         break
                     await error(ws, 'command_failed', 'Client rejected command or returned an unexpected result.')
                     return
+                if reply.new_target is not None or (action.kind == "open_app" and task.mode == "drive"):
+                    if not valid_handoff(reply, action.kind, task.mode, current_target, current_epoch, blocked):
+                        await error(ws, "command_failed", "Cambio de ventana no válido.")
+                        return
+                    current_target = reply.new_target
+                    current_screenshot = None
+                    transferred = True
                 consecutive_failures = 0
                 history.append({'action': action.line, 'ok': True})
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
@@ -838,6 +882,9 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                         current_screenshot = reply.screenshot
                     reobserved = True
                     await send(ws, State(**envelope(), state='working', task=task_id))
+                if transferred:
+                    history[-1]["active_app"] = current_target.app
+                    break
                 if action.kind == 'done':
                     if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
                         budget.add_usage(
@@ -869,6 +916,13 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
                                          usage=usage, outcome=outcome))
                     return
+            if transferred:
+                break
+        if transferred:
+            # Discard any buffered lines, retry offsets and stale coordinates from the old window.
+            parser = LineParser()
+            guard = StreamGuard()
+            continue
         parser.finish()
         if not reobserved:
             break

@@ -97,6 +97,7 @@ pub enum LocalCommand {
     OpenSite(SafeSite),
     PressSafeKey(SafeKey),
     OpenNotepadAndType(String),
+    SaveNotepad(String),
     OpenIncognitoBrowser(Option<String>),
     WebSearch(String),
     WhatTime,
@@ -108,7 +109,7 @@ pub enum LocalCommand {
 mod parser;
 mod local;
 pub use parser::{clean_dictation, match_local_command};
-pub(crate) use local::{launch_safe_app, open_web_url};
+pub(crate) use local::{launch_safe_app, open_web_url, reserve_note, editor_text, is_browser_exe_name, title, save_editor, is_notepad_foreground};
 use parser::normalize;
 use local::*;
 
@@ -168,6 +169,7 @@ fn preview_local(cmd: &LocalCommand) -> Option<&'static str> {
         OpenApp(_) => "Ensayo · Abriría la aplicación",
         OpenSite(_) | WebSearch(_) => "Ensayo · Abriría el navegador",
         OpenIncognitoBrowser(_) => "Ensayo · Abriría una ventana privada",
+        SaveNotepad(_) => "Ensayo · Crearía una nota nueva y verificaría su contenido",
         OpenNotepadAndType(_) => "Ensayo · Escribiría en Bloc de notas",
         PressSafeKey(SafeKey::CloseTab) => "Ensayo · Cerraría la pestaña",
         PressSafeKey(SafeKey::CloseWindow) => "Ensayo · Cerraría la ventana",
@@ -255,6 +257,11 @@ fn handle_local(app: tauri::AppHandle, text: String, execution_mode: &str) -> Re
             LocalCommand::OpenApp(safe_app) => launch_safe_app(safe_app)?.to_string(),
             LocalCommand::OpenSite(site) => open_safe_site(site)?.to_string(),
             LocalCommand::PressSafeKey(safe_key) => send_safe_key(safe_key, matches!(normalize(trimmed).as_str(), "cierra el navegador" | "cerrar navegador" | "cierra chrome" | "cerrar chrome" | "close browser"), execution_mode, &app)?.to_string(),
+            LocalCommand::SaveNotepad(text) => {
+                let dir=app.path().document_dir().map_err(|_|"No encontré Documentos.")?.join("AresDive");
+                let path=save_note(&dir,&text,|hwnd|crate::settings::verify_excluded(&app,hwnd))?;
+                format!("Guardado y verificado en {}",path.display())
+            }
             LocalCommand::OpenNotepadAndType(text) => launch_notepad_and_type(&app, text)?.to_string(),
             LocalCommand::OpenIncognitoBrowser(query) => {
                 if let Some(q) = query {

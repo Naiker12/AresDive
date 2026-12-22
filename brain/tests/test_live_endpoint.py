@@ -198,3 +198,34 @@ def test_live_endpoint_gates_tools_confirms_gui_dedups_calls_and_filters_frames(
     assert by_id["c_click"]["results"] == ["click 250 300 (ok)"]
     # `c_say` tool result was sent twice (original + cached replay), while Command ran once
     assert sum(1 for cid, _, _ in backend.tool_results if cid == "c_say") == 2
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def test_audio_stream_and_live_handoff(monkeypatch, provider):
+    monkeypatch.setenv("ARESDIVE_TOKEN", TEST_TOKEN)
+    backend = FakeLiveBackend()
+    monkeypatch.setattr(server, "live_adapter_factory", lambda req: backend)
+    with TestClient(server.app) as client, client.websocket_connect("/live") as ws:
+        handshake(ws)
+        ws.send_json(dict(type="live_start", provider=provider, model="fixture", mode="drive",
+                          target=dict(device="local-win", app="a.exe", window="1:2"), frame_epoch=1,
+                          consent_granted=True, speak=True, user_intent="abre el bloc"))
+        assert ws.receive_json()["type"] == "live_ready"
+        for i in range(5):
+            ws.send_bytes(bytes([i]) * 3200)
+        backend.emit(LiveEvent("audio_out", audio=b"\0\0" * 2400))
+        backend.emit(LiveEvent("tool_call", name="act", call_id="1", args={"lines": ['open_app "Bloc de notas"', "click 1 2"]}))
+        backend.emit(LiveEvent("tool_call", name="act", call_id="2", args={"lines": ['type "hola"']}))
+        audio = ws.receive_json()
+        assert audio["type"] == "live_audio" and audio["sample_rate"] == 24000
+        assert len(base64.b64decode(audio["pcm_b64"])) == 4800
+        cmd = ws.receive_json()
+        assert cmd["line"] == 'open_app "Bloc de notas"'
+        new = server.Target(device="local-win", app="notepad.exe", window="3:4")
+        ws.send_json(CommandResult(**envelope(), cmd_id=cmd["id"], ok=True, observation=[],
+                                   frame_epoch=2, new_target=new).model_dump())
+        card = ws.receive_json()
+        assert card["action"] == 'type "hola"' and card["target"] == new.model_dump()
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["outcome"]["verdict"] == "stopped"
+    assert backend.audio_chunks == [(bytes([i]) * 3200, 16000) for i in range(5)]

@@ -6,6 +6,7 @@ import { AnimatePresence, m } from "motion/react";
 import { Mic, Square, X, LoaderCircle, Send, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isBarSettingsClick } from "./pointer-options";
+import { useLiveAudio } from "./features/voice/live-audio";
 import { useVoice } from "./use-voice";
 import { useListenSession } from "./use-listen-session";
 import { routeSessionPhrase } from "./listen-rules";
@@ -65,6 +66,8 @@ export function CommandBar() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastProviderError, setLastProviderError] = useState<string | null>(null);
   const [liveActive, setLiveActive] = useState(false);
+  const [liveTask, setLiveTask] = useState<string | null>(null);
+  const liveMic = useLiveAudio(busy && liveActive ? liveTask : null, profile.microphone, paused || !!confirmation);
   const liveText = useRef("");
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
   const [typedText, setTypedText] = useState("");
@@ -268,6 +271,10 @@ export function CommandBar() {
   };
   confirmRef.current = () => { if(confirmation && remaining>0) void respond(true); };
   closeRef.current = () => {
+    if (busy && liveActive) {
+      setLiveTask(null);
+      void invoke("stop_task").catch(() => {});
+    }
     gearMotion.current?.cancel();
     voice.cancel();
     setPartial("");
@@ -299,6 +306,7 @@ export function CommandBar() {
       .catch(() => undefined);
     const subscribe = async () => {
       const subscriptions = await Promise.all([
+        listen<string>("live:ready", ({ payload }) => setLiveTask(payload)),
         listen("command-bar:show", () => {
           setBubble(false);
           setOpen(true);
@@ -396,6 +404,7 @@ export function CommandBar() {
         }),
         listen<Event>("brain-event", ({ payload: e }) => {
           if (e.type === "live_transcript") {
+            if (e.role === "user") setTranscript(e.text);
             if (e.role === "assistant") {
               liveText.current = (liveText.current + e.text).slice(-500);
               setNotice(liveText.current);
@@ -755,10 +764,13 @@ export function CommandBar() {
       return;
     }
     if (live && !window.confirm("¿Compartir la ventana seleccionada con " + current.current.provider +
-      " durante esta sesión? Se enviará tu petición y hasta una captura por segundo cuando haya cambios. Puede aumentar el coste. Pulsa Detener para terminar.")) {
+      " durante esta sesión? Se enviará tu petición y hasta una captura por segundo de la ventana y de las aplicaciones que pidas abrir. Puede aumentar el coste. Pulsa Detener para terminar.")) {
       setActivity("En vivo cancelado");
       return;
     }
+    const liveVoice = live && window.confirm("¿Activar el micrófono continuo y las respuestas de voz en esta sesión? Se enviará audio a " + current.current.provider + ". Cancela para continuar solo con texto y pantalla.");
+    if (live && listenSession.active) listenSession.stop("manual");
+    setLiveTask(null);
     liveText.current = "";
     setLiveActive(live);
     replies.current = [];
@@ -773,6 +785,7 @@ export function CommandBar() {
         realMode: mode !== "dictate",
         driveMode: mode === "actuar" || live,
         liveConsent: live,
+        liveVoice,
       });
     } catch (e) {
       const msg = String(e);
@@ -974,7 +987,7 @@ ${text}`); } break;
               <div className="voice-copy">
                 {voice.phase === "recording" || isTranscribing || isRequesting || listenSession.active || confirmation || speaking || busy || localPending ? (
                   <strong role="status" aria-live="polite" title={voice.phase === "recording" ? partial : undefined}>
-                    {busy && liveActive && "● En vivo · "}
+                    {busy && liveActive && (liveMic ? "● En vivo · Micrófono · " : "● En vivo · ")}
                     {voice.phase === "recording"
                       ? "Escuchando…"
                       : isTranscribing

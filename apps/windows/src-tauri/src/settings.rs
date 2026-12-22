@@ -594,8 +594,8 @@ fn valid_excluded_app(name: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?'))
 }
-pub(crate) fn verify_excluded(
-    app: &tauri::AppHandle,
+pub(crate) fn verify_excluded<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     hwnd: windows::Win32::Foundation::HWND,
 ) -> Result<(), String> {
     let prefs = load_preferences(app.clone())?;

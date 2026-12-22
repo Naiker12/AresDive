@@ -520,6 +520,10 @@ pub(crate) fn execute_cancellable(
         return type_unicode_text_cancellable(hwnd, &text, &cancelled);
     }
     if let Some(chord) = line.strip_prefix("press ") {
+        if chord.eq_ignore_ascii_case("CTRL+S") && crate::dictate::is_notepad_foreground(hwnd) {
+            crate::observe::ensure_writable_focus(hwnd)?;
+            return crate::dictate::save_editor(hwnd,cancelled);
+        }
         let upper = chord.to_ascii_uppercase();
         let keys: Vec<&str> = upper.split('+').collect();
         let key_name = *keys.last().ok_or("Tecla vacía.")?;
