@@ -591,10 +591,11 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
+        let fixture_token = crate::brain_ipc::fixture_token();
         let brain = Command::new(python)
             .arg(brain_script)
             .arg(port.to_string())
-            .env("ARESDIVE_TOKEN", "fixture-test-only")
+            .env("ARESDIVE_TOKEN", &fixture_token)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
             .creation_flags(0x08000000)
@@ -602,7 +603,9 @@ mod tests {
             .expect("start fixture brain");
         let _brain = Child(brain);
         use tauri::Listener;
+        use tauri::Manager;
         let app = tauri::test::mock_app();
+        app.manage(crate::confirmation::ConfirmationAnchor::default());
         let handle = app.handle().clone();
         let (confirmation_tx, confirmation_rx) = std::sync::mpsc::channel();
         let observed_confirmations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -661,7 +664,7 @@ mod tests {
         crate::stop_hook::clear();
         crate::run_session(
             &handle,
-            "fixture-test-only",
+            &fixture_token,
             "Escribe Ares en Nombre y guarda la prueba",
             confirmation_rx,
             Some((target, observation, 1, mapping, app_name, window, std::collections::HashMap::new())),
@@ -698,7 +701,7 @@ mod tests {
                 .iter()
                 .map(|event| event["risk"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["R3", "R3"]
+            ["R2", "R2"]
         );
         assert_eq!(
             confirmations

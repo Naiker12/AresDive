@@ -57,6 +57,11 @@ pub fn compute_proof(token: &str, nonce: &[u8], role: &[u8]) -> Result<[u8; 32],
     Ok(out)
 }
 
+#[cfg(test)]
+pub(crate) fn fixture_token() -> String {
+    hex_encode(&random_bytes::<MIN_TOKEN_BYTES>().unwrap())
+}
+
 fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
     let mut buf = [0u8; N];
     getrandom::fill(&mut buf).map_err(|_| "No se pudo generar entropía segura.".to_string())?;

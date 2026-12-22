@@ -6,7 +6,9 @@ import aresdive_brain.server as server
 
 
 class FixtureProvider:
-    async def stream(self, text, observation, mode='dry-run'):
+    last_usage = None
+
+    async def stream(self, text, observation, mode='dry-run', screenshot=None, history=None):
         if text != 'Escribe Ares en Nombre y guarda la prueba':
             yield 'done "PeticiÃ³n no reconocida"\n'
             return
