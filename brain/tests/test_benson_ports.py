@@ -1,5 +1,6 @@
 """Tests for ported Benson core helpers: StreamingActionScanner, PausePolicy, TurnBudget."""
 from aresdive_brain.agent import (
+    BatchStreamProcessor,
     EXPIRY_SECONDS,
     PAUSED_STATUS_LABEL,
     RESUME_NOTE,
@@ -10,6 +11,26 @@ from aresdive_brain.agent import (
     turn_wants_screenshot,
 )
 from aresdive_brain.budget import BASE_TURNS, HARD_CAP_TURNS, next_turn_limit, should_extend_turns
+from aresdive_brain.protocol import ObservedElement
+
+
+def test_batch_stream_processor_emits_and_verifies_expect():
+    proc = BatchStreamProcessor()
+    seen: list[str] = []
+    assert proc.feed('{"say":"Abriendo","actions":[', seen.append) == []
+    emitted = proc.feed('{"op":"open_app","app":"Notepad"},', seen.append)
+    assert emitted == ['open_app "Notepad"']
+    emitted2 = proc.feed('{"op":"type_text","text":"hola"}],', seen.append)
+    assert emitted2 == ['type "hola"']
+    proc.feed('"done":true,"expect":"Sin título"}', seen.append)
+    assert seen == ['open_app "Notepad"', 'type "hola"']
+
+    obs_ok = [ObservedElement(id=1, name="Sin título - Bloc de notas", control_type=50020)]
+    res_ok = proc.finalize(obs_ok)
+    assert res_ok.done and res_ok.say == "Abriendo" and res_ok.verified is True
+
+    res_fail = proc.finalize([ObservedElement(id=1, name="Otra ventana", control_type=50020)])
+    assert res_fail.verified is False and "Sin título" in res_fail.verify_reason
 
 
 def test_screenshot_policy():

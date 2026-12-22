@@ -804,6 +804,14 @@ pub(crate) fn run_session<R: Runtime>(
                         } else {
                             None
                         };
+                    let _dodge = if drive_mode
+                        && visual.as_ref().is_some_and(|v| v["click"] == true)
+                        && pending.is_none()
+                    {
+                        dodge_bar_for_click(app, line, 36)
+                    } else {
+                        None
+                    };
                     if open::is_launch(line) {
                         note = None;
                         if open::is_notepad(line)

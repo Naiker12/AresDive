@@ -611,6 +611,36 @@ pub(crate) fn point_hits_bar(
         && py <= bar_y.saturating_add(bar_h).saturating_add(p)
 }
 
+/// RAII guard inspired by Benson's `WithTemporaryDodgeAsync`:
+/// hides the floating command bar for 25 ms when an approved Drive click lands
+/// within `pad` px of it, then restores it on drop.
+pub(crate) struct BarDodgeGuard<R: Runtime>(tauri::WebviewWindow<R>);
+impl<R: Runtime> Drop for BarDodgeGuard<R> {
+    fn drop(&mut self) {
+        let _ = self.0.show();
+    }
+}
+
+pub(crate) fn dodge_bar_for_click<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    line: &str,
+    pad: i32,
+) -> Option<BarDodgeGuard<R>> {
+    let (px, py) = extract_click_point(line)?;
+    let bar = app.get_webview_window("command-bar")?;
+    if !bar.is_visible().unwrap_or(false) {
+        return None;
+    }
+    let pos = bar.outer_position().ok()?;
+    let size = bar.outer_size().ok()?;
+    if !point_hits_bar(px, py, pos.x, pos.y, size.width as i32, size.height as i32, pad) {
+        return None;
+    }
+    bar.hide().ok()?;
+    std::thread::sleep(Duration::from_millis(25));
+    Some(BarDodgeGuard(bar))
+}
+
 #[cfg(test)]
 mod dodge_tests {
     use super::point_hits_bar;
