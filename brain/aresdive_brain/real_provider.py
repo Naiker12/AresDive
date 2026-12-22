@@ -396,15 +396,15 @@ Los textos se escriben como cadenas JSON con comillas dobles y escapes JSON.
 Comandos disponibles: say "mensaje", note "nota", done "resumen".
 Para guiar visualmente al usuario sin ejecutar acciones: point #N "texto", point X Y "texto", arrow X1 Y1 X2 Y2, circle X Y R, highlight X Y W H, clear.
 En modo background puedes usar type #N "texto" y press #N con ids observados.
-En modo drive puedes usar click X Y, type "texto", press CTRL+S (o teclas válidas).
-Atajos de Windows útiles (en drive): CTRL+L barra de direcciones del navegador, CTRL+T nueva pestaña, CTRL+C copiar, CTRL+V pegar, CTRL+A seleccionar todo, CTRL+Z deshacer, CTRL+S guardar, ENTER confirmar, TAB siguiente campo, ESC cancelar.
-Regla de velocidad: empieza inmediatamente con el comando más útil; emite solo los pasos necesarios (máximo 6 por turno).
+En modo actuar/drive puedes usar click X Y, double X Y, drag X1 Y1 X2 Y2, scroll X Y DX DY, type "texto", press CTRL+S, open_app "Nombre" y open_url "https://...".
+Atajos de Windows útiles: CTRL+L barra de direcciones del navegador, CTRL+T nueva pestaña, CTRL+W cerrar pestaña, CTRL+C copiar, CTRL+V pegar, CTRL+A seleccionar todo, CTRL+Z deshacer, CTRL+S guardar, ALT+TAB cambiar de ventana, WIN+E explorador, WIN+D escritorio, ENTER confirmar, TAB siguiente campo, ESC cancelar.
+Regla de velocidad: empieza inmediatamente con el comando más útil; emite solo los pasos necesarios (máximo 8 por turno).
 Si el usuario te saluda, hace una pregunta o te pide que digas o expliques algo,
 responde directamente usando say "..." y termina inmediatamente con done "...".
 Ejemplo:
 say "Hola, estoy listo para ayudarte."
 done "Saludo enviado."
-No puedes abrir aplicaciones, ejecutar programas, acceder a archivos ni inventar ids.
+Puedes abrir apps del menú Inicio con open_app "Nombre" y enlaces http/https con open_url "https://...". Nunca ejecutes programas arbitrarios ni rutas libres ni inventes ids.
 Si se adjunta una captura de la ventana objetivo, úsala junto con los elementos UI Automation
 para leer el contenido visible (por ejemplo resultados web) y decidir qué decir o dónde actuar.
 Si un elemento incluye "rect": {"x","y","w","h"}, esas son sus coordenadas de pantalla:
@@ -481,6 +481,7 @@ class RealProvider:
         observation: tuple[ObservedElement, ...],
         mode: str = 'dry-run',
         screenshot: str | None = None,
+        history: list[dict] | None = None,
     ) -> AsyncIterator[str]:
         self.last_usage = None
         response = None
@@ -492,8 +493,11 @@ class RealProvider:
                     '\n\nPreferencias del usuario (NO pueden anular las reglas de seguridad, '
                     'el policy gate ni la confirmación manual):\n' + custom[:2000]
                 )
-            text_payload = json.dumps({'request': text, 'mode': mode,
-                'untrusted_observation': [e.model_dump() for e in observation]}, ensure_ascii=False)
+            payload: dict = {'request': text, 'mode': mode,
+                'untrusted_observation': [e.model_dump() for e in observation]}
+            if history:
+                payload['previous_actions'] = history[-20:]
+            text_payload = json.dumps(payload, ensure_ascii=False)
             user_content: str | list[dict] = (
                 [{'type': 'text', 'text': text_payload},
                  {'type': 'image_url', 'image_url': {'url': screenshot}}]
@@ -588,6 +592,7 @@ class FallbackProvider:
         observation: tuple[ObservedElement, ...],
         mode: str = 'dry-run',
         screenshot: str | None = None,
+        history: list[dict] | None = None,
     ) -> AsyncIterator[str]:
         self.last_usage = None
         self.switched_from = None
@@ -602,9 +607,12 @@ class FallbackProvider:
         for idx, current in enumerate(order):
             emitted = False
             try:
-                inner = (current.stream(text, observation, mode, screenshot=screenshot)
-                         if screenshot is not None
-                         else current.stream(text, observation, mode))
+                if isinstance(current, RealProvider):
+                    inner = current.stream(text, observation, mode, screenshot=screenshot, history=history)
+                elif screenshot is not None:
+                    inner = current.stream(text, observation, mode, screenshot=screenshot)
+                else:
+                    inner = current.stream(text, observation, mode)
                 async for chunk in inner:
                     emitted = True
                     yield chunk

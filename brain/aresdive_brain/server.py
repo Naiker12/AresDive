@@ -725,10 +725,12 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     current_observation = tuple(task.observation)
     current_epoch = task.frame_epoch
     current_screenshot = task.screenshot
+    history: list[dict] = []
+    consecutive_failures = 0
     max_turns = 30 if task.mode in {'background', 'drive', 'actuar', 'live'} else 1
     for _turn in range(max_turns):
         reobserved = False
-        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot)
+        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot, history=history)
                   if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
         async for chunk in cancellable_stream(ws, stream):
             if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
@@ -805,8 +807,16 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     return
                 if not isinstance(reply, CommandResult) or reply.cmd_id != cmd.id or not reply.ok:
                     audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'failed')
+                    err_text = reply.error if isinstance(reply, CommandResult) and reply.error else 'acción rechazada o fallida'
+                    history.append({'action': action.line, 'ok': False, 'error': str(err_text)[:200]})
+                    consecutive_failures += 1
+                    if consecutive_failures <= 2 and task.mode in {'background', 'drive', 'actuar', 'live'}:
+                        reobserved = True
+                        break
                     await error(ws, 'command_failed', 'Client rejected command or returned an unexpected result.')
                     return
+                consecutive_failures = 0
+                history.append({'action': action.line, 'ok': True})
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
                 if task.mode == 'dry-run':
                     simulated_count += 1

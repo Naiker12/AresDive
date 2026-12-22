@@ -68,7 +68,7 @@ def test_live_gate_bridge_and_tool_calls_enforce_policy():
 
     click = evaluate_live_action("click 500 400", "haz clic", target)
     assert click.decision == "confirm"
-    assert click.risk == "R3"
+    assert click.risk == "R2"
 
     denied = evaluate_live_action('run_program "cmd.exe"', "ejecuta cmd", target)
     assert denied.decision == "deny"

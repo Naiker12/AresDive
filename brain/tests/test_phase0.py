@@ -136,7 +136,7 @@ def test_client_receives_simulated_windows_command(monkeypatch):
             for expected in ['click 10 20 left', 'done "listo"']:
                 if expected.startswith('click'):
                     confirmation = ws.receive_json()
-                    assert confirmation['risk'] == 'R3'
+                    assert confirmation['risk'] == 'R2'
                     ws.send_json(ConfirmResponse(**envelope(), request_id=confirmation['id'], accepted=True).model_dump())
                 command = ws.receive_json()
                 assert command['line'] == expected

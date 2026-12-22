@@ -57,8 +57,11 @@ def parse_line(line: str) -> tuple[str, str]:
         return bool(_KEY.fullmatch(value))
 
     valid = False
-    if name in {'say', 'note', 'done', 'open'}:
+    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url'}:
         valid = len(args) == 1 and quoted(args[0])
+        if valid and name == 'open_url':
+            from .agent.tools import validate_url
+            valid = validate_url(json.loads(args[0]))
     elif name == 'move' or name == 'double':
         valid = len(args) == 2 and coords(args)
     elif name == 'click':
@@ -93,7 +96,7 @@ def parse_line(line: str) -> tuple[str, str]:
         valid = len(args) == 1 and bool(_ID.fullmatch(args[0]))
     if not valid:
         raise InvalidCommand(f'Invalid or unsupported command: {name}')
-    if name in {'say', 'note', 'done', 'open'}:
+    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url'}:
         return name, json.loads(args[0])
     return name, line[matches[0].end():].strip()
 

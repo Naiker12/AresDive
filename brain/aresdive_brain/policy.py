@@ -79,7 +79,8 @@ class Verdict:
 
 
 READ_ONLY = frozenset({'say', 'note', 'done', 'task', 'wait', 'point', 'circle', 'arrow', 'highlight', 'clear'})
-GUI = frozenset({'move', 'click', 'double', 'drag', 'scroll', 'type', 'press', 'hold', 'release', 'focus', 'select', 'open'})
+REVERSIBLE = frozenset({'open_app', 'open_url', 'scroll', 'move'})
+GUI = frozenset({'click', 'double', 'drag', 'type', 'press', 'hold', 'release', 'focus', 'select', 'open'})
 
 
 def normalize(line: str, target: Target) -> Action:
@@ -98,16 +99,24 @@ def evaluate(action: Action, user_intent: str, blocked_apps: frozenset[str] = fr
         return Verdict(Risk.R3, Decision.DENY, 'Acción o procedencia inválida.')
     if action.target.app and action.target.app.casefold() in blocked_apps:
         return Verdict(Risk.R3, Decision.DENY, 'Aplicación bloqueada.')
-    if action.kind == 'run_program' or action.kind not in READ_ONLY | GUI:
+    if action.kind == 'run_program' or action.kind not in READ_ONLY | REVERSIBLE | GUI:
         return Verdict(Risk.R3, Decision.DENY, 'Ejecución de código o acción no permitida.')
     if not user_intent.strip():
         return Verdict(Risk.R3, Decision.DENY, 'Falta la intención del usuario.')
-    # The semantic effect of GUI commands cannot be determined from coordinates,
-    # keys or untrusted text. Do not claim intent matches without evidence.
-    floor = Risk.R3 if action.kind in GUI else Risk.R0
+    sensitive = is_high_risk_text(action.line) or is_high_risk_text(user_intent)
+    if sensitive and action.kind in REVERSIBLE | GUI:
+        floor = Risk.R3
+    elif action.kind in GUI:
+        floor = Risk.R2
+    elif action.kind in REVERSIBLE:
+        floor = Risk.R1
+    else:
+        floor = Risk.R0
     risk = max(floor, suggested_risk)
-    if risk >= Risk.R2 or (action.origin != 'user' and risk >= Risk.R1):
-        if is_high_risk_text(action.line) or is_high_risk_text(user_intent):
-            return Verdict(risk, Decision.CONFIRM, 'Esta acción puede enviar, borrar o modificar algo importante. ¿La confirmo?')
+    if risk >= Risk.R3:
+        return Verdict(risk, Decision.CONFIRM, 'Esta acción puede enviar, borrar o modificar algo importante. ¿La confirmo?')
+    if risk >= Risk.R2:
         return Verdict(risk, Decision.CONFIRM, '¿Quieres que ejecute esta acción en la ventana actual?')
-    return Verdict(risk, Decision.ALLOW, 'Acción de simulación sin efecto externo.')
+    if risk == Risk.R1:
+        return Verdict(risk, Decision.ALLOW, 'Acción reversible permitida automáticamente.')
+    return Verdict(risk, Decision.ALLOW, 'Acción de lectura sin efecto externo.')

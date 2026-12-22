@@ -13,7 +13,7 @@ from aresdive_brain.server import app
 @pytest.mark.parametrize('line', ['click 1 2', 'press ENTER', 'type "password"', 'open "https://evil.test"', 'drag 1 2 3 4'])
 def test_unknown_gui_effects_always_require_confirmation(line):
     verdict = evaluate(normalize(line, Target(device='local-win')), 'leer página')
-    assert verdict.risk == Risk.R3
+    assert verdict.risk == (Risk.R3 if 'password' in line else Risk.R2)
     assert verdict.decision == Decision.CONFIRM
 
 
@@ -23,7 +23,7 @@ def test_policy_fails_closed_and_cannot_downgrade():
     assert evaluate(normalize('run_program script', target), 'hola').decision == Decision.DENY
     assert evaluate(Action('click 1 2', 'say', target), 'hola').decision == Decision.DENY
     assert evaluate(normalize('click 1 2', target), '').decision == Decision.DENY
-    assert evaluate(normalize('click 1 2', target), 'hola', suggested_risk=Risk.R0).risk == Risk.R3
+    assert evaluate(normalize('click 1 2', target), 'hola', suggested_risk=Risk.R0).risk == Risk.R2
     assert evaluate(normalize('say "hello"', target), 'hola', suggested_risk=Risk.R3).decision == Decision.CONFIRM
 
 
@@ -98,7 +98,7 @@ def test_injection_cannot_dispatch_without_matching_approval(monkeypatch, answer
         context, ws = connect_task(client)
         try:
             request = ws.receive_json()
-            assert request['type'] == 'confirm_request' and request['risk'] == 'R3'
+            assert request['type'] == 'confirm_request' and request['risk'] == 'R2'
             if answer == 'stop':
                 from aresdive_brain.protocol import Stop
                 ws.send_json(Stop(**envelope()).model_dump())
@@ -304,7 +304,7 @@ def test_background_denied_action_is_not_dispatched(monkeypatch):
             ws.send_json(TaskStart(**envelope(), text='guardar prueba', mode='background', target=Target(device='local-win', app='fixture', window='window'), frame_epoch=1).model_dump())
             assert ws.receive_json()['state'] == 'thinking'
             request = ws.receive_json()
-            assert request['type'] == 'confirm_request' and request['risk'] == 'R3'
+            assert request['type'] == 'confirm_request' and request['risk'] == 'R2'
             ws.send_json(ConfirmResponse(**envelope(), request_id=request['id'], accepted=False).model_dump())
             assert ws.receive_json()['code'] == 'confirmation_denied'
 

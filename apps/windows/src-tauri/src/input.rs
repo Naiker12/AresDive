@@ -8,7 +8,7 @@ use windows::Win32::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
             KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
             MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
-            VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+            VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_D, VK_DELETE, VK_DOWN, VK_E, VK_END, VK_ESCAPE,
             VK_F, VK_HOME, VK_L, VK_LEFT, VK_LWIN, VK_MENU, VK_N, VK_NEXT, VK_PRIOR, VK_R,
             VK_RETURN, VK_RIGHT, VK_RWIN, VK_S, VK_SHIFT, VK_T, VK_TAB, VK_UP, VK_V, VK_W, VK_X,
             VK_Z,
@@ -267,6 +267,8 @@ fn key(name: &str) -> Option<VIRTUAL_KEY> {
         "PAGEDOWN" => VK_NEXT,
         "A" => VK_A,
         "C" => VK_C,
+        "D" => VK_D,
+        "E" => VK_E,
         "F" => VK_F,
         "L" => VK_L,
         "N" => VK_N,
@@ -312,17 +314,24 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
             return Err("Tecla no permitida en Drive.".into());
         }
         let modifiers = &keys[..keys.len() - 1];
-        if modifiers.len() > 1
+        if modifiers.len() > 2
             || modifiers
                 .iter()
-                .any(|modifier| !matches!(*modifier, "CTRL" | "CONTROL" | "SHIFT"))
+                .any(|modifier| !matches!(*modifier, "CTRL" | "CONTROL" | "SHIFT" | "ALT" | "WIN"))
         {
-            return Err("Drive solo permite combinaciones Ctrl o Shift aprobadas.".into());
+            return Err("Drive solo permite combinaciones Ctrl, Shift, Alt o Win aprobadas.".into());
+        }
+        // Block dangerous system lockouts regardless of combination.
+        let has_win = modifiers.contains(&"WIN");
+        let has_ctrl = modifiers.iter().any(|m| matches!(*m, "CTRL" | "CONTROL"));
+        let has_alt = modifiers.contains(&"ALT");
+        if (has_win && key_name == "L") || (has_ctrl && has_alt && matches!(key_name, "DEL" | "DELETE")) {
+            return Err("Atajo del sistema bloqueado por seguridad.".into());
         }
         if !modifiers.is_empty()
             && !matches!(
                 key_name,
-                "A" | "C" | "F" | "L" | "N" | "R" | "S" | "T" | "V" | "W" | "X" | "Z" | "TAB"
+                "A" | "C" | "D" | "E" | "F" | "L" | "N" | "R" | "S" | "T" | "V" | "W" | "X" | "Z" | "TAB" | "LEFT" | "RIGHT" | "UP" | "DOWN" | "ENTER"
             )
         {
             return Err("Combinación de teclas no permitida en Drive.".into());
@@ -345,7 +354,26 @@ pub(crate) fn validate_command(line: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    Err("Drive admite únicamente click, type y press permitidos.".into())
+    if let Some(coordinates) = line.strip_prefix("double ").or_else(|| line.strip_prefix("move ")) {
+        let parts: Vec<&str> = coordinates.split_whitespace().collect();
+        if parts.len() != 2 {
+            return Err("Drive admite «double X Y» o «move X Y».".into());
+        }
+        parts[0].parse::<i32>().map_err(|_| "Coordenada X inválida.")?;
+        parts[1].parse::<i32>().map_err(|_| "Coordenada Y inválida.")?;
+        return Ok(());
+    }
+    if let Some(coordinates) = line.strip_prefix("drag ").or_else(|| line.strip_prefix("scroll ")) {
+        let parts: Vec<&str> = coordinates.split_whitespace().collect();
+        if parts.len() != 4 {
+            return Err("Drive admite 4 enteros para drag o scroll.".into());
+        }
+        for p in parts {
+            p.parse::<i32>().map_err(|_| "Valor numérico inválido.")?;
+        }
+        return Ok(());
+    }
+    Err("Drive admite únicamente click, double, move, drag, scroll, type y press permitidos.".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

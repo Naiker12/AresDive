@@ -164,7 +164,7 @@ def test_live_endpoint_gates_tools_confirms_gui_dedups_calls_and_filters_frames(
             # 4) GUI `click 250 300` asks for R3 confirmation first
             confirm_req = ws.receive_json()
             assert confirm_req["type"] == "confirm_request"
-            assert confirm_req["risk"] == "R3"
+            assert confirm_req["risk"] == "R2"
             assert confirm_req["action"] == "click 250 300"
             ws.send_json(
                 ConfirmResponse(**envelope(), request_id=confirm_req["id"], accepted=True).model_dump()
