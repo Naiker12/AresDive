@@ -4,13 +4,13 @@ AresDive es un asistente de voz para Windows. Combina una barra flotante, transc
 
 > El proyecto está en desarrollo. Las capacidades y límites que se describen aquí corresponden al código actual. Comprueba las políticas del proveedor antes de enviarle información.
 
-![Barra flotante real de AresDive en Windows](docs/images/barra-flotante.jpg)
+![Barra flotante real de AresDive en Windows](docs/images/barra-flotante.png)
 
-*Captura real de la barra flotante compacta (`Escribe una orden…`, micrófono y acceso a Configuración).*
+*Captura real de la barra flotante actual con el logo animado de AresDive, campo de órdenes, micrófono y acceso a Configuración.*
 
 ![Captura real del panel de configuración de AresDive](docs/images/configuracion-panel.png)
 
-*Captura real del panel de Configuración (versión anterior al renombrado de modos a Dictar · Actuar · En vivo).*
+*Captura real del panel de Configuración actual (modo automático único, sin selector de modos).*
 
 ## Cómo funciona
 

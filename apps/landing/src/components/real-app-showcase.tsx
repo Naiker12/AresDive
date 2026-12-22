@@ -11,8 +11,8 @@ import {
 const HIGHLIGHTS = [
   {
     icon: TargetWindowIcon,
-    title: "Modos claros en un clic",
-    desc: "Cambia entre Dictar, Actuar y En vivo desde la barra o la pestaña Modelos.",
+    title: "Un solo modo automático",
+    desc: "Prueba primero órdenes locales, luego UI Automation y teclado/ratón con confirmación en acciones sensibles.",
   },
   {
     icon: VoiceWaveIcon,
@@ -54,18 +54,17 @@ export function RealAppShowcase() {
                   <img
                     src={settingsShot}
                     alt="Captura real del panel de Configuración de AresDive en Windows"
-                    width={650}
-                    height={597}
+                    width={640}
+                    height={720}
                     className="block w-full h-auto"
                     loading="lazy"
                   />
                 </div>
               </div>
               <figcaption className="mt-3 text-center text-[12px] text-[var(--muted)]">
-                Captura de una versión anterior del panel de Configuración de
-                AresDive (incluida en{" "}
-                <span className="font-mono">docs/images/</span>). La interfaz
-                actual sigue evolucionando.
+                Captura real del panel de Configuración actual de AresDive
+                (incluida en{" "}
+                <span className="font-mono">docs/images/configuracion-panel.png</span>).
               </figcaption>
             </figure>
 

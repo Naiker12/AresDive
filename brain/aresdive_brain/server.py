@@ -780,8 +780,13 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
         reobserved = False
         transferred = False
         shot_for_turn = current_screenshot if (turn > 1 or turn_wants_screenshot(task.text)) else None
-        stream = (selected.stream(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
-                  if isinstance(selected, (RealProvider, FallbackProvider)) else selected.stream(task.text, current_observation))
+        use_tool_calling = os.environ.get('ARESDIVE_TOOL_CALLING', '').strip() in {'1', 'true', 'yes'}
+        if isinstance(selected, RealProvider) and use_tool_calling:
+            stream = selected.stream_batch(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
+        elif isinstance(selected, (RealProvider, FallbackProvider)):
+            stream = selected.stream(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
+        else:
+            stream = selected.stream(task.text, current_observation)
         async for chunk in cancellable_stream(ws, stream):
             if isinstance(selected, (RealProvider, FallbackProvider)) and selected.last_usage:
                 budget.add_usage(
