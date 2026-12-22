@@ -137,6 +137,8 @@ export function Actions() {
     (
       {
         dictate: "Dictado",
+        actuar: "Actuar",
+        live: "En vivo",
         "dry-run": "Ensayo",
         background: "Segundo plano",
         drive: "Teclado y ratón",
@@ -270,7 +272,7 @@ export function Actions() {
             <strong>Envío externo · {s.consent.provider}</strong>
             <p>
               Este proveedor no es local. Se enviará tu petición transcrita
-              {s.mode !== "dry-run" ? " y nombres saneados de controles" : ""}
+              {s.mode !== "dictate" ? " y nombres saneados de controles" : ""}
               {s.consent.endpoint ? ` a ${s.consent.endpoint}` : ""}. Puedes revocar este permiso en
               Configuración → Privacidad.
             </p>

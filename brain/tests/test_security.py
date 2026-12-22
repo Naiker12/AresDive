@@ -40,6 +40,22 @@ def test_task_budget_limits():
         TaskBudget(max_seconds=0).check_time()
 
 
+def test_task_budget_default_and_pause_resume(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr('aresdive_brain.budget.time.monotonic', lambda: clock[0])
+    budget = TaskBudget()
+    assert budget.max_seconds == 300.0
+    clock[0] = 110.0
+    assert budget.elapsed_seconds() == pytest.approx(10.0)
+    budget.pause()
+    clock[0] = 200.0  # 90s spent waiting on confirmation
+    assert budget.elapsed_seconds() == pytest.approx(10.0)
+    budget.resume()
+    clock[0] = 205.0
+    assert budget.elapsed_seconds() == pytest.approx(15.0)
+    budget.check_time()
+
+
 def test_token_budget_enforces_task_and_daily_limits():
     from aresdive_brain.budget import DailyTokenBudget
     daily = DailyTokenBudget(max_daily_tokens=150)

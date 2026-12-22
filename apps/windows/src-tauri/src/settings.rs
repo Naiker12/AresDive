@@ -170,7 +170,7 @@ impl Default for Preferences {
             voice_provider: String::new(),
             voice_model: String::new(),
             voice_endpoint: String::new(),
-            execution_mode: "dry-run".into(),
+            execution_mode: "actuar".into(),
             pointer_speed: 100,
             fallback_local: false,
             fallback_provider: String::new(),
@@ -259,6 +259,12 @@ pub fn load_preferences<R: tauri::Runtime>(
                 preferences.model.clear();
                 preferences.endpoint.clear();
             }
+            if matches!(
+                preferences.execution_mode.as_str(),
+                "dry-run" | "background" | "drive"
+            ) {
+                preferences.execution_mode = "actuar".into();
+            }
             Ok(preferences)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
@@ -297,7 +303,7 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
         || !(0..=100).contains(&preferences.sensitivity)
         || !["dark", "light", "system"].contains(&preferences.theme.as_str())
         || !(70..=100).contains(&preferences.opacity)
-        || !["dictate", "dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
+        || !["dictate", "actuar", "live", "dry-run", "background", "drive"].contains(&preferences.execution_mode.as_str())
         || preferences.pointer_speed > 300
         || !["push", "session", "wake"].contains(&preferences.listen_mode.as_str())
         || !(700..=2000).contains(&preferences.session_silence_ms)

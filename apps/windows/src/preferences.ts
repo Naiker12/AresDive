@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "./i18n";
 export type ListenMode = "push" | "session" | "wake";
-export type ExecutionMode = "dictate" | "dry-run" | "background" | "drive";
+export type ExecutionMode = "dictate" | "actuar" | "live";
 export type Preferences = {
   redact_faces: boolean;
   redact_text: boolean;
@@ -168,7 +168,7 @@ export const defaults: Preferences = {
   voice_provider: "",
   voice_model: "",
   voice_endpoint: "",
-  execution_mode: "dry-run",
+  execution_mode: "actuar",
   pointer_speed: 100,
   fallback_local: false,
   fallback_provider: "",

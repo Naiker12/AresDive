@@ -47,17 +47,33 @@ daily_tokens = DailyTokenBudget()
 @dataclass
 class TaskBudget:
     max_steps: int = 40
-    max_seconds: float = 60.0
+    max_seconds: float = 300.0
     max_repeats: int = 3
     max_output_chars: int = 32768
     max_tokens: int = field(default_factory=lambda: _env_int('ARESDIVE_MAX_TASK_TOKENS', 32_000))
-    started: float = field(default_factory=time.monotonic)
+    started: float = field(default_factory=lambda: time.monotonic())
+    _paused_at: float | None = field(default=None, repr=False)
+    _paused_total: float = field(default=0.0, repr=False)
     steps: int = 0
     chars: int = 0
     last_line: str | None = None
     repeats: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+
+    def pause(self) -> None:
+        if self._paused_at is None:
+            self._paused_at = time.monotonic()
+
+    def resume(self) -> None:
+        if self._paused_at is not None:
+            self._paused_total += max(0.0, time.monotonic() - self._paused_at)
+            self._paused_at = None
+
+    def elapsed_seconds(self) -> float:
+        now = time.monotonic()
+        active_pause = max(0.0, now - self._paused_at) if self._paused_at is not None else 0.0
+        return max(0.0, (now - self.started) - self._paused_total - active_pause)
 
     @property
     def total_tokens(self) -> int:
@@ -105,5 +121,5 @@ class TaskBudget:
             raise BudgetExceeded('repeated_action')
 
     def check_time(self) -> None:
-        if time.monotonic() - self.started >= self.max_seconds:
+        if self.elapsed_seconds() >= self.max_seconds:
             raise BudgetExceeded('time_limit')

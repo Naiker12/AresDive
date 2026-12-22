@@ -882,7 +882,7 @@ fn preview_local(cmd: &LocalCommand) -> Option<&'static str> {
 }
 
 fn handle_local(app: tauri::AppHandle, text: String, execution_mode: &str) -> Result<DictateOutcome, String> {
-    if !matches!(execution_mode, "dry-run" | "dictate" | "drive" | "background") {
+    if !matches!(execution_mode, "dry-run" | "dictate" | "drive" | "background" | "actuar" | "live") {
         return Err("Modo de ejecución desconocido.".into());
     }
     let trimmed = text.trim();

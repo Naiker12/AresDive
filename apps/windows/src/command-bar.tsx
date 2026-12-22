@@ -362,22 +362,18 @@ export function CommandBar() {
     }
     const next: ExecutionMode =
       mode === "dictate"
-        ? "dry-run"
-        : mode === "dry-run"
-          ? "background"
-          : mode === "background"
-            ? "drive"
-            : "dictate";
+        ? "actuar"
+        : mode === "actuar"
+          ? "live"
+          : "dictate";
     setMode(next);
     setActivity("Modo cambiado");
     const label =
       next === "dictate"
         ? "Dictado (sin IA)"
-        : next === "dry-run"
-          ? "Ensayo"
-          : next === "background"
-            ? "Segundo plano"
-            : "Teclado y ratón";
+        : next === "actuar"
+          ? "Actuar"
+          : "En vivo";
     setNotice("Modo temporal · " + label);
     void invoke("show_notice", { text: `Modo: ${label}`, kind: "info", key: "mode" }).catch(() => undefined);
   };
@@ -781,7 +777,7 @@ export function CommandBar() {
     setExpanded(false);
     setActivity("Procesando…");
     void invoke("dismiss_notice", { key: "voice-error" }).catch(() => undefined);
-    if (mode === "drive" && isBarSettingsClick(trimmed)) {
+    if ((mode === "actuar" || mode === "live") && isBarSettingsClick(trimmed)) {
       const gear = gearRef.current;
       const cursor = gearCursor.current;
       try {
@@ -862,9 +858,9 @@ export function CommandBar() {
     try {
       await invoke("start_task", {
         text: trimmed,
-        observeWindow: mode !== "dry-run",
-        realMode: mode !== "dry-run",
-        driveMode: mode === "drive",
+        observeWindow: mode !== "dictate",
+        realMode: mode !== "dictate",
+        driveMode: mode === "actuar" || mode === "live",
       });
     } catch (e) {
       const msg = String(e);

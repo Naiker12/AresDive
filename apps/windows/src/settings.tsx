@@ -245,17 +245,16 @@ function Keys({ keys }: { keys: string }) {
 }
 const modes = {
   dictate: [
-    "Dictado",
-    "Transcribe y escribe donde estaba el cursor (o copia) y ejecuta comandos locales rápidos, sin LLM ni coste.",
+    "Dictar",
+    "Transcribe y escribe donde estaba el cursor (o copia) y ejecuta comandos locales rápidos, sin IA ni coste.",
   ],
-  "dry-run": ["Ensayo", "Prepara un plan sin controlar ventanas."],
-  background: [
-    "Segundo plano",
-    "Usa UI Automation en la ventana elegida. Cada acción requiere aprobación.",
+  actuar: [
+    "Actuar",
+    "Prueba primero UI Automation y, si hace falta, usa teclado y ratón. Pide confirmación en acciones sensibles.",
   ],
-  drive: [
-    "Teclado y ratón",
-    "Drive controla la ventana en primer plano con tu aprobación en cada acción.",
+  live: [
+    "En vivo",
+    "Seguimiento continuo opcional de la pantalla (consume más cuota y requiere tu permiso).",
   ],
 };
 

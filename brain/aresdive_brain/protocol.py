@@ -40,7 +40,7 @@ class ObservedElement(BaseModel):
 class TaskStart(Base):
     type: Literal["task_start"] = "task_start"
     text: str = Field(min_length=1, max_length=4096)
-    mode: Literal["dry-run", "background", "drive"] = "dry-run"
+    mode: Literal["dry-run", "background", "drive", "actuar", "live"] = "dry-run"
     target: Target
     frame_epoch: int = Field(default=0, ge=0)
     observation: list[ObservedElement] = Field(default_factory=list, max_length=100)
@@ -48,7 +48,7 @@ class TaskStart(Base):
 
     @model_validator(mode="after")
     def require_bound_target_for_active_mode(self):
-        if self.mode in {"background", "drive"} and (not self.target.app or not self.target.app.strip() or not self.target.window or not self.target.window.strip() or self.frame_epoch < 1):
+        if self.mode in {"background", "drive", "actuar", "live"} and (not self.target.app or not self.target.app.strip() or not self.target.window or not self.target.window.strip() or self.frame_epoch < 1):
             raise ValueError("Active mode requires an application, window and observation epoch")
         ids = [element.id for element in self.observation]
         if len(ids) != len(set(ids)):

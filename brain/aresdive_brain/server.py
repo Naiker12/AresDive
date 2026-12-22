@@ -725,7 +725,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     current_observation = tuple(task.observation)
     current_epoch = task.frame_epoch
     current_screenshot = task.screenshot
-    max_turns = 6 if task.mode in {'background', 'drive'} else 1
+    max_turns = 30 if task.mode in {'background', 'drive', 'actuar', 'live'} else 1
     for _turn in range(max_turns):
         reobserved = False
         stream = (selected.stream(task.text, current_observation, task.mode, screenshot=current_screenshot)
@@ -764,6 +764,7 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                                              target=action.target, risk=verdict.risk.name,
                                              reason=verdict.reason, timeout_s=20)
                     await send(ws, request)
+                    budget.pause()
                     try:
                         reply = await asyncio.wait_for(receive(ws), timeout=request.timeout_s)
                     except asyncio.TimeoutError:
@@ -773,6 +774,8 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                                                         executed=executed_count, simulated=simulated_count,
                                                         blocked=blocked_count + 1, reason='Confirmation expired'))
                         return
+                    finally:
+                        budget.resume()
                     if isinstance(reply, Stop):
                         audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'stopped')
                         await send(ws, State(**envelope(), state='idle', task=task_id, outcome=TaskOutcome(task=task_id, verdict='stopped', executed=executed_count, simulated=simulated_count, blocked=blocked_count)))
@@ -813,7 +816,9 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
                     current_observation = tuple(reply.observation)
                     current_epoch = reply.frame_epoch
-                    current_screenshot = reply.screenshot
+                    # Preserve the last valid screenshot when the screen did not change.
+                    if reply.screenshot is not None:
+                        current_screenshot = reply.screenshot
                     reobserved = True
                     await send(ws, State(**envelope(), state='working', task=task_id))
                 if action.kind == 'done':

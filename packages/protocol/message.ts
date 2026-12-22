@@ -122,7 +122,7 @@ export interface TaskStart {
   "ts": number;
   "type"?: "task_start";
   "text": string;
-  "mode"?: "dry-run" | "background" | "drive";
+  "mode"?: "dry-run" | "background" | "drive" | "actuar" | "live";
   "target": Target;
   "frame_epoch"?: number;
   "observation"?: Array<ObservedElement>;

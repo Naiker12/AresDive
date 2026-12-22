@@ -731,7 +731,9 @@
           "enum": [
             "dry-run",
             "background",
-            "drive"
+            "drive",
+            "actuar",
+            "live"
           ],
           "title": "Mode",
           "type": "string"

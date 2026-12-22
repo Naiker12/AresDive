@@ -108,6 +108,6 @@ def evaluate(action: Action, user_intent: str, blocked_apps: frozenset[str] = fr
     risk = max(floor, suggested_risk)
     if risk >= Risk.R2 or (action.origin != 'user' and risk >= Risk.R1):
         if is_high_risk_text(action.line) or is_high_risk_text(user_intent):
-            return Verdict(risk, Decision.CONFIRM, 'Acción potencialmente irreversible o sensible detectada; requiere aprobación explícita.')
-        return Verdict(risk, Decision.CONFIRM, 'Efecto o vínculo con la intención no verificable; requiere aprobación explícita.')
+            return Verdict(risk, Decision.CONFIRM, 'Esta acción puede enviar, borrar o modificar algo importante. ¿La confirmo?')
+        return Verdict(risk, Decision.CONFIRM, '¿Quieres que ejecute esta acción en la ventana actual?')
     return Verdict(risk, Decision.ALLOW, 'Acción de simulación sin efecto externo.')
