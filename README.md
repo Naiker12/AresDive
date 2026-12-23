@@ -77,6 +77,8 @@ En Ajustes → Privacidad, elige la cámara y pulsa Activar. Los cuadros de la c
 
 El control real requiere seleccionar una ventana y disponer de la parada global (doble Esc). La entrada física puede detener la automatización. Una acción que ya produjo un efecto no se puede deshacer automáticamente. Si activas el envío de capturas en Configuración, el modelo puede recibir una captura de la ventana objetivo (respetando el bloqueo de campos de contraseña y las máscaras opcionales); la captura se conserva entre turnos cuando la pantalla no cambia. Consulta [el modelo de amenazas](docs/threat-model.md) para conocer las restricciones.
 
+Para crear un diseño puedes pedir «Diseña una landing». El agente puede crear archivos `.html`, `.md`, `.txt` y `.svg` en **Documentos/AresDive**, sin sobrescribir. Crear y abrir requieren confirmaciones independientes; HTML y SVG se abren mediante una vista protegida sin scripts. Consulta el [informe de refuerzo y validación](docs/refuerzo-2026-12-23.md).
+
 ## Requisitos
 
 - Windows 10 o Windows 11 con WebView2 y las dependencias de compilación de Tauri.
@@ -105,7 +107,7 @@ npm ci
 npm run tauri dev
 ```
 
-El brain escucha en `127.0.0.1:8765`. En **Configuración → Modelos**, selecciona el proveedor, introduce y guarda su clave y elige un modelo. El catálogo se consulta al introducir la clave cuando el proveedor ofrece una API de listado. Algunos proveedores requieren también región, proyecto, URL o credenciales propias de su SDK. **Probar conexión** puede consumir cuota.
+El brain escucha en `127.0.0.1:8765`. En **Configuración → Modelos**, selecciona el proveedor, introduce y guarda su clave y elige un modelo. El catálogo se consulta al introducir la clave cuando el proveedor ofrece una API de listado. Los ocho proveedores disponibles son OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Ollama, LM Studio y API compatible personalizada. La API personalizada requiere una URL. Whisper local sigue disponible para transcripción. **Probar conexión** puede consumir cuota.
 
 En **Voz y audio**, configura por separado el motor de reconocimiento y sus credenciales. El motor de voz y el modelo de tareas pueden ser distintos. Las claves se guardan en el Administrador de credenciales de Windows.
 

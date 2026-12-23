@@ -107,7 +107,7 @@ mod tests {
     use super::*;
     #[test]
     fn capability_only_exposes_snapshot_and_decision_bridge() {
-        let cap: serde_json::Value = serde_json::from_str(include_str!("../capabilities/confirmation.json")).unwrap();
+        let cap: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/confirmation.json")).unwrap();
         let commands: Vec<_> = cap["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()).filter(|p| p.starts_with("allow-")).collect();
         assert_eq!(commands, ["allow-actions-ready", "allow-actions-request", "allow-confirmation-ready"]);
     }

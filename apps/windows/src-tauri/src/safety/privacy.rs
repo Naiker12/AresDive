@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use tauri::Manager;
 
-const PROVIDERS_JSON: &str = include_str!("../../../../packages/protocol/providers.json");
+const PROVIDERS_JSON: &str = include_str!("../../../../../packages/protocol/providers.json");
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ConsentEntry {

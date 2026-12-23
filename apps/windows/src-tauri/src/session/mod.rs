@@ -918,6 +918,8 @@ pub(crate) fn run_session<R: Runtime>(
                     .ok_or("Confirmación inválida")?
                     .to_string();
                 if let Some(action_line) = value["action"].as_str() {
+                    let screen_action = frame_map.map(|map| map.command(action_line)).transpose()?;
+                    let action_line = screen_action.as_deref().unwrap_or(action_line);
                     let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
                     let _ = emit_agent_target(
@@ -948,6 +950,8 @@ pub(crate) fn run_session<R: Runtime>(
                     }
                 }
                 let anchor = value["action"].as_str().and_then(|line| {
+                    let screen_action = frame_map.map(|map| map.command(line)).transpose().ok()?;
+                    let line = screen_action.as_deref().unwrap_or(line);
                     let rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                     let hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
                     hwnd.and_then(|handle| target_rect(line, rects, Some(handle)))

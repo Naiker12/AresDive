@@ -18,7 +18,7 @@ import {
   ProviderCredentials,
   type PendingKeyAction,
 } from "./provider-credentials";
-import type { Preferences } from "./preferences";
+import type { Preferences } from "./app/preferences";
 
 const local = "Whisper local";
 const engines = [local, ...voiceProviders];

@@ -11,6 +11,6 @@ export function updateResult(steps: TaskStep[], id: string, ok: boolean): TaskSt
 }
 export function stepDescription(step: TaskStep): string {
   const kind = step.line.trim().split(/\s+/)[0];
-  const labels: Record<string, string> = { move: "Mover cursor", click: "Hacer clic", double: "Hacer doble clic", type: "Escribir", press: "Pulsar tecla", scroll: "Desplazar", wait: "Esperar", open: "Abrir", point: "Señalar", circle: "Marcar", arrow: "Indicar", highlight: "Resaltar", clear: "Limpiar marcas", note: "Anotar", task: "Preparar tarea" };
+  const labels: Record<string, string> = { create_file: "Crear archivo", open_file: "Abrir vista protegida", open_app: "Abrir aplicación", open_url: "Abrir enlace", move: "Mover cursor", click: "Hacer clic", double: "Hacer doble clic", type: "Escribir", press: "Pulsar tecla", scroll: "Desplazar", wait: "Esperar", open: "Abrir", point: "Señalar", circle: "Marcar", arrow: "Indicar", highlight: "Resaltar", clear: "Limpiar marcas", note: "Anotar", task: "Preparar tarea" };
   return (labels[kind] ?? "Acción") + (step.label ? ` · ${step.label}` : "");
 }

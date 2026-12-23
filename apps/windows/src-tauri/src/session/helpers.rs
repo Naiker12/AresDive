@@ -157,7 +157,8 @@ pub(crate) fn maybe_capture_screenshot<R: Runtime>(
         Ok(frame) => frame,
         Err(message) => { notify(app, json!({"type":"capture_warning","message":message})); return None; }
     };
-    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/jpeg;base64,")
+    if preview.data_url.len() > 2_000_000 || !(preview.data_url.starts_with("data:image/jpeg;base64,")
+        || preview.data_url.starts_with("data:image/png;base64,"))
     {
         notify(app, json!({"type":"capture_warning","message":"Se descartó la captura: supera el tamaño permitido o usa un formato incompatible."}));
         return None;

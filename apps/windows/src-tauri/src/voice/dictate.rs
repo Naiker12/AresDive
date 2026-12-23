@@ -106,7 +106,9 @@ pub enum LocalCommand {
     Greeting,
 }
 
+#[path = "dictate/parser.rs"]
 mod parser;
+#[path = "dictate/local.rs"]
 mod local;
 pub use parser::{clean_dictation, match_local_command};
 pub(crate) use local::{launch_safe_app, open_web_url, reserve_note, editor_text, is_browser_exe_name, title, save_editor, is_notepad_foreground};
@@ -346,4 +348,5 @@ fn handle_local(app: tauri::AppHandle, text: String, execution_mode: &str) -> Re
 }
 
 #[cfg(test)]
+#[path = "dictate/tests.rs"]
 mod tests;

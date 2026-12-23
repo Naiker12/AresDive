@@ -57,7 +57,7 @@ export function ProvidersShowcase() {
           </h2>
           <p className="section-lead">
             Catálogo real del cliente AresDive con logos oficiales de SVGL:
-            APIs en la nube, modelos enterprise, servidores locales y voz.
+            APIs en la nube, servidores locales y voz.
           </p>
         </Reveal>
 

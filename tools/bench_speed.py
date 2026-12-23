@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "brain"))
 
 from aresdive_brain.grammar import LineParser
-from aresdive_brain.metrics import percentile
+from aresdive_brain.metrics import load_timing_records, percentile, summarize_timings
 from aresdive_brain.policy import Decision, evaluate, normalize
 from aresdive_brain.protocol import Target
 
@@ -73,7 +73,24 @@ def run_benchmark(iterations: int = 200) -> dict:
 
 
 def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--timings', type=Path, help='Real task timing JSONL; absent stages stay unmeasured.')
+    parser.add_argument('--baseline', type=Path, help='Earlier task timing JSONL for comparison.')
+    parser.add_argument('--native-report', type=Path, help='Captured output from cargo test benchmark_model_image_encoding -- --ignored --nocapture')
+    args = parser.parse_args()
     report = run_benchmark()
+    if args.timings:
+        report['pipeline'] = summarize_timings(load_timing_records(args.timings))
+    if args.baseline:
+        report['baseline'] = summarize_timings(load_timing_records(args.baseline))
+    if args.native_report:
+        for line in args.native_report.read_text(encoding='utf-8-sig').splitlines():
+            if line.startswith('IMAGE_BENCH '):
+                report['image_encoding'] = json.loads(line.removeprefix('IMAGE_BENCH '))
+                break
+        else:
+            parser.error('Native report does not contain an IMAGE_BENCH record.')
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if report["security_violations"] != 0:
         raise SystemExit(1)

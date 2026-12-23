@@ -483,7 +483,26 @@ pub(crate) fn downscale_rgb(rgb: &[u8], width: u32, height: u32, max_side: u32) 
     (out, nw, nh)
 }
 
-/// Capture, redact, and downscale a protected window JPEG for multimodal model requests.
+fn encode_model_image(rgb: &[u8], width: u32, height: u32) -> Result<String, String> {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().map_err(|_| "No se pudo preparar la imagen.")?
+        .write_image_data(rgb).map_err(|_| "No se pudo codificar la imagen.")?;
+    // Flat UI/text often compresses much better losslessly. Avoid JPEG work for small PNGs.
+    if png.len() <= 65_536 {
+        return Ok(format!("data:image/png;base64,{}", STANDARD.encode(png)));
+    }
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 80)
+        .encode(rgb, width as u16, height as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|_| "No se pudo codificar la imagen JPEG.")?;
+    let (mime, data) = if jpeg.len() < png.len() { ("jpeg", jpeg) } else { ("png", png) };
+    Ok(format!("data:image/{mime};base64,{}", STANDARD.encode(data)))
+}
+
+/// Capture, redact, and downscale a protected window, choosing a compact PNG or JPEG.
 pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u32) -> Result<(Preview, [u8; THUMB_SIDE * THUMB_SIDE], crate::frame_map::FrameMap), String> {
     let mut pid = 0;
     unsafe {
@@ -515,18 +534,23 @@ pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u
     }
     target.verify().map_err(str::to_string)?;
     verify_observation(hwnd, pid)?;
+    let mut current_rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut current_rect) }
+        .map_err(|_| "No se pudo verificar el área capturada.")?;
+    if (current_rect.left, current_rect.top, current_rect.right, current_rect.bottom)
+        != (rect.left, rect.top, rect.right, rect.bottom)
+    {
+        return Err("La ventana cambió durante la captura. Se descartó el fotograma.".into());
+    }
     let (scaled, sw, sh) = downscale_rgb(&pixels, width as u32, height as u32, max_side);
     let sig = thumbnail_signature(&scaled, sw, sh);
-    let mut jpeg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpeg, 80)
-        .encode(&scaled, sw as u16, sh as u16, jpeg_encoder::ColorType::Rgb)
-        .map_err(|_| "No se pudo codificar la imagen JPEG.")?;
+    let data_url = encode_model_image(&scaled, sw, sh)?;
     Ok((
         Preview {
             width: sw,
             height: sh,
             process_id: pid,
-            data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)),
+            data_url,
         },
         sig,
         crate::frame_map::FrameMap { left:rect.left, top:rect.top, win_w:width, win_h:height, img_w:sw, img_h:sh },
@@ -562,5 +586,62 @@ mod diff_tests {
         }
         let sc = thumbnail_signature(&b, 64, 64);
         assert!(frames_differ(&sa, &sc, 2));
+    }
+
+    #[test]
+    fn model_codec_uses_png_for_flat_ui_and_jpeg_for_detailed_frames() {
+        assert!(encode_model_image(&vec![220; 256 * 256 * 3],256,256).unwrap().starts_with("data:image/png;base64,"));
+        let mut state = 42u32;
+        let noise: Vec<u8> = (0..256*256*3).map(|_| {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5; state as u8
+        }).collect();
+        let data = encode_model_image(&noise,256,256).unwrap();
+        assert!(data.starts_with("data:image/jpeg;base64,"));
+        assert!(data.len() < 100_000);
+    }
+
+    #[test]
+    #[ignore = "Explicit codec benchmark; synthetic image, no desktop capture or network"]
+    fn benchmark_model_image_encoding() {
+        use std::time::Instant;
+        let (w, h) = (1280usize, 720usize);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let border = x % 160 < 2 || y % 60 < 2;
+                let text = y % 60 >= 20 && y % 60 < 34 && x % 12 < 6 && x % 160 < 130;
+                let color = if border { [145, 150, 160] } else if text { [30, 35, 45] }
+                    else { [235 + (x / 160 % 3) as u8, 238, 244] };
+                rgb.extend_from_slice(&color);
+            }
+        }
+        let mut png_times = Vec::new();
+        let mut jpeg_times = Vec::new();
+        let (mut png_bytes, mut jpeg_bytes) = (0, 0);
+        for _ in 0..12 {
+            let now = Instant::now();
+            let mut png = Vec::new();
+            let mut encoder = png::Encoder::new(&mut png, w as u32, h as u32);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
+            png_times.push(now.elapsed().as_secs_f64() * 1000.0);
+            png_bytes = png.len();
+            let now = Instant::now();
+            let mut jpeg = Vec::new();
+            jpeg_encoder::Encoder::new(&mut jpeg, 80)
+                .encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+            jpeg_times.push(now.elapsed().as_secs_f64() * 1000.0);
+            jpeg_bytes = jpeg.len();
+            assert!(jpeg.starts_with(&[0xff, 0xd8]));
+        }
+        png_times.sort_by(f64::total_cmp);
+        jpeg_times.sort_by(f64::total_cmp);
+        println!("IMAGE_BENCH {}", serde_json::json!({
+            "fixture":"synthetic UI, 1280x720", "iterations":12, "quality":80,
+            "profile":if cfg!(debug_assertions) {"debug"} else {"release"},
+            "png":{"bytes":png_bytes,"p50_ms":png_times[6],"p95_ms":png_times[11]},
+            "jpeg":{"bytes":jpeg_bytes,"p50_ms":jpeg_times[6],"p95_ms":jpeg_times[11]}
+        }));
     }
 }

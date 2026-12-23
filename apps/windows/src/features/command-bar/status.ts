@@ -1,4 +1,4 @@
-import type { Preferences } from "@/preferences";
+import type { Preferences } from "@/app/preferences";
 import type { ProviderStatusInfo } from "@/actions";
 import type { Message } from "../../../../../packages/protocol/message";
 

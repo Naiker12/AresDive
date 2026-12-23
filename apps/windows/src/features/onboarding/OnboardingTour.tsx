@@ -4,7 +4,7 @@ import { Cpu, Hand, Mic, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { LuminousOrb } from "../command-bar/LuminousOrb";
-import { defaults, type Preferences } from "../../preferences";
+import { defaults, type Preferences } from "../../app/preferences";
 import { clampOnboardingStep, ONBOARDING_STEPS, TOTAL_ONBOARDING_STEPS } from "./steps";
 import "./onboarding.css";
 

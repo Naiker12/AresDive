@@ -4,7 +4,7 @@ import { Settings2, SlidersHorizontal } from "lucide-react";
 import { ToggleGroup } from "radix-ui";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
-import type { Preferences } from "@/preferences";
+import type { Preferences } from "@/app/preferences";
 import { Section, Row } from "./controls";
 
 type Props = {

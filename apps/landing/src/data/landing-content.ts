@@ -1,3 +1,4 @@
+import providerCatalog from "../../../../packages/protocol/providers.json";
 import type { AgentVisualState } from "@/components/agent-mark";
 
 export type PlatformId = "windows" | "macos" | "linux" | "android";
@@ -108,34 +109,17 @@ export interface ProviderEntry {
 }
 
 export const ALL_PROVIDERS: ProviderEntry[] = [
-  { name: "OpenAI", category: "cloud", capabilities: ["Texto", "Voz", "TTS"] },
-  { name: "Anthropic", category: "cloud", capabilities: ["Texto"] },
-  { name: "Google Gemini", category: "cloud", capabilities: ["Texto"] },
-  { name: "OpenRouter", category: "cloud", capabilities: ["Texto"] },
-  { name: "Azure OpenAI", category: "cloud", capabilities: ["Texto"] },
-  { name: "Amazon Bedrock", category: "cloud", capabilities: ["Texto"] },
-  { name: "Google Vertex AI", category: "cloud", capabilities: ["Texto"] },
-  { name: "DeepSeek", category: "cloud", capabilities: ["Texto"] },
-  { name: "Mistral", category: "cloud", capabilities: ["Texto"] },
-  { name: "Cohere", category: "cloud", capabilities: ["Texto"] },
-  { name: "Groq", category: "cloud", capabilities: ["Texto", "Voz"] },
-  { name: "Together AI", category: "cloud", capabilities: ["Texto"] },
-  { name: "Fireworks AI", category: "cloud", capabilities: ["Texto"] },
-  { name: "Perplexity", category: "cloud", capabilities: ["Texto"] },
-  { name: "xAI", category: "cloud", capabilities: ["Texto"] },
-  { name: "Cerebras", category: "cloud", capabilities: ["Texto"] },
-  { name: "SambaNova", category: "cloud", capabilities: ["Texto"] },
-  { name: "Hugging Face", category: "cloud", capabilities: ["Texto"] },
-  { name: "Replicate", category: "cloud", capabilities: ["Texto"] },
-  { name: "NVIDIA NIM", category: "cloud", capabilities: ["Texto"] },
-  { name: "Cloudflare Workers AI", category: "cloud", capabilities: ["Texto"] },
-  { name: "Ollama", category: "local", capabilities: ["Texto", "Local"] },
-  { name: "LM Studio", category: "local", capabilities: ["Texto", "Local"] },
-  { name: "vLLM", category: "local", capabilities: ["Texto", "Local"] },
-  { name: "llama.cpp", category: "local", capabilities: ["Texto", "Local"] },
+  ...Object.entries(providerCatalog).map(([name, meta]): ProviderEntry => ({
+    name,
+    category: meta.local ? "local" : "cloud",
+    capabilities: [
+      ...(meta.supports_text ? ["Texto" as const] : []),
+      ...(meta.supports_voice ? ["Voz" as const] : []),
+      ...(meta.supports_tts ? ["TTS" as const] : []),
+      ...(meta.local ? ["Local" as const] : []),
+    ],
+  })),
   { name: "Whisper local", category: "local", capabilities: ["Voz", "Local"] },
-  { name: "ElevenLabs", category: "voice", capabilities: ["Voz", "TTS"] },
-  { name: "API compatible personalizada", category: "cloud", capabilities: ["Texto", "Voz"] },
 ];
 
 export const PROVIDERS = [

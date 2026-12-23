@@ -860,7 +860,7 @@ mod tests {
         }
         drop(mic);
         let data =
-            base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/32x32.png"));
+            base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../icons/32x32.png"));
         crate::send(
             &mut live,
             &serde_json::json!({"type":"frame","data_url":format!("data:image/png;base64,{data}")}),

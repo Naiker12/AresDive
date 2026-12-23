@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Preferences } from "./preferences";
+import type { Preferences } from "./app/preferences";
 import {
   PhraseSegmenter,
   sensitivityToGate,

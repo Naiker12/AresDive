@@ -4,7 +4,7 @@ import { useModelCatalog } from "./model-picker";
 import { LocalAgentsSection } from "@/components/local-agents-section";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import "./i18n";
+import "./app/i18n";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -37,7 +37,7 @@ import { Performance } from "./performance";
 import { version } from "../package.json";
 import { FieldDescription } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
-import { appearanceOf, defaults, type Preferences } from "./preferences";
+import { appearanceOf, defaults, type Preferences } from "./app/preferences";
 import { toast } from "sonner";
 import {
   ProviderCredentials,

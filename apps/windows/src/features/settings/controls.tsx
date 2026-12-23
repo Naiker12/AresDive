@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
-import type { Preferences } from "@/preferences";
+import type { Preferences } from "@/app/preferences";
 
 export function Section({
   title,

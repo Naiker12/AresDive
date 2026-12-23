@@ -1,4 +1,4 @@
-import type { Preferences } from "./preferences";
+import type { Preferences } from "./app/preferences";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { bandEdges, bandLevels, smooth, VOICE_BANDS } from "./voice-meter";

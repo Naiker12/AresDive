@@ -290,7 +290,7 @@ pub(crate) fn set_tray_monitor(app: tauri::AppHandle, enabled: bool) {
 }
 
 pub(crate) fn app_icon_rgba() -> (Vec<u8>, u32, u32) {
-    const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+    const ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
     let decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG));
     if let Ok(mut reader) = decoder.read_info() {
         let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];

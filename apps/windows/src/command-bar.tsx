@@ -13,7 +13,7 @@ import { routeSessionPhrase } from "./listen-rules";
 import { VOICE_BANDS } from "./voice-meter";
 import { playCue } from "./sound-manager";
 import { playCloudTts, stopCloudTts } from "./tts-player";
-import { defaults, type ExecutionMode, type Preferences } from "./preferences";
+import { defaults, type ExecutionMode, type Preferences } from "./app/preferences";
 import { variants } from "@/motion/tokens";
 import type {
   ConfirmRequest,
@@ -405,7 +405,7 @@ export function CommandBar() {
             }
           } else if (e.type === "action-start") {
             const kind=e.line.trim().split(/\s+/)[0];
-            const labels:Record<string,string>={open_app:"Abriendo aplicación",open_url:"Abriendo enlace",drag:"Arrastrando",move:"Moviendo cursor",click:"Haciendo clic",double:"Haciendo doble clic",type:"Escribiendo",press:"Pulsando tecla",scroll:"Desplazando",wait:"Esperando",open:"Abriendo",say:"Preparando respuesta",done:"Finalizando"};
+            const labels:Record<string,string>={create_file:"Creando archivo",open_file:"Abriendo vista protegida",open_app:"Abriendo aplicación",open_url:"Abriendo enlace",drag:"Arrastrando",move:"Moviendo cursor",click:"Haciendo clic",double:"Haciendo doble clic",type:"Escribiendo",press:"Pulsando tecla",scroll:"Desplazando",wait:"Esperando",open:"Abriendo",say:"Preparando respuesta",done:"Finalizando"};
             setActivity(labels[kind]||"Ejecutando acción");
           } else if (e.type === "action-result") {
             setSteps(old => updateResult(old, e.cmd_id, e.ok));

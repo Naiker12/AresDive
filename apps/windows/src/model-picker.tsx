@@ -12,7 +12,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { providerCatalog } from "./provider-picker";
-import type { Preferences } from "./preferences";
+import type { Preferences } from "./app/preferences";
 
 type Result = {
   scope: string;

@@ -59,7 +59,7 @@ const ROWS: CompareEntry[] = [
     id: "models",
     icon: Cpu,
     label: "Modelos y voz",
-    ares: "28 proveedores reales (OpenAI, Anthropic, Gemini, DeepSeek, Groq…) o local (Ollama, LM Studio, vLLM, Whisper)",
+    ares: "8 proveedores (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Ollama, LM Studio y API compatible), más Whisper local",
     other: "Solo la familia de modelos del proveedor",
   },
   {

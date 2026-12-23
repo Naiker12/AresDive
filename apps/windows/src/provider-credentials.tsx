@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import type { Preferences } from "./preferences";
+import type { Preferences } from "./app/preferences";
 
 export type PendingKeyAction =
   | { kind: "save"; profile: Preferences; key: string }
