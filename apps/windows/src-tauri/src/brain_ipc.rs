@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Mutual HMAC-SHA256 authentication and child-process lifecycle for the local brain.
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};

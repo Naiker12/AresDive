@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Live adapters and frame buffering with a stable package API."""
 from . import live as _implementation
 

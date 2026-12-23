@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

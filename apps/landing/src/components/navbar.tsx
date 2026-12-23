@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useState } from "react";
 import { motion, useScroll, useSpring } from "motion/react";
 import { Menu, X } from "lucide-react";

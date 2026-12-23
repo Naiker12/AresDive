@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 export type StepStatus = "pending" | "running" | "done" | "failed";
 export type TaskStep = { id: string; line: string; label?: string; status: StepStatus };
 type TargetPhase = "proposed" | "approved" | "acting" | "done" | "rejected";

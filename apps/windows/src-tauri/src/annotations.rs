@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Visual guidance annotations rendered on the click-through `pointer-layer` window.
 //! Zero-execution, informational only: arrow, circle, highlight, point, note, and clear.
 use crate::observe::ElementRect;

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /**
  * Pure finite-state machine for gesture control.
  * States: off -> idle -> active <-> dragging.

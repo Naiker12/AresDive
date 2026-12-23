@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Isolated local voice worker. Only install mode is allowed to fetch files."""
 import hashlib
 import io

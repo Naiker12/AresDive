@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use crate::brain_ipc::{connect_and_auth, BrainProcess};
 use crate::privacy::{ensure_consent, is_local_provider, SessionEgress};
 use crate::settings::Preferences;

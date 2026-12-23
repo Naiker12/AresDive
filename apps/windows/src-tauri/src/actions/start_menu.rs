@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Resolve trusted Start Menu shortcuts once. Model input is only an index key.
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::Mutex,
 };
 use windows::{
     core::{Interface, PCWSTR},
@@ -152,33 +154,70 @@ fn scan(dir: &Path, depth: usize, index: &mut BTreeMap<String, Option<PathBuf>>)
     }
 }
 
+static INDEX: Mutex<Option<BTreeMap<String, Option<PathBuf>>>> = Mutex::new(None);
+
+fn build_index() -> BTreeMap<String, Option<PathBuf>> {
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let mut index = BTreeMap::new();
+    for (env, relative) in [
+        ("APPDATA", "Microsoft/Windows/Start Menu/Programs"),
+        ("ProgramData", "Microsoft/Windows/Start Menu/Programs"),
+    ] {
+        if let Some(root) = std::env::var_os(env) {
+            scan(&PathBuf::from(root).join(relative), 0, &mut index);
+        }
+    }
+    if initialized {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+    index
+}
+
+fn with_index<T>(refresh: bool, f: impl FnOnce(&BTreeMap<String, Option<PathBuf>>) -> T) -> T {
+    let mut guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    if refresh || guard.is_none() {
+        *guard = Some(build_index());
+    }
+    f(guard.as_ref().expect("start menu index initialized"))
+}
+
+pub(crate) fn search_in_index(
+    index: &BTreeMap<String, Option<PathBuf>>,
+    query: &str,
+    limit: usize,
+) -> Vec<String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || limit == 0 || q.contains(['/', '\\', ':']) || blocked(&q) {
+        return Vec::new();
+    }
+    index
+        .iter()
+        .filter_map(|(name, target)| {
+            // Skip ambiguous duplicates (None) and blocked entries; never expose raw paths.
+            if target.is_none() || blocked(name) {
+                return None;
+            }
+            name.contains(&q).then(|| name.clone())
+        })
+        .take(limit)
+        .collect()
+}
+
+pub(crate) fn search(query: &str, refresh: bool, limit: usize) -> Vec<String> {
+    if query.contains(['/', '\\', ':']) || blocked(query) {
+        return Vec::new();
+    }
+    with_index(refresh, |index| search_in_index(index, query, limit))
+}
+
 pub(crate) fn lookup(name: &str) -> Option<PathBuf> {
-    static INDEX: OnceLock<BTreeMap<String, Option<PathBuf>>> = OnceLock::new();
     if name.contains(['/', '\\', ':']) || blocked(name) {
         return None;
     }
-    INDEX
-        .get_or_init(|| {
-            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-            let mut index = BTreeMap::new();
-            for (env, relative) in [
-                ("APPDATA", "Microsoft/Windows/Start Menu/Programs"),
-                ("ProgramData", "Microsoft/Windows/Start Menu/Programs"),
-            ] {
-                if let Some(root) = std::env::var_os(env) {
-                    scan(&PathBuf::from(root).join(relative), 0, &mut index);
-                }
-            }
-            if initialized {
-                unsafe {
-                    CoUninitialize();
-                }
-            }
-            index
-        })
-        .get(&name.trim().to_lowercase())
-        .cloned()
-        .flatten()
+    let key = name.trim().to_lowercase();
+    with_index(false, |index| index.get(&key).cloned().flatten())
 }
 
 pub(crate) fn launch(
@@ -248,6 +287,20 @@ fn same_process_path(pid: u32, path: &Path) -> bool {
             .canonicalize()
             .is_ok_and(|p| p == path)
     }
+}
+
+#[test]
+fn search_filters_blocked_and_ambiguous_entries() {
+    let mut index = BTreeMap::new();
+    index.insert("calculadora plus".into(), Some(PathBuf::from(r"C:\Apps\calcplus.exe")));
+    index.insert("calculadora dup".into(), None);
+    index.insert("calendario".into(), Some(PathBuf::from(r"C:\Apps\calendar.exe")));
+    index.insert("cmd".into(), Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")));
+    let found = search_in_index(&index, "cal", 10);
+    assert_eq!(found, vec!["calculadora plus", "calendario"]);
+    assert!(search_in_index(&index, "cmd", 10).is_empty());
+    assert!(search_in_index(&index, r"C:\Apps", 10).is_empty());
+    assert_eq!(search_in_index(&index, "cal", 1).len(), 1);
 }
 
 #[test]

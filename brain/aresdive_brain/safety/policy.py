@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Conservative policy gate with anti-homoglyph / invisible-character risk detection."""
 import re
 import unicodedata
@@ -78,9 +80,9 @@ class Verdict:
     reason: str
 
 
-READ_ONLY = frozenset({'say', 'note', 'done', 'task', 'wait', 'point', 'circle', 'arrow', 'highlight', 'clear'})
+READ_ONLY = frozenset({'say', 'note', 'done', 'task', 'wait', 'point', 'circle', 'arrow', 'highlight', 'clear', 'list_windows', 'find_app', 'find_files'})
 REVERSIBLE = frozenset({'open_app', 'open_url', 'scroll', 'move'})
-GUI = frozenset({'click', 'double', 'drag', 'type', 'press', 'hold', 'release', 'focus', 'select', 'open', 'create_file', 'open_file'})
+GUI = frozenset({'click', 'double', 'drag', 'type', 'press', 'hold', 'release', 'focus', 'focus_window', 'select', 'open', 'create_file', 'open_file', 'read_file', 'remember', 'forget'})
 
 
 def normalize(line: str, target: Target) -> Action:
@@ -92,19 +94,29 @@ def evaluate(action: Action, user_intent: str, blocked_apps: frozenset[str] = fr
              suggested_risk: Risk = Risk.R0) -> Verdict:
     # Verify the normalized representation; a caller cannot relabel a command.
     try:
-        parsed_kind, _ = parse_line(action.line)
+        parsed_kind, parsed_arg = parse_line(action.line)
     except ValueError:
         return Verdict(Risk.R3, Decision.DENY, 'Comando inválido.')
     if parsed_kind != action.kind or action.origin not in {'user', 'screen', 'tool'}:
         return Verdict(Risk.R3, Decision.DENY, 'Acción o procedencia inválida.')
     if action.target.app and action.target.app.casefold() in blocked_apps:
         return Verdict(Risk.R3, Decision.DENY, 'Aplicación bloqueada.')
+    if action.kind == 'focus_window' and blocked_apps:
+        requested = parsed_arg.strip().casefold()
+        if requested in blocked_apps or f'{requested}.exe' in blocked_apps:
+            return Verdict(Risk.R3, Decision.DENY, 'Aplicación bloqueada.')
     if action.kind == 'run_program' or action.kind not in READ_ONLY | REVERSIBLE | GUI:
         return Verdict(Risk.R3, Decision.DENY, 'Ejecución de código o acción no permitida.')
     if not user_intent.strip():
         return Verdict(Risk.R3, Decision.DENY, 'Falta la intención del usuario.')
     if action.kind in {'create_file', 'open_file'}:
         return Verdict(Risk.R2, Decision.CONFIRM, '¿Confirmas crear este archivo en Documentos/AresDive?' if action.kind == 'create_file' else '¿Confirmas abrir la vista protegida de este archivo?')
+    if action.kind == 'read_file':
+        return Verdict(Risk.R2, Decision.CONFIRM, '¿Confirmas leer este archivo y enviarlo al modelo?')
+    if action.kind == 'remember':
+        return Verdict(Risk.R2, Decision.CONFIRM, '¿Confirmas guardar esto en tu memoria local?')
+    if action.kind == 'forget':
+        return Verdict(Risk.R2, Decision.CONFIRM, '¿Confirmas olvidar este dato de tu memoria local?')
     sensitive = is_high_risk_text(action.line) or is_high_risk_text(user_intent)
     if sensitive and action.kind in REVERSIBLE | GUI:
         floor = Risk.R3

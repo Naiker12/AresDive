@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /**
  * Pure state-routing, queueing, and quota rules for hands-free session mode.
  * Security invariant: voice input can NEVER approve a confirmation prompt.

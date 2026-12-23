@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 export type TrailMode = "off" | "short" | "long";
 export function trailLength(mode: string | undefined, reducedMotion: boolean): number {
   if (reducedMotion || mode === "off") return 0;

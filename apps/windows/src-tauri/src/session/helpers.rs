@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use super::*;
 
 pub(crate) fn envelope(kind: &str) -> Value {
@@ -45,7 +47,10 @@ pub(crate) fn is_informational(line: &str) -> bool {
 }
 
 pub(crate) fn is_drive_allowed(line: &str) -> bool {
-    open::is_launch(line) || crate::create_file::parse(line).is_ok() || input::validate_command(line).is_ok()
+    open::is_launch(line)
+        || crate::create_file::parse(line).is_ok()
+        || input::validate_command(line).is_ok()
+        || crate::context::is_context_command(line)
 }
 
 pub(crate) fn matches_approval(command: &Value, approval: &Value) -> bool {

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Per-task and daily token limits, independent of provider behavior."""
 from dataclasses import dataclass, field
 from datetime import date

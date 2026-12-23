@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Single source of truth for supported provider metadata."""
 # Single source of truth for provider routing, metadata, and UI catalog.
 # Adding a new provider only requires adding an entry here and re-running

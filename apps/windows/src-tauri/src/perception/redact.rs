@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use windows::{
     Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
     Media::{FaceAnalysis::FaceDetector, Ocr::OcrEngine},

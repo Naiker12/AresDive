@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! One writer per Windows user. The file can remain after a crash: only the
 //! open handle owns the lock, so no stale PID or lock-file cleanup is needed.
 use std::fs::{File, OpenOptions};

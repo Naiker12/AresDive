@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Shared test helper for mutual HMAC WebSocket handshakes."""
 from __future__ import annotations
 

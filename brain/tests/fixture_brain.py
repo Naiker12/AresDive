@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Disposable deterministic brain for the native FixtureApp integration test."""
 import asyncio
 import sys

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use super::*;
 
 pub(super) fn run() {
@@ -314,6 +316,12 @@ pub(super) fn run() {
                     dock::remember_bar_position(position.x, position.y);
                 }
             }
+            if window.label() == "actions" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
             if window.label() == "main" || window.label() == "settings" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -353,6 +361,10 @@ pub(super) fn run() {
             privacy::revoke_provider_consent,
             history::load_history,
             history::clear_history,
+            context::files::clear_file_index,
+            context::memory::load_memory,
+            context::memory::delete_memory_entry,
+            context::memory::clear_memory,
             dictate::handle_dictation,
             app_context::active_app_context,
             desktop::install_ollama,

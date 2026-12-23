@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import time
@@ -45,6 +47,7 @@ class TaskStart(Base):
     frame_epoch: int = Field(default=0, ge=0)
     observation: list[ObservedElement] = Field(default_factory=list, max_length=100)
     screenshot: str | None = Field(default=None, max_length=2_000_000)
+    context: str | None = Field(default=None, max_length=2048)
 
     @model_validator(mode="after")
     def require_bound_target_for_active_mode(self):
@@ -72,6 +75,7 @@ class CommandResult(Base):
     ok: bool
     new_target: Target | None = None
     error: str | None = None
+    result: str | None = Field(default=None, max_length=8192)
     app_response_ms: float | None = None
     frame_epoch: int | None = Field(default=None, ge=0)
     observation: list[ObservedElement] | None = Field(default=None, max_length=100)

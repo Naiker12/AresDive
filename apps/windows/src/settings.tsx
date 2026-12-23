@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { ToggleGroup } from "radix-ui";
 import { AppearanceSettings } from "./features/settings/AppearanceSettings";
 import { useModelCatalog } from "./model-picker";
@@ -28,6 +30,7 @@ import {
   Square,
   Check,
   Volume2,
+  FileText,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -136,11 +139,16 @@ export function Settings() {
     };
   };
   const [privacy, setPrivacy] = useState<PrivacySummary | null>(null);
+  type MemoryEntry = { id: string; fact: string; at: number };
+  const [memoryItems, setMemoryItems] = useState<MemoryEntry[]>([]);
   const refreshPrivacy = () => {
     if (!isTauri()) return;
     void invoke<PrivacySummary>("privacy_summary")
       .then(setPrivacy)
       .catch(() => setPrivacy(null));
+    void invoke<MemoryEntry[]>("load_memory")
+      .then(setMemoryItems)
+      .catch(() => setMemoryItems([]));
   };
   useEffect(() => {
     if (tab === "privacy") refreshPrivacy();
@@ -180,6 +188,17 @@ export function Settings() {
   const [speaking, setSpeaking] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [newExcluded, setNewExcluded] = useState("");
+  const [newFolder, setNewFolder] = useState("");
+  const addIndexedFolder = () => {
+    const clean = newFolder.trim();
+    if (!clean) return;
+    if (draft.indexed_folders.some((f) => f.toLowerCase() === clean.toLowerCase())) {
+      setNewFolder("");
+      return;
+    }
+    change("indexed_folders", [...draft.indexed_folders, clean]);
+    setNewFolder("");
+  };
   const addExcludedApp = () => {
     const clean = newExcluded.trim();
     if (!clean) return;
@@ -1198,6 +1217,123 @@ export function Settings() {
                   La vista previa permanece en el equipo. Los campos de
                   contraseña detectados bloquean la captura.
                 </FieldDescription>
+              </Section>
+              <Section title="Índice de archivos local" icon={FileText}>
+                <Row label="Carpetas permitidas">
+                  <span>
+                    {draft.indexed_folders.length === 0
+                      ? "Desactivado"
+                      : `${draft.indexed_folders.length} activas`}
+                  </span>
+                </Row>
+                <div className="excluded-manager">
+                  <div className="actions">
+                    <input
+                      id="indexed-folders"
+                      aria-label="Añadir carpeta permitida"
+                      placeholder="C:\Users\tu_usuario\Documents"
+                      value={newFolder}
+                      onChange={(e) => setNewFolder(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addIndexedFolder();
+                        }
+                      }}
+                    />
+                    <Button variant="outline" onClick={addIndexedFolder}>
+                      Añadir
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        if (!isTauri()) return;
+                        void invoke<number>("clear_file_index")
+                          .then((count) => toast.success(`Índice limpiado (${count} entradas)`))
+                          .catch(() => toast.error("No se pudo limpiar el índice"));
+                      }}
+                    >
+                      Limpiar índice
+                    </Button>
+                  </div>
+                  {draft.indexed_folders.length > 0 && (
+                    <div className="excluded-chips">
+                      {draft.indexed_folders.map((folder) => (
+                        <span key={folder} className="excluded-chip">
+                          {folder}
+                          <button
+                            type="button"
+                            aria-label={`Quitar ${folder}`}
+                            onClick={() =>
+                              change(
+                                "indexed_folders",
+                                draft.indexed_folders.filter((item) => item !== folder),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <FieldDescription>
+                  Apagado hasta que añadas carpetas. Excluye automáticamente .env, llaves, .ssh,
+                  perfiles de navegador y gestores de contraseñas. Leer un archivo siempre pide
+                  confirmación y usa un ID interno, nunca rutas libres.
+                </FieldDescription>
+              </Section>
+              <Section title="Memoria local" icon={History}>
+                <Row label="Recuerdos guardados">
+                  <div className="actions">
+                    <span>{memoryItems.length} activos</span>
+                    <Button
+                      variant="outline"
+                      disabled={memoryItems.length === 0}
+                      onClick={() => {
+                        if (!isTauri()) return;
+                        void invoke<boolean>("clear_memory")
+                          .then(() => {
+                            setMemoryItems([]);
+                            toast.success("Memoria borrada");
+                          })
+                          .catch(() => toast.error("No se pudo borrar la memoria"));
+                      }}
+                    >
+                      Borrar memoria
+                    </Button>
+                  </div>
+                </Row>
+                {memoryItems.length > 0 ? (
+                  <div className="excluded-chips">
+                    {memoryItems.map((item) => (
+                      <span key={item.id} className="excluded-chip">
+                        {item.fact}
+                        <button
+                          type="button"
+                          aria-label={`Olvidar ${item.fact}`}
+                          onClick={() => {
+                            if (!isTauri()) return;
+                            void invoke<boolean>("delete_memory_entry", { id: item.id })
+                              .then((deleted) => {
+                                if (deleted) {
+                                  setMemoryItems((prev) => prev.filter((m) => m.id !== item.id));
+                                }
+                              })
+                              .catch(() => toast.error("No se pudo borrar el recuerdo"));
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <FieldDescription>
+                    No hay recuerdos guardados. Solo se añaden cuando confirmas «remember» y se cifran con DPAPI en este equipo.
+                  </FieldDescription>
+                )}
               </Section>
               <Section title={t("sec_audio_privacy")} icon={Mic}>
                 <Row label="Micrófono solo al mantener pulsado"><Switch disabled={draft.listen_mode === "session"} aria-label="Micrófono solo al mantener pulsado" checked={draft.hold && draft.listen_mode !== "session"} onCheckedChange={v=>change("hold",v)}/></Row>

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Lightweight active-application context detection for smart dictation and safety hints.
 use serde::Serialize;
 

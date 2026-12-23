@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 export const TOTAL_ONBOARDING_STEPS = 6;
 
 export function clampOnboardingStep(step: number): number {

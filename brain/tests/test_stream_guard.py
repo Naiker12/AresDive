@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 from aresdive_brain.policy import is_high_risk_text

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Per-(provider, endpoint) consent tracking and real session egress counters.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

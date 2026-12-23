@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { advanceAxis, cssTarget, driveSample, pointerTransition, rippleEnabled, trailLength, type PointerStep } from "./pointer-options";

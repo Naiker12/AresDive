@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! UIA worker operations. The Tauri process invokes these in a short-lived child,
 //! so a blocked UI Automation provider can be terminated by cancelling the child.
 use serde::{Deserialize, Serialize};

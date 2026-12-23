@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AgentMark } from "@/components/agent-mark";

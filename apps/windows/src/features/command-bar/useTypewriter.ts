@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useState } from "react";
 
 export const TYPEWRITER_CHARS_PER_SEC = 200;

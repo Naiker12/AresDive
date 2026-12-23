@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Task history stored in the app config directory, encrypted with Windows DPAPI.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(plain.len()).map_err(|_| "Historial demasiado grande.")?,
         pbData: plain.as_ptr() as *mut u8,
@@ -51,7 +53,7 @@ fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(encrypted)
 }
 
-fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(cipher.len()).map_err(|_| "Historial corrupto.")?,
         pbData: cipher.as_ptr() as *mut u8,
@@ -179,6 +181,50 @@ pub fn append_entry<R: tauri::Runtime>(
     );
     entries.truncate(MAX_HISTORY_ENTRIES);
     write_to_path(&path, &entries)
+}
+
+pub(crate) fn related_recent<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    query: &str,
+    limit: usize,
+) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let Ok(prefs) = crate::settings::load_preferences(app.clone()) else {
+        return Vec::new();
+    };
+    if !prefs.history_enabled {
+        return Vec::new();
+    }
+    let _ = purge_for_preferences(app, prefs.history_enabled, prefs.history_days);
+    let Ok(path) = history_path(app) else {
+        return Vec::new();
+    };
+    let Ok(entries) = read_from_path(&path) else {
+        return Vec::new();
+    };
+    let q_tokens: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.chars().count() >= 3)
+        .map(str::to_string)
+        .collect();
+    if q_tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, usize, String)> = entries
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| {
+            let low = entry.text.to_lowercase();
+            let hits = q_tokens.iter().filter(|t| low.contains(t.as_str())).count();
+            (hits > 0 && !low.eq_ignore_ascii_case(query.trim()))
+                .then(|| (hits, idx, crate::observe::sanitize_element_name(&entry.text)))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().take(limit).map(|(_, _, text)| text).collect()
 }
 
 #[tauri::command]

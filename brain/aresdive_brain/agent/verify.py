@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Post-done verification helper ported from Benson's CompletionCheck.cs (MIT)."""
 from __future__ import annotations
 

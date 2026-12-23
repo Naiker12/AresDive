@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Tests for model_catalog.py HTTP error classification, User-Agent, retry, and secret scrubbing."""
 from __future__ import annotations
 

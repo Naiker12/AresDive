@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Thread-safe ring buffer of timestamped screen frames and perceptual change gate.
 
 Adapted for Windows/AresDive from Freefall's `capture/ring.py` and `capture/gate.py`

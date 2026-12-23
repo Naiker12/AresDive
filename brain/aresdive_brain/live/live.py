@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Opt-in Live/Realtime session adapters and policy-gate bridge (E6).
 
 Ports Freefall's Gemini Live (`BidiGenerateContent`) and OpenAI Realtime

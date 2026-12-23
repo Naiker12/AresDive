@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use super::*;
 
 #[tauri::command]
@@ -585,8 +587,10 @@ pub(crate) fn resize_command_bar(
 }
 
 pub(crate) fn align_notice(app: &tauri::AppHandle) {
-    if let Some(n) = app.get_webview_window("notice") {
-        if n.is_visible().unwrap_or(false) { let _ = dock::position_auxiliary(app, &n); }
+    for label in ["notice", "actions"] {
+        if let Some(w) = app.get_webview_window(label) {
+            if w.is_visible().unwrap_or(false) { let _ = dock::position_auxiliary(app, &w); }
+        }
     }
 }
 

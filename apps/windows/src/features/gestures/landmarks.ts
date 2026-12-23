@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /** Normalized landmark helpers for MediaPipe's 21-point hand model. */
 export interface Landmark {
   x: number;

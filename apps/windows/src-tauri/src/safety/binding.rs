@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Bind a single approved policy decision to a single isolated UIA action.
 use crate::executor::{self, Action, Target, WorkerRequest};
 use serde_json::Value;
@@ -161,6 +163,10 @@ fn reversible_actions_exclude_clicks_text_and_arbitrary_launches() {
         "press ENTER",
         "move 1",
         r#"open_app "cmd.exe""#,
+        r#"focus_window "navegador""#,
+        r#"read_file "f1""#,
+        r#"remember "prefiero oscuro""#,
+        r#"forget "oscuro""#,
     ] {
         assert!(!reversible(line));
     }

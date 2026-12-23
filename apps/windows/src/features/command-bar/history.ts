@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /**
  * Secret-filtered 30-entry command history inspired by Benson's StatusPillWindow.cs (MIT).
  */

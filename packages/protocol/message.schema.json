@@ -109,6 +109,19 @@
           "default": null,
           "title": "Error"
         },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result"
+        },
         "app_response_ms": {
           "anyOf": [
             {
@@ -792,6 +805,19 @@
           ],
           "default": null,
           "title": "Screenshot"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context"
         }
       },
       "required": [

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Structured agent loop helpers: tool schema, prompts, streaming and checks."""
 from .loop import BatchStreamProcessor, BatchStreamResult
 from .prompts import AGENT_SYSTEM_PROMPT

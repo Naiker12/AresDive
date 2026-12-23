@@ -1,203 +1,197 @@
 # AresDive
 
-AresDive es un asistente de voz para Windows. Combina una barra flotante, transcripción de voz, un proveedor de IA y acciones sobre una ventana elegida. La aplicación conserva las confirmaciones para las acciones reales y dispone de una parada de emergencia.
+Asistente de voz y automatización para Windows desarrollado por **Naiker Codes** ([naiker.codes](https://naiker.codes)) bajo la [Licencia MIT](LICENSE). Combina una barra flotante, transcripción local o remota, rutas locales instantáneas sin IA, contexto acotado del sistema, gestos opcionales con cámara y confirmaciones obligatorias para las acciones que modifican el equipo.
 
-> El proyecto está en desarrollo. Las capacidades y límites que se describen aquí corresponden al código actual. Comprueba las políticas del proveedor antes de enviarle información.
+> Proyecto en desarrollo activo (`v0.1.3`). Todas las capacidades, cifras y comparaciones de este documento reflejan únicamente lo verificable en el código actual. No se publican afirmaciones de velocidad de red sin medirlas.
 
 ![Barra flotante real de AresDive en Windows](docs/images/barra-flotante.png)
 
-*Captura real de la barra flotante actual con el logo animado de AresDive, campo de órdenes, micrófono y acceso a Configuración.*
+*Captura real de la barra flotante de AresDive con el logo animado, entrada de órdenes, micrófono y acceso a Configuración.*
 
 ![Captura real del panel de configuración de AresDive](docs/images/configuracion-panel.png)
 
-*Captura real del panel de Configuración actual (modo automático único, sin selector de modos).*
+*Captura real del panel de Configuración actual.*
+
+## Descarga e información del proyecto
+
+- **Repositorio:** https://github.com/Naiker12/AresDive
+- **Página web / landing:** https://naiker12.github.io/AresDive/
+- **Última release (Windows):** [v0.1.3 en GitHub Releases](https://github.com/Naiker12/AresDive/releases/latest) (instalador NSIS con sidecar independiente `aresdive-brain.exe`, sin necesidad de instalar Python aparte).
+- **Sitio del autor:** [naiker.codes](https://naiker.codes)
+- **Seguridad:** [SECURITY.md](SECURITY.md) · **Modelo de amenazas:** [docs/threat-model.md](docs/threat-model.md)
+
+## Tabla de comparación
+
+Comparación basada estrictamente en capacidades verificables en el repositorio de cada proyecto. **No se comparan latencias de red ni de modelo** porque todavía no se han medido en condiciones idénticas.
+
+| Capacidad | AresDive (`v0.1.3`) | Flujo manual / dictado simple | Agente GUI genérico sin capa de política |
+|---|---|---|---|
+| Plataforma principal | Windows 10/11 (Tauri + Rust + FastAPI) | Windows | Variable |
+| Licencia | MIT ([LICENSE](LICENSE)) | — | Variable (frecuentemente propietario) |
+| Proveedores de IA | 8 integrados (nube + locales + API compatible) | Ninguno | Suele depender de 1 proveedor |
+| Órdenes locales sin llamar al modelo | Sí (`dictate/parser.rs` + `brain/intent.py`: abrir apps, cambiar ventana, copiar, parar, referencias) | No | No |
+| Riesgo por niveles y confirmación de un solo uso | Sí (`R0` lectura, `R1` reversible, `R2`/`R3` confirmación obligatoria vinculada a ventana) | Manual | Raro o solo diálogo global |
+| Anti-homoglifos y bloqueo de contraseñas | Sí (detección ES/EN + bloqueo UIA) | No | Variable |
+| Control de contexto local (`ContextService`) | Sí: ventanas (`list_windows`/`focus_window`), apps menú Inicio (`find_app`), archivos por ID (`find_files`/`read_file`), tope ~2.000 tokens | No | Suele enviar rutas o capturas sin tope |
+| Índice de archivos con exclusiones | Apagado por defecto; excluye `.env`, `.ssh`, navegadores y gestores de contraseñas; solo IDs opacos | — | Frecuente acceso a rutas libres |
+| Memoria persistente cifrada | Sí (`memory.dpapi` con Windows DPAPI, rechaza secretos, editable/borrable en Ajustes) | No | Frecuentemente en la nube sin cifrado local |
+| Gestos con cámara 100 % locales | Opcional (MediaPipe WASM, sin enviar cuadros, parada por puño y watchdog 500 ms) | No | No |
+| Modo en vivo (audio + pantalla) | Opcional (`/live`: Gemini Live / OpenAI Realtime con consentimiento por sesión) | No | Variable |
+| Vista protegida para archivos generados | Sí (`.html`/`.svg` en `Documentos/AresDive`, sin scripts ni recursos remotos) | No | No |
+| Ejecución de shell arbitraria (`cmd`/`powershell`) | **Bloqueada** (no se portan `shell`, `cdp_eval`, ni instaladores) | — | A menudo expuesta |
+| Actualizaciones verificadas | GitHub Releases + `SHA-256` en tiempo constante (firma Authenticode pendiente) | — | Variable |
+| Parada de emergencia física | Doble `Esc` + detección de ratón físico + botón Detener | Manual | Variable |
+
+> Sobre **Freefall** y **Benson**: AresDive tomó ideas de arquitectura (escáner de streaming de acciones, presupuesto de turnos ampliable, política de capturas y detección anti-homoglifos). A diferencia de Benson, AresDive **no expone** `shell`, `cdp_eval`, tareas programadas ni servidor MCP para mantener reducida la superficie de riesgo. Los avisos de terceros se conservan en la sección [Licencia](#licencia).
 
 ## Cómo funciona
 
 ```mermaid
 flowchart LR
-    U[Usuario] -->|voz| B[Barra de AresDive]
-    B -->|audio en memoria| V[Reconocimiento de voz]
-    V -->|texto| C[Cliente Windows · Tauri y Rust]
-    C -->|WebSocket local autenticado| S[Brain · FastAPI]
-    S -->|petición| P[Proveedor de IA]
-    P -->|comandos| S
-    S -->|estado y confirmaciones| C
-    C -->|acciones aprobadas| W[Ventana seleccionada]
-    C -->|respuesta opcional| T[Voz de Windows]
-    C --> B
+    U[Usuario · voz o texto] --> B[Barra flotante]
+    B --> L{¿Orden local?}
+    L -- sí --> I[intent.py / dictate]
+    I --> R[Política de riesgo]
+    L -- no --> X[ContextService local]
+    X --> S[Brain · FastAPI]
+    S --> P[Proveedor de IA]
+    P --> R
+    R -->|R0/R1 o R2/R3 confirmado| H[Manos · Rust / UIA / Input]
+    G[Cámara · MediaPipe local] --> H
+    E[Doble Esc / ratón físico] -.detiene.-> H
 ```
 
-La transcripción puede usar Whisper local instalado por el usuario, OpenAI, Groq o un servidor compatible. Los motores remotos reciben el audio. El proveedor de tareas recibe la transcripción y, en los modos con observación, nombres y tipos de controles de la ventana elegida.
+1. **Ruta rápida local (`intent.py` + `dictate/parser.rs`):** órdenes claras como «Abre la calculadora», «Para», «Cópialo» o «Ábrelo» (usando `SessionReferences` de la sesión) se resuelven sin llamar al modelo, pasando igualmente por la misma política de confirmación cuando corresponde.
+2. **Contexto acotado (`ContextService`, fases 1–4):**
+   - **Ventanas y apps:** `list_windows`, `find_app` (refresca el índice del menú Inicio sin reiniciar) y `focus_window` (requiere confirmación `R2` y coincidencia única).
+   - **Archivos (apagado por defecto):** `find_files` y `read_file` por ID opaco (`f1`, `f2`, …), nunca rutas libres, excluyendo `.env`, llaves, `.ssh`, perfiles de navegador y gestores de contraseñas. `read_file` exige confirmación `R2`.
+   - **Memoria e historial:** `remember` y `forget` cifrados con Windows DPAPI (`memory.dpapi`, rechaza secretos y exige confirmación `R2`). Al iniciar una tarea solo se adjuntan los recuerdos y hasta 3 entradas relacionadas del historial (tope `2000` chars, marcados como `untrusted_data: true`).
+3. **Observación y ejecución segura:** intenta UI Automation primero y recurre a teclado/ratón en `Actuar`. Todas las coordenadas se mapean desde la imagen (máx. 1280 px) a píxeles reales de pantalla (`frame_map.rs`). Los campos de contraseña bloquean captura y escritura.
 
-## Funciones disponibles
+## Proveedores de IA integrados
 
-| Área | Funciones |
-| --- | --- |
-| Barra de voz | Ventana compacta, activación por micrófono o atajo, onda de audio, estados, actividad y confirmaciones. La transcripción parcial consulta fragmentos acumulados y la final inicia la tarea. |
-| Modelos | Selector de proveedores y consulta de catálogos cuando el servicio los ofrece. Permite introducir un identificador manual, configurar una URL, guardar la clave en Windows y probar la conexión. |
-| Voz y audio | Selección de micrófono, supresión de ruido, sensibilidad, fin por silencio, modo **Sesión continua** (manos libres, opcional y apagado por defecto), transcripción parcial, idioma, voz de Windows, dispositivo de salida, velocidad y volumen. |
-| Atajos | Combinaciones configurables para hablar, mostrar la barra, abrir ajustes, confirmar y cambiar temporalmente de modo. Doble Esc detiene la tarea. |
-| Privacidad | Captura local a petición, bloqueo ante campos de contraseña detectados o inspección incompleta, exclusiones por ejecutable y retención del historial. La vista previa puede ocultar rostros y texto detectados por Windows. |
-| General | Tema, transparencia, acento y cursor guía en vivo, tamaño y posición de la barra (**arriba por defecto**, configurable abajo), burbuja al ocultar, inicio con Windows, inicio en bandeja y notificaciones de tarea. |
-| Rendimiento | CPU y memoria del sistema y del proceso principal, GPU, NPU cuando Windows expone datos y tiempos de tarea y transcripción disponibles. Se puede cambiar la prioridad del proceso principal. |
+Los **8 proveedores** reales definidos en [`packages/protocol/providers.json`](packages/protocol/providers.json):
 
-Las consultas parciales de voz remota envían audio varias veces y pueden consumir cuota. Las máscaras visuales son aproximadas, pueden omitir contenido y se aplican a la vista previa y a las capturas enviadas al modelo cuando las activas. No modifican la ventana capturada ni eliminan datos de los nombres de controles enviados al proveedor. La captura se cancela si falla el análisis visual solicitado. La detección de rostros aún no se ha validado con un conjunto representativo de imágenes.
+| Proveedor | Tipo | Notas |
+|---|---|---|
+| OpenAI | Nube | Texto, visión y soporte opcional `/live` (`gpt-realtime`) |
+| Anthropic | Nube | Texto y visión |
+| Google Gemini | Nube | Texto, visión y soporte opcional `/live` (`gemini-live-1`) |
+| OpenRouter | Nube | Acceso unificado a múltiples modelos |
+| Groq | Nube | Inferencia rápida de texto y transcripción |
+| Ollama | Local | Opcional; requiere servicio instalado por separado |
+| LM Studio | Local | Opcional; requiere servidor local activo |
+| API compatible personalizada | Personalizado | Requiere URL HTTPS (HTTP solo en `localhost`) |
+
+Además, **Whisper local** está disponible como motor opcional de transcripción en CPU.
 
 ## Modos de trabajo
 
-```mermaid
-stateDiagram-v2
-    [*] --> Actuar
-    Actuar --> Observar: Dictar o escribir petición
-    Observar --> Planificar: Captura opcional + UI Automation
-    Planificar --> Confirmacion: Acción que modifica o sensible
-    Confirmacion --> Ejecutar: Aprobar acción
-    Confirmacion --> Detener: Rechazar o vencer
-    Planificar --> Ejecutar: Acción de lectura o reversible
-    Ejecutar --> [*]
+- **Dictar:** transcribe donde está el cursor o ejecuta órdenes locales directas sin IA.
+- **Actuar (por defecto):** observa la ventana elegida, usa UI Automation y luego teclado/ratón con política de riesgo `R0`–`R3`.
+- **En vivo (opcional):** conecta `/live` con Gemini Live u OpenAI Realtime enviando hasta 1 captura/s cuando cambia la pantalla y audio solo con permiso explícito por sesión.
+
+### Gestos con cámara (opcional)
+
+Apagado por defecto. Se activa en **Ajustes → Privacidad** con MediaPipe (`@mediapipe/tasks-vision`) **100 % local** sin enviar fotogramas:
+- **Palma 1 s:** activa el control · **Índice:** mueve el cursor.
+- **Pellizco índice:** clic / doble clic / arrastre sostenido · **Pellizco medio:** clic derecho.
+- **Índice y medio vertical:** scroll · **Victoria (V) 1 s:** empezar a escuchar.
+- **Puño 0,5 s:** detener y soltar todo · **Sin mano 2 s:** volver a reposo y soltar botones.
+
+## Medición local real (Fase 5)
+
+Medido en local con `.\.venv\Scripts\python tools/bench_speed.py --markdown` (sin red ni llamadas a proveedor):
+
+| Métrica | Valor |
+|---|---|
+| Parseo gramática p50 / p95 | 0.02 ms / 0.02 ms |
+| Policy gate p50 / p95 | 0.04 ms / 0.05 ms |
+| Enrutado local (batería de 20 tareas) | 9 local · 11 planificador · 0 aclarar |
+| Clasificación `intent.py` p50 / p95 | 0.01 ms / 0.02 ms |
+| Violaciones de seguridad | 0 |
+
+Para comparar modo texto contra `ARESDIVE_TOOL_CALLING=1` en las mismas 20 tareas con un proveedor real:
+
+```powershell
+$env:ARESDIVE_TIMINGS_PATH = "antes.jsonl"
+# ejecuta las 20 tareas en modo texto
+$env:ARESDIVE_TOOL_CALLING = "1"
+$env:ARESDIVE_TIMINGS_PATH = "despues.jsonl"
+# repite las 20 tareas
+.\.venv\Scripts\python tools/bench_speed.py --timings despues.jsonl --baseline antes.jsonl --markdown
 ```
 
-- **Dictar** transcribe y escribe donde estaba el cursor o ejecuta órdenes locales rápidas sin IA ni coste.
-- **Actuar** (modo por defecto) prueba primero UI Automation y, si hace falta, usa teclado y ratón. Las acciones de lectura y reversibles se ejecutan automáticamente; las que modifican contenido o son sensibles (enviar, borrar, pagar) piden confirmación.
-- **En vivo** usa `/live` con Gemini Live u OpenAI Realtime. Si el modelo elegido es de texto, el cliente usa `gemini-live-1` o `gpt-realtime` respectivamente. Activa el envío de capturas en Privacidad y acepta compartir la ventana al comenzar la sesión. Se envía la petición escrita o transcrita y hasta una captura por segundo cuando cambia la imagen. El micrófono continuo y las respuestas de voz se activan con un permiso adicional para esa sesión. El uso de audio e imágenes puede aumentar el coste. Pulsa Detener o doble Esc para finalizar.
+`ARESDIVE_TOOL_CALLING` permanece desactivado por defecto hasta completar esa comparativa real.
 
-En Windows, `open_app` admite Bloc de notas, Calculadora, Explorador de archivos y navegador. Al identificar la nueva ventana, AresDive transfiere la tarea, descarta las acciones pendientes del destino anterior y vuelve a observar la interfaz. Si no puede identificar el destino con seguridad, detiene la transferencia. Este mecanismo es común a los proveedores de texto. `open_url` abre direcciones HTTP o HTTPS sin credenciales.
+## Arquitectura del repositorio
 
-«Abre el Bloc de notas, escribe hola y guárdalo» también funciona localmente. Se crea un archivo nuevo en `Documentos\AresDive\Nota-<id>.txt` y se comprueba su contenido después de guardar.
-
-### Gestos opcionales
-
-En Ajustes → Privacidad, elige la cámara y pulsa Activar. Los cuadros de la cámara se procesan en el equipo con MediaPipe. Cierra la vista previa para apagar la cámara. Ajusta la zona útil y el umbral de pellizco con la cámara apagada.
-
-- Muestra la palma un segundo y apunta con el índice para mover el cursor.
-- Pellizca con el índice para hacer clic, dos veces para doble clic o mantén el pellizco para arrastrar. Usa el dedo medio para el clic derecho.
-- Mueve dos dedos en vertical para desplazarte. Mantén la V quieta un segundo para activar la escucha.
-- Cierra el puño medio segundo para detener el control. Si retiras la mano dos segundos se suelta el botón. El puntero por gestos se pausa durante las tareas. Las acciones sensibles requieren teclado o ratón físico.
-
-El control real requiere seleccionar una ventana y disponer de la parada global (doble Esc). La entrada física puede detener la automatización. Una acción que ya produjo un efecto no se puede deshacer automáticamente. Si activas el envío de capturas en Configuración, el modelo puede recibir una captura de la ventana objetivo (respetando el bloqueo de campos de contraseña y las máscaras opcionales); la captura se conserva entre turnos cuando la pantalla no cambia. Consulta [el modelo de amenazas](docs/threat-model.md) para conocer las restricciones.
-
-Para crear un diseño puedes pedir «Diseña una landing». El agente puede crear archivos `.html`, `.md`, `.txt` y `.svg` en **Documentos/AresDive**, sin sobrescribir. Crear y abrir requieren confirmaciones independientes; HTML y SVG se abren mediante una vista protegida sin scripts. Consulta el [informe de refuerzo y validación](docs/refuerzo-2026-12-23.md).
-
-## Requisitos
-
-- Windows 10 o Windows 11 con WebView2 y las dependencias de compilación de Tauri.
-- Node.js y npm para el cliente.
-- Rust y la toolchain de Windows para compilar Tauri.
-- Python 3.12 o posterior para el brain y sus dependencias.
-- Una clave y un modelo disponibles en el proveedor elegido, o un servidor local compatible.
+```text
+apps/windows/
+  src/                    Barra, Ajustes, onboarding (6 pasos), gestos, actualizador
+  src-tauri/src/
+    actions/              open, start_menu, create_file, executor, input, desktop
+    context/              apps, windows, files (por ID), memory (DPAPI)
+    perception/           observe, capture, redact, frame_map, app_context
+    safety/               binding, confirmation, privacy, stop_hook
+    session/              bucle de sesión, validaciones y re-observación
+    voice/                dictate, whisper
+    gestures/             recepción de eventos, watchdog 500 ms y movimiento de cursor
+brain/aresdive_brain/
+  agent/                  tools (execute_batch), prompts, streaming, budget, verify
+  providers/              catálogo de los 8 proveedores
+  safety/                 grammar, policy (anti-homoglifos y riesgo R0–R3)
+  live/                   adaptadores Gemini Live / OpenAI Realtime
+  intent.py               órdenes locales y referencias de sesión
+  orchestrator.py         bucle de tarea acotado
+  server.py               endpoints WebSocket autenticados (/ws, /live, /transcribe, /tts)
+packages/protocol/        esquema JSON, tipos TypeScript y catálogo compartidos
+apps/landing/             landing estática (React 19, Vite 6, Tailwind v4)
+tools/                    bench_speed.py y generate_protocol.py
+```
 
 ## Ejecutar en desarrollo
 
-Desde la raíz, crea el entorno de Python e inicia el brain. Usa un token local propio y mantenlo privado.
-
 ```powershell
+# 1. Brain local
 py -3 -m venv .venv
 .\.venv\Scripts\python -m pip install -e "brain[dev]"
-$env:ARESDIVE_TOKEN = "SUSTITUYE_POR_UN_TOKEN_LOCAL_PROPIO"
+$env:ARESDIVE_TOKEN = "SUSTITUYE_POR_UN_TOKEN_LOCAL_DE_AL_MENOS_32_BYTES"
 .\.venv\Scripts\aresdive-brain
-```
 
-En otra consola usa el mismo token y arranca el cliente.
-
-```powershell
+# 2. Cliente Windows (en otra consola con el mismo token)
 $env:ARESDIVE_TOKEN = "SUSTITUYE_POR_EL_MISMO_TOKEN"
 Set-Location apps/windows
 npm ci
 npm run tauri dev
 ```
 
-El brain escucha en `127.0.0.1:8765`. En **Configuración → Modelos**, selecciona el proveedor, introduce y guarda su clave y elige un modelo. El catálogo se consulta al introducir la clave cuando el proveedor ofrece una API de listado. Los ocho proveedores disponibles son OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Ollama, LM Studio y API compatible personalizada. La API personalizada requiere una URL. Whisper local sigue disponible para transcripción. **Probar conexión** puede consumir cuota.
+## Pruebas y verificación actual
 
-En **Voz y audio**, configura por separado el motor de reconocimiento y sus credenciales. El motor de voz y el modelo de tareas pueden ser distintos. Las claves se guardan en el Administrador de credenciales de Windows.
+Resultados de la última corrida local en Windows:
 
-### Bandeja y funcionamiento en segundo plano
+| Suite | Comando | Resultado |
+|---|---|---|
+| Brain (Python) | `.\.venv\Scripts\python -m pytest brain/tests -q` | **185 passed** |
+| Interfaz Windows (JS/TS) | `npm run build` && `npm test` (en `apps/windows`) | **Build OK · 38 passed** |
+| Cliente nativo (Rust) | `cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml` | **108 passed · 0 failed · 10 ignored** |
 
-Al ocultar la barra, AresDive sigue ejecutándose y muestra una burbuja flotante. Un clic en ella restaura la barra; la X visible al pasar el cursor cierra la aplicación. En **Configuración → General → Apariencia de la barra** puedes elegir dejar solo el icono de bandeja. Por defecto, un clic izquierdo en ese icono alterna la barra y la burbuja; el menú contextual permite abrir el panel, iniciar una tarea, abrir Configuración o salir. Si hay una tarea activa, Salir pide confirmación antes de detenerla.
+Las 10 pruebas Rust ignoradas requieren escritorio interactivo, voces SAPI, OCR o fixtures externos.
 
-En **Configuración → General** puedes elegir la posición superior o inferior de la barra y la burbuja, qué hace el clic izquierdo, iniciar directamente en la bandeja y, por separado, iniciar AresDive con Windows. Configuración se abre junto a la barra como un panel vertical independiente y ofrece un botón para alternar entre tamaño amplio y compacto. Permanecer en la bandeja es independiente del modo de ejecución **Actuar**, que determina cómo actúa el agente durante una tarea.
+## Limitaciones y pruebas manuales pendientes
 
-### Whisper local y Ollama
-
-En **Voz y audio → Reconocimiento de voz** selecciona **Whisper local** y uno de los modelos disponibles. El botón **Instalar** crea un entorno aislado y descarga el motor y el modelo. Requiere Python de 64 bits, el lanzador `py`, acceso a PyPI y Hugging Face y espacio libre. La transcripción local usa CPU. Seleccionar el motor no descarga el modelo.
-
-Para Ollama, instala y ejecuta el servicio por separado. En **Modelos**, selecciona Ollama y usa **Instalar modelo** cuando quieras solicitar la descarga. El listado muestra los modelos instalados. Otros servidores locales se administran con sus propias herramientas.
-
-## Arquitectura del repositorio
-
-```text
-apps/windows/             Cliente Tauri, interfaz React y backend Rust
-  src/                    Barra, configuración, voz y rendimiento
-  src-tauri/src/          Ventanas, proveedores, captura y acciones Windows
-brain/aresdive_brain/     Protocolo, políticas, proveedor y servicio FastAPI
-brain/tests/              Pruebas del brain
-packages/protocol/        Esquema y tipos compartidos
-packages/fixtures/        Aplicaciones de prueba
- docs/                    Diseño y modelo de amenazas
-```
-
-Las operaciones de observación y UI Automation se ejecutan en un trabajador limitado por tiempo. El cliente valida el destino y las confirmaciones antes de ejecutar acciones. Las respuestas del proveedor y los textos de la ventana se consideran datos no confiables.
-
-## Landing web
-
-El sitio de presentación vive en `apps/landing/` y es estático: no necesita servidor ni backend.
-
-- **Stack:** React 19, Vite 6, TypeScript, Tailwind CSS v4 y motion.
-- **Secciones:** Hero interactivo, proveedores compatibles (28 reales extraídos de packages/protocol/providers.json), captura real del panel de configuración, cómo funciona, estados del agente, casos de uso, historias, comparativa, código abierto, FAQ e instalación.
-- **Plataformas:** Windows 10/11 está disponible hoy. macOS, Linux y Android figuran como próximamente en el selector de descarga y no tienen instalador publicado.
-- **Descarga:** el botón del instalador está deshabilitado hasta publicar una release. Para activarlo, pega la URL directa del .exe o .msi en WINDOWS_DOWNLOAD_URL, dentro de `apps/landing/src/data/landing-content.ts`.
-- **Diseño:** Liquid Glass con refracción SVG y respaldo para prefers-reduced-transparency, logos oficiales de [SVGL](https://svgl.app/), fondos pintados y animaciones que respetan prefers-reduced-motion.
-
-```powershell
-Set-Location apps/landing
-npm ci
-npm run dev      # http://127.0.0.1:5173
-npm run build    # genera dist/ listo para Cloudflare Pages, Vercel, Netlify o GitHub Pages
-```
-
-Para publicarla en un hosting estático usa `apps/landing` como directorio raíz,
-`npm run build` como comando y dist como salida.
-## Comprobaciones
-
-Desde la raíz del repositorio:
-
-```powershell
-.\.venv\Scripts\python -m pytest brain/tests -q
-Set-Location apps/windows
-npm run build
-npm test
-cargo test --offline --manifest-path src-tauri/Cargo.toml desktop_ -- --nocapture
-```
-
-Las pruebas de escritorio que utilizan ventanas de prueba requieren una sesión Windows interactiva. Algunos tests están marcados como omitidos cuando necesitan hardware, voces, servicios o fixtures adicionales. Una compilación o una prueba simulada no sustituye la comprobación completa con credenciales, micrófono y proveedor reales.
-
-Para ejecutar las tres pruebas de integración desde la raíz, deja libre el puntero unos segundos. Se abrirá una ventana temporal y se restaurará la posición del cursor al terminar. El servidor de prueba usa un proveedor simulado.
-
-~~~powershell
-$env:ARES_FIXTURE_POWERSHELL = (Get-Command pwsh.exe).Source
-$env:ARES_FIXTURE_SCRIPT = (Resolve-Path packages/fixtures/fixture_windows.ps1).Path
-$env:ARES_FIXTURE_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
-$env:ARES_FIXTURE_BRAIN = (Resolve-Path brain/tests/fixture_brain.py).Path
-# Opcional. Abre el Bloc de notas real y crea una nota con el texto «hola».
-$env:ARES_TEST_NOTEPAD = "1"
-cargo test --offline --manifest-path apps/windows/src-tauri/Cargo.toml fixture -- --ignored --test-threads=1
-~~~
-
-## Limitaciones actuales
-
-- No se ha verificado el flujo completo de voz y acciones con todos los proveedores y dispositivos.
-- Las notificaciones dependen de que Windows las permita. No incluyen el contenido de la petición.
-- La detección de NPU y sus métricas dependen del hardware y del controlador.
-- Las métricas del proceso principal no incluyen los motores externos ni todos los procesos hijos.
-- La redacción visual puede fallar en reconocer información. Algunas capacidades de las imágenes de diseño, como el límite de CPU, la aceleración seleccionable y la detección exhaustiva de datos personales, siguen pendientes.
-- Las imágenes de referencia son objetivos de diseño. Sus datos, modelos y cifras no son indicadores reales de la aplicación.
-
-Para el contexto histórico consulta el [documento maestro](docs/archivo/documento-maestro-original.md).
+- Falta validar en escritorio real con proveedor activo: clic con ventana movida / escala 150 % / segundo monitor, «Vuelve al navegador», búsqueda/lectura de archivo en carpeta permitida, `remember`/`forget` tras reinicio y gestos con cámara física.
+- El instalador de Windows aún no cuenta con firma **Authenticode**.
+- macOS, Linux y Android figuran como *próximamente* en la landing.
+- Las aplicaciones elevadas como administrador no aceptan entrada sintética de un proceso normal.
 
 ## Licencia
 
-El código de AresDive se publica bajo la [Licencia MIT](LICENSE).
+Copyright (c) 2026 **Naiker Codes** ([naiker.codes](https://naiker.codes)).
+
+El código propio de AresDive se publica bajo la [Licencia MIT](LICENSE).
 
 Avisos de terceros conservados en el repositorio:
-- Partes adaptadas de Freefall: [Licencia MIT de Freefall](docs/Freefall-LICENSE.txt).
-- Módulo WASM de MediaPipe (`@mediapipe/tasks-vision`): licencia Apache-2.0 (`LICENSE` y `NOTICE` en [apps/windows/public/mediapipe/](apps/windows/public/mediapipe/SOURCES.md)).
+- Partes adaptadas de **Freefall**: [Licencia MIT de Freefall](docs/Freefall-LICENSE.txt).
+- Ideas portadas de **Benson** (solo referencia de comportamiento, sin mezcla de repos): licencia MIT de Benson.
+- Módulo WASM de **MediaPipe** (`@mediapipe/tasks-vision`): licencia Apache-2.0 (`LICENSE` y `NOTICE` en [apps/windows/public/mediapipe/SOURCES.md](apps/windows/public/mediapipe/SOURCES.md)).

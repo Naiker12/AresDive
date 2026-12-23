@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Single batched tool schema (`execute_batch`) inspired by Benson's JarvisPrompts."""
 from __future__ import annotations
 
@@ -10,6 +12,13 @@ SUPPORTED_OPS = frozenset({
     "open_file",
     "open_app",
     "open_url",
+    "find_app",
+    "find_files",
+    "list_windows",
+    "focus_window",
+    "read_file",
+    "remember",
+    "forget",
     "ui_press",
     "ui_set_value",
     "click",
@@ -46,7 +55,9 @@ EXECUTE_BATCH_TOOL: dict[str, Any] = {
                             "op": {"type": "string", "enum": sorted(SUPPORTED_OPS)},
                             "filename": {"type": "string"},
                             "content": {"type": "string"},
-                            "app": {"type": "string", "description": "Nombre de la app del menú Inicio (open_app)."},
+                            "app": {"type": "string", "description": "Nombre de la app del menú Inicio (open_app / focus_window)."},
+                            "query": {"type": "string", "description": "Texto a buscar para find_app o find_files."},
+                            "file_id": {"type": "string", "description": "ID opaco devuelto por find_files (ej. f1)."},
                             "url": {"type": "string", "description": "URL http/https (open_url)."},
                             "id": {"type": "integer", "minimum": 1, "description": "ID de control UI Automation."},
                             "x": {"type": "integer"},
@@ -111,6 +122,39 @@ def batch_action_to_line(action: dict[str, Any]) -> str:
         if not app:
             raise ValueError("open_app requiere 'app'.")
         return f"open_app {_q(app)}"
+    if op == "find_app":
+        query = str(action.get("query") or action.get("app") or action.get("text") or "").strip()
+        if not query:
+            raise ValueError("find_app requiere 'query'.")
+        return f"find_app {_q(query)}"
+    if op == "find_files":
+        query = str(action.get("query") or action.get("text") or "").strip()
+        if not query:
+            raise ValueError("find_files requiere 'query'.")
+        return f"find_files {_q(query)}"
+    if op == "remember":
+        fact = str(action.get("text") or "").strip()
+        if not fact or len(fact) > 240:
+            raise ValueError("remember requiere 'text' (máx. 240 caracteres).")
+        return f"remember {_q(fact)}"
+    if op == "forget":
+        query = str(action.get("query") or action.get("text") or "").strip()
+        if not query:
+            raise ValueError("forget requiere 'query' o 'text'.")
+        return f"forget {_q(query)}"
+    if op == "read_file":
+        import re
+        file_id = str(action.get("file_id") or action.get("text") or "").strip()
+        if not re.fullmatch(r"f[1-9][0-9]*", file_id):
+            raise ValueError("read_file requiere un 'file_id' válido devuelto por find_files (ej. f1).")
+        return f"read_file {_q(file_id)}"
+    if op == "list_windows":
+        return "list_windows"
+    if op == "focus_window":
+        app = str(action.get("app") or action.get("query") or action.get("text") or "").strip()
+        if not app:
+            raise ValueError("focus_window requiere 'app'.")
+        return f"focus_window {_q(app)}"
     if op == "open_url":
         url = str(action.get("url") or action.get("text") or "").strip()
         if not validate_url(url):

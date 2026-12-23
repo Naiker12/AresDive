@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import asyncio
@@ -184,7 +186,7 @@ def valid_handoff(reply: CommandResult, kind: str, mode: str, target: Target,
                   epoch: int, blocked: frozenset[str]) -> bool:
     new = reply.new_target
     return bool(
-        new and reply.ok and kind == "open_app" and mode == "drive"
+        new and reply.ok and kind in {"open_app", "focus_window"} and mode in {"drive", "actuar", "live"}
         and new.device == target.device and new.app and new.app.strip()
         and new.app.casefold() not in blocked and new.window and new.window.strip()
         and new.window != target.window and reply.frame_epoch is not None
@@ -693,6 +695,8 @@ async def socket(ws: WebSocket):
             await error(ws, 'invalid_message', 'Invalid message or incompatible protocol version.')
             return
         await send(ws, State(**envelope(), state='idle'))
+        from .intent import SessionReferences, classify_intent
+        refs = SessionReferences()
         while True:
             try:
                 msg = await receive(ws)
@@ -705,22 +709,24 @@ async def socket(ws: WebSocket):
                 if msg.mode in {'background', 'drive'} and msg.mode not in hello.capabilities:
                     await error(ws, 'unsupported_mode', 'Client did not declare the requested control capability.')
                     continue
-                if session_provider is None:
+                local_preview = classify_intent(msg.text, refs)
+                if session_provider is None and local_preview.kind == 'none':
                     await error(ws, 'provider_required', 'Configura y guarda un proveedor real desde AresDive antes de iniciar una tarea.')
                     continue
-                await run_task(ws, msg, session_provider)
+                await run_task(ws, msg, session_provider, refs=refs)
             else:
                 await error(ws, 'expected_task', 'Expected a dry-run task.')
     except WebSocketDisconnect:
         return
 
 
-async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerProvider | None = None) -> None:
+async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerProvider | None = None,
+                   refs=None) -> None:
     task_id = new_id()
     budget = TaskBudget()
     try:
         async with asyncio.timeout(budget.max_seconds):
-            await _run_task(ws, task, task_id, budget, selected_provider)
+            await _run_task(ws, task, task_id, budget, selected_provider, refs=refs)
     except TaskStopped:
         outcome = TaskOutcome(task=task_id, verdict='stopped')
         await send(ws, State(**envelope(), state='idle', task=task_id, outcome=outcome))
@@ -743,15 +749,18 @@ async def run_task(ws: WebSocket, task: TaskStart, selected_provider: PlannerPro
                     outcome=TaskOutcome(task=task_id, verdict='error', reason=msg))
 
 
-def _record_timing(task_id: str, mode: str, timings: dict[str, float | None], usage: dict[str, int] | None) -> None:
+def _record_timing(task_id: str, mode: str, timings: dict[str, float | None], usage: dict[str, int] | None,
+                   lane: str = 'planner', verdict: str | None = None, tool_calling: bool = False) -> None:
     path = os.environ.get('ARESDIVE_TIMINGS_PATH')
     if not path:
         return
     try:
         append_timing_record(path, {
             'task': task_id,
-            'lane': 'planner',
+            'lane': lane,
             'mode': mode,
+            'verdict': verdict,
+            'tool_calling': tool_calling,
             'observation_ms': timings.get('observation'),
             'transport_ms': timings.get('transport'),
             'inference_ms': timings.get('inference_to_first_command'),

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@/styles/tokens.css";

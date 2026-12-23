@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
@@ -26,6 +28,7 @@ pub struct Preferences {
     pub block_fullscreen_shortcuts: bool,
     pub clipboard_key: String,
     pub excluded_apps: Vec<String>,
+    pub indexed_folders: Vec<String>,
     pub history_days: u16,
     pub autostart: bool,
     pub language: String,
@@ -118,6 +121,7 @@ impl Default for Preferences {
             block_fullscreen_shortcuts: false,
             clipboard_key: "Ctrl+Alt+KeyV".into(),
             excluded_apps: Vec::new(),
+            indexed_folders: Vec::new(),
             history_days: 0,
             autostart: false,
             language: "es".into(),
@@ -291,6 +295,14 @@ pub fn save_preferences(app: tauri::AppHandle, preferences: Preferences) -> Resu
             .any(|s| !valid_excluded_app(s))
     {
         return Err("Usa nombres de ejecutables terminados en .exe, sin rutas".into());
+    }
+    if preferences.indexed_folders.len() > 20
+        || preferences
+            .indexed_folders
+            .iter()
+            .any(|s| !crate::context::files::valid_indexed_folder(s))
+    {
+        return Err("Las carpetas del índice deben ser rutas absolutas de usuario válidas (máx. 20).".into());
     }
     if !["auto", "es", "en"].contains(&preferences.language.as_str())
         || ![0, 1, 7, 30].contains(&preferences.history_days)

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -258,7 +260,11 @@ export function CommandBar() {
     setPartial("");
     setInlineError("");
     setVoiceIssue("");
-    if (!confirmation && !consentPrompt) setExpanded(false);
+    if (!confirmation && !consentPrompt) {
+      clipboardConsumed.current = String(clipboardSerial.current);
+      setClipboardText(null);
+      setExpanded(false);
+    }
     for (const key of ["voice-error", "live-voice", "task"]) {
       void invoke("dismiss_notice", { key }).catch(() => undefined);
     }
@@ -585,10 +591,10 @@ export function CommandBar() {
       let anchored = false;
       try { anchored = await invoke<boolean>("confirmation_visibility", { requestId: id, previousId }); }
       catch { /* The existing activity window remains the fallback. */ }
-      if (active) await invoke("actions_visibility", { visible: expanded && !anchored, focus: expanded && (!!consentPrompt || (!!id && !anchored)) });
+      if (active) await invoke("actions_visibility", { visible: expanded && !anchored, focus: expanded && (!!consentPrompt || (!!id && !anchored) || !!clipboardText) });
     })().catch(() => undefined);
     return () => { active = false; };
-  }, [expanded, confirmation?.id, consentPrompt]);
+  }, [expanded, confirmation?.id, consentPrompt, clipboardText]);
   const voiceWasActive = useRef(false);
   useEffect(() => {
     if (!isTauri()) return;
@@ -824,7 +830,13 @@ export function CommandBar() {
     const decision = decisionMatches(id, token, { confirmationId: confirmation?.id ?? null,
       consentToken: consentPrompt ? String(consentSerial.current) : null, deadline: deadline.current, now: Date.now() });
     switch (id) {
-      case "close": if (!confirmation && !consentPrompt) setExpanded(false); break;
+      case "close":
+        if (clipboardText) {
+          clipboardConsumed.current = String(clipboardSerial.current);
+          setClipboardText(null);
+        }
+        if (!confirmation && !consentPrompt) setExpanded(false);
+        break;
       case "cancel-confirm": if (decision) void respond(false); break;
       case "approve-confirm": if (decision) void respond(true); break;
       case "approve-task": if (decision) void respond(true, true); break;
@@ -839,7 +851,13 @@ export function CommandBar() {
             .catch(err => { consentConsumed.current = null; setNotice(String(err)); }).finally(() => { consentPending.current = false; });
         }
         break;
-      case "discard-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token) { clipboardConsumed.current = token; setClipboardText(null); setExpanded(false); } break;
+      case "discard-clipboard":
+        if (clipboardText && token === String(clipboardSerial.current)) {
+          clipboardConsumed.current = token;
+          setClipboardText(null);
+        }
+        if (!confirmation && !consentPrompt) setExpanded(false);
+        break;
       case "submit-clipboard": if (clipboardText && token === String(clipboardSerial.current) && clipboardConsumed.current !== token && !busy && !confirmation) { clipboardConsumed.current = token; const text = clipboardText; setClipboardText(null); setTranscript(text); void submit(`Analiza este texto:
 
 ${text}`); } break;

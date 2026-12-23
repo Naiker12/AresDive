@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 export type HumanNotice = { short: string; full: string; nextStep: string; action?: "open-settings:models" };
 const messages: Record<string, HumanNotice> = {
   incomplete_task: { short: "No pude terminar la tarea", full: "El modelo terminó sin completar la tarea.", nextStep: "Prueba de nuevo o elige otro modelo." },

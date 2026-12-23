@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -93,8 +95,16 @@ pub fn actions_update(
     Ok(())
 }
 
+pub fn should_hide_immediately(id: &str) -> bool {
+    matches!(id, "close" | "discard-clipboard")
+}
+
 #[tauri::command]
-pub fn actions_ready(state: tauri::State<'_, ActionsState>) -> Result<(u64, Option<Value>), String> {
+pub fn actions_ready(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ActionsState>,
+) -> Result<(u64, Option<Value>), String> {
+    crate::settings::emit_appearance(&app);
     let inner = state.0.lock().map_err(|e| e.to_string())?;
     Ok((inner.revision, inner.snapshot.clone()))
 }
@@ -106,13 +116,13 @@ pub fn actions_request(
     id: String,
     token: Option<String>,
 ) -> Result<(), String> {
-    if id == "close" {
-        if let Some(window) = app.get_webview_window("actions") {
-            let _ = window.hide();
-        }
-    }
     if !valid_request(&id) || token.as_ref().is_some_and(|t| t.len() > 512) {
         return Err("Acción no permitida".into());
+    }
+    if should_hide_immediately(&id) {
+        if let Some(window) = app.get_webview_window("actions") {
+            window.hide().map_err(|e| e.to_string())?;
+        }
     }
     let mut inner = state.0.lock().map_err(|e| e.to_string())?;
     if inner.queue.len() >= 32 {
@@ -157,6 +167,11 @@ pub fn actions_visibility(app: tauri::AppHandle, visible: bool, focus: bool) -> 
         .ok_or("Ventana de acciones no disponible")?;
     if !visible {
         return window.hide().map_err(|e| e.to_string());
+    }
+    if !app.state::<crate::notice::NoticeState>().has_exit_confirmation() {
+        if let Some(notice) = app.get_webview_window("notice") {
+            let _ = notice.hide();
+        }
     }
     crate::dock::position_auxiliary(&app, &window)?;
     crate::settings::emit_appearance(&app);
@@ -221,5 +236,13 @@ mod tests {
         assert_eq!(clamp_actions_size(100, 40), (320, 110));
         assert_eq!(clamp_actions_size(390, 240), (390, 240));
         assert_eq!(clamp_actions_size(900, 900), (420, 380));
+    }
+
+    #[test]
+    fn close_and_discard_clipboard_hide_immediately() {
+        assert!(should_hide_immediately("close"));
+        assert!(should_hide_immediately("discard-clipboard"));
+        assert!(!should_hide_immediately("submit-clipboard"));
+        assert!(!should_hide_immediately("approve-confirm"));
     }
 }

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Bounded task orchestration, independent of route registration."""
 from __future__ import annotations
 from typing import TYPE_CHECKING
@@ -9,12 +11,29 @@ if TYPE_CHECKING:
     from .provider import PlannerProvider
 
 async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBudget,
-                    selected_provider: PlannerProvider | None = None) -> None:
+                    selected_provider: PlannerProvider | None = None,
+                    refs=None) -> None:
     # Resolve service hooks at call time so endpoint configuration and test overrides persist.
+    from .intent import SessionReferences, classify_intent
+    from .safety.grammar import parse_line
     from .server import (
         time, send, State, envelope, LineParser, StreamGuard, os, provider, BASE_TURNS, turn_wants_screenshot, RealProvider, FallbackProvider, cancellable_stream, daily_tokens, InvalidCommand, normalize, evaluate, audit, Decision, error, TaskOutcome, ConfirmRequest, asyncio, receive, Stop, ConfirmResponse, elapsed, Command, CommandResult, valid_handoff, _record_timing, should_extend_turns, next_turn_limit
     )
+    if refs is None:
+        refs = SessionReferences()
     start = time.perf_counter()
+    intent = classify_intent(task.text, refs)
+    if intent.kind == 'stop':
+        await send(ws, State(**envelope(), state='idle', task=task_id,
+                             outcome=TaskOutcome(task=task_id, verdict='stopped')))
+        return
+    if intent.kind == 'clarify' and intent.message:
+        await send(ws, State(**envelope(), state='done', task=task_id,
+                             outcome=TaskOutcome(task=task_id, verdict='answered',
+                                                 answer=intent.message,
+                                                 reason='Se necesita aclarar la orden.')))
+        return
+    local_commands = list(intent.commands) if intent.kind in {'open_app', 'focus_window', 'copy', 'open_last_file'} else []
     await send(ws, State(**envelope(), state='thinking', task=task_id))
     parser = LineParser(limit=110_000)
     guard = StreamGuard()
@@ -40,16 +59,44 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
     active_mode = task.mode in {'background', 'drive', 'actuar', 'live'}
     turn_limit = BASE_TURNS if active_mode else 1
     turn = 0
+    async def _local_stream(lines: list[str]):
+        for item in lines:
+            yield item + '\n'
+
+    def _finish_outcome() -> TaskOutcome:
+        if task.mode == 'dry-run':
+            return TaskOutcome(
+                task=task_id,
+                verdict='simulated' if simulated_count > 0 else 'answered',
+                simulated=simulated_count,
+                blocked=blocked_count,
+                reason=None,
+            )
+        return TaskOutcome(
+            task=task_id,
+            verdict='executed' if executed_count > 0 else 'answered',
+            executed=executed_count,
+            blocked=blocked_count,
+            reason=None,
+        )
+
     while turn < turn_limit:
         turn += 1
         reobserved = False
         transferred = False
+        is_local_turn = turn == 1 and bool(local_commands)
         shot_for_turn = current_screenshot if (turn > 1 or turn_wants_screenshot(task.text)) else None
         use_tool_calling = os.environ.get('ARESDIVE_TOOL_CALLING', '').strip() in {'1', 'true', 'yes'}
-        if isinstance(selected, RealProvider) and use_tool_calling:
-            stream = selected.stream_batch(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
+        ref_snapshot = refs.snapshot() or None
+        if is_local_turn:
+            stream = _local_stream(local_commands)
+        elif selected is None:
+            await error(ws, 'provider_required', 'Configura y guarda un proveedor real desde AresDive antes de continuar.')
+            return
+        elif isinstance(selected, RealProvider) and use_tool_calling:
+            stream = selected.stream_batch(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history, references=ref_snapshot, context=task.context)
         elif isinstance(selected, (RealProvider, FallbackProvider)):
-            stream = selected.stream(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history)
+            stream = selected.stream(task.text, current_observation, task.mode, screenshot=shot_for_turn, history=history, references=ref_snapshot, context=task.context)
         else:
             stream = selected.stream(task.text, current_observation)
         async for chunk in cancellable_stream(ws, stream):
@@ -144,15 +191,30 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     current_screenshot = None
                     transferred = True
                 consecutive_failures = 0
-                history.append({'action': action.line, 'ok': True})
+                try:
+                    _, parsed_arg = parse_line(action.line)
+                except InvalidCommand:
+                    parsed_arg = ''
+                refs.update_from_command(
+                    action.kind,
+                    parsed_arg,
+                    new_app=current_target.app if transferred else None,
+                    new_window=current_target.window if transferred else None,
+                )
+                history_entry: dict = {'action': action.line, 'ok': True}
+                if reply.result is not None:
+                    history_entry['result'] = reply.result[:8192]
+                history.append(history_entry)
                 progress_notes.append(action.line)
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
-                if action.kind not in {'say', 'note', 'done'}:
+                if action.kind not in {'say', 'note', 'done', 'list_windows', 'find_app', 'find_files'}:
                     if task.mode == 'dry-run':
                         simulated_count += 1
                     else:
                         executed_count += 1
                 app_ms += reply.app_response_ms or 0.0
+                if reply.result is not None and action.kind in {'list_windows', 'find_app', 'find_files', 'read_file', 'remember', 'forget'}:
+                    reobserved = True
                 if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
                     current_observation = tuple(reply.observation)
                     current_epoch = reply.frame_epoch
@@ -175,28 +237,39 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                                'dispatch': round(dispatch_ms, 2), 'app_response': round(app_ms, 2),
                                'feedback': None, 'total': elapsed(start)}
                     usage = budget.usage_snapshot(daily_tokens)
-                    _record_timing(task_id, task.mode, timings, usage)
-                    if task.mode == 'dry-run':
-                        outcome = TaskOutcome(
-                            task=task_id,
-                            verdict='simulated' if simulated_count > 0 else 'answered',
-                            simulated=simulated_count,
-                            blocked=blocked_count,
-                            reason=None,
-                        )
-                    else:
-                        outcome = TaskOutcome(
-                            task=task_id,
-                            verdict='executed' if executed_count > 0 else 'answered',
-                            executed=executed_count,
-                            blocked=blocked_count,
-                            reason=None,
-                        )
+                    final_outcome = _finish_outcome()
+                    _record_timing(
+                        task_id,
+                        task.mode,
+                        timings,
+                        usage,
+                        lane='local' if is_local_turn else 'planner',
+                        verdict=final_outcome.verdict,
+                        tool_calling=bool(not is_local_turn and use_tool_calling),
+                    )
                     await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
-                                         usage=usage, outcome=outcome))
+                                         usage=usage, outcome=final_outcome))
                     return
             if transferred:
                 break
+        if is_local_turn and consecutive_failures == 0:
+            timings = {'observation': None, 'transport': None, 'inference_to_first_command': 0.0,
+                       'dispatch': round(dispatch_ms, 2), 'app_response': round(app_ms, 2),
+                       'feedback': None, 'total': elapsed(start)}
+            usage = budget.usage_snapshot(daily_tokens)
+            final_outcome = _finish_outcome()
+            _record_timing(
+                task_id,
+                task.mode,
+                timings,
+                usage,
+                lane='local',
+                verdict=final_outcome.verdict,
+                tool_calling=False,
+            )
+            await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
+                                 usage=usage, outcome=final_outcome))
+            return
         if transferred:
             # Discard any buffered lines, retry offsets and stale coordinates from the old window.
             parser = LineParser(limit=110_000)

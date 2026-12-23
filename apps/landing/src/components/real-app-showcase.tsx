@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import settingsShot from "@/assets/aresdive-settings-real.png";
 import { FrameBand } from "@/components/frame-rail";
 import { Reveal } from "@/components/reveal";

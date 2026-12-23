@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use super::*;
 mod helpers;
 pub(crate) use helpers::*;
@@ -570,6 +572,9 @@ pub(crate) fn run_session<R: Runtime>(
                     }
                 }
                 if let Some(map) = frame_map { map.observation(&mut task["observation"]); }
+                if let Some(ctx) = context::memory::build_task_context(app, text) {
+                    task["context"] = json!(ctx);
+                }
                 send(&mut socket, &task)?;
             }
             Some("command") => {
@@ -591,15 +596,20 @@ pub(crate) fn run_session<R: Runtime>(
                 if line.split_whitespace().next() == Some("run_program") {
                     return Err("Ejecución de programas deshabilitada.".into());
                 }
+                let is_query = context::is_query_command(line);
+                let is_focus = context::is_focus_command(line);
+                let is_read_file = context::is_read_file_command(line);
+                let is_memory = context::is_memory_command(line);
                 if drive_mode && !is_informational(line) && !is_drive_allowed(line) {
                     return Err("Acción fuera de la lista permitida de Drive.".into());
                 }
                 if !drive_mode
                     && real_mode
                     && !is_informational(line)
+                    && !is_query
                     && !matches!(line.split_whitespace().next(), Some("type" | "press"))
                 {
-                    return Err("Background solo admite type #N y press #N.".into());
+                    return Err("Background solo admite type #N, press #N y consultas de contexto.".into());
                 }
                 if let Some(approved) = approval.as_ref() {
                     if !approval_deadline
@@ -609,7 +619,10 @@ pub(crate) fn run_session<R: Runtime>(
                     {
                         return Err("Comando rechazado: no coincide con la aprobación.".into());
                     }
-                } else if !is_informational(line) && !(drive_mode && binding::reversible(line)) {
+                } else if !is_informational(line)
+                    && !is_query
+                    && !(drive_mode && binding::reversible(line))
+                {
                     return Err("Comando rechazado: falta aprobación local.".into());
                 }
                 notify(app, value.clone());
@@ -626,7 +639,7 @@ pub(crate) fn run_session<R: Runtime>(
                 let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                 let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
                 // Preserve the pre-action bounds even if the click closes its window.
-                let mut visual = if real_mode && !is_informational(line) {
+                let mut visual = if real_mode && !is_informational(line) && !is_query {
                     emit_agent_target(app, id, "proposed", line, target_rects, target_hwnd)
                 } else {
                     None
@@ -635,14 +648,65 @@ pub(crate) fn run_session<R: Runtime>(
                     annotations::emit_from_command(app, id, line, target_rects);
                 }
                 let started = Instant::now();
-                if real_mode && !is_informational(line) {
+                if real_mode && !is_informational(line) && !is_query {
                     if let Some(event) = &mut visual {
                         event["phase"] = json!("acting");
                         let _ = app.emit("agent-target", &*event);
                     }
                     notify(app, json!({"type":"action-start", "line":line}));
                 }
-                let execution = if real_mode && matches!(line.split_whitespace().next(),Some("create_file"|"open_file")) {
+                let mut query_result: Option<String> = None;
+                let execution: Result<Option<executor::Target>, String> = if real_mode && is_query {
+                    approval.take();
+                    context::execute_query(app, line).map(|output| {
+                        query_result = Some(output);
+                        None
+                    })
+                } else if real_mode && is_focus {
+                    let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
+                    if value["task"].as_str() != Some(binding.task.as_str()) {
+                        return Err("Tarea de cambio de ventana incorrecta.".into());
+                    }
+                    binding.target.verify().map_err(str::to_string)?;
+                    if approval.take().is_none() {
+                        return Err("Cambiar de ventana exige confirmación.".into());
+                    }
+                    context::focus_window(app, line, Some(binding.target.hwnd)).map(|outcome| {
+                        match outcome {
+                            context::FocusOutcome::Focused(target) => Some(target),
+                            context::FocusOutcome::AlreadyFocused(msg) => {
+                                query_result = Some(msg);
+                                None
+                            }
+                        }
+                    })
+                } else if real_mode && is_memory {
+                    let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
+                    if value["task"].as_str() != Some(binding.task.as_str()) {
+                        return Err("Tarea de memoria incorrecta.".into());
+                    }
+                    binding.target.verify().map_err(str::to_string)?;
+                    if approval.take().is_none() {
+                        return Err("Modificar la memoria exige confirmación.".into());
+                    }
+                    context::execute_memory(app, line).map(|output| {
+                        query_result = Some(output);
+                        None
+                    })
+                } else if real_mode && is_read_file {
+                    let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
+                    if value["task"].as_str() != Some(binding.task.as_str()) {
+                        return Err("Tarea de lectura de archivo incorrecta.".into());
+                    }
+                    binding.target.verify().map_err(str::to_string)?;
+                    if approval.take().is_none() {
+                        return Err("Leer un archivo exige confirmación.".into());
+                    }
+                    context::read_file(app, line).map(|output| {
+                        query_result = Some(output);
+                        None
+                    })
+                } else if real_mode && matches!(line.split_whitespace().next(),Some("create_file"|"open_file")) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
                     if value["task"].as_str()!=Some(binding.task.as_str()) { return Err("Tarea de archivo incorrecta.".into()); }
                     binding.target.verify().map_err(str::to_string)?;
@@ -655,7 +719,7 @@ pub(crate) fn run_session<R: Runtime>(
                     } else if let Some((path,content))=created_files.get(&name) {
                         crate::create_file::open(path,content)
                     } else { Err("Solo se pueden abrir archivos creados en esta tarea.".into()) };
-                    operation.map(|_|None).map_err(|_|"No se pudo crear o abrir el archivo de forma segura.")
+                    operation.map(|_|None).map_err(|_|"No se pudo crear o abrir el archivo de forma segura.".to_string())
                 } else if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
                     let _trace =
@@ -713,6 +777,7 @@ pub(crate) fn run_session<R: Runtime>(
                                 || stop_hook::take_human_input()
                         },
                     )
+                    .map_err(str::to_string)
                 } else {
                     approval.take();
                     Ok(None)
@@ -760,10 +825,20 @@ pub(crate) fn run_session<R: Runtime>(
                 let mut result = envelope("command_result");
                 result["cmd_id"] = json!(id);
                 result["ok"] = json!(execution.is_ok());
+                if let Some(output) = query_result {
+                    result["result"] = json!(output);
+                }
                 result["app_response_ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
                 // Re-observe target window after a real action succeeds so the brain can
                 // run a true multi-step observe -> think -> act -> re-observe loop.
-                if execution.is_ok() && real_mode && !is_informational(line) {
+                if execution.is_ok()
+                    && real_mode
+                    && !is_informational(line)
+                    && !is_query
+                    && !is_read_file
+                    && !is_memory
+                    && (!is_focus || transfer.is_some())
+                {
                     if let Some(hwnd_val) = transfer.map(|t| t.hwnd).or(target_hwnd) {
                         let request = executor::WorkerRequest::Observe { hwnd: hwnd_val };
                         #[cfg(test)]

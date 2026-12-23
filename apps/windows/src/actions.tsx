@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { Pin } from "lucide-react";
+import { Pin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ConfirmRequest } from "../../../packages/protocol/message";
 import { stepDescription, type TaskStep } from "./task-steps";
@@ -48,6 +50,7 @@ export function Actions() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const revision = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -56,7 +59,10 @@ export function Actions() {
   const wasBusy = useRef(false);
 
   const request = (id: string, token?: string) => {
-    void invoke("actions_request", { id, token: token ?? null });
+    setActionError(null);
+    void invoke("actions_request", { id, token: token ?? null }).catch((err) => {
+      setActionError(String(err));
+    });
   };
 
   useEffect(() => {
@@ -99,7 +105,7 @@ export function Actions() {
     const measure = () => {
       const header = el.querySelector("header")?.getBoundingClientRect().height ?? 48;
       const body = el.querySelector(".actions-body")?.scrollHeight ?? 80;
-      const target = Math.max(110, Math.min(380, Math.ceil(header + body + 14)));
+      const target = Math.max(110, Math.min(380, Math.ceil(header + body + 18)));
       if (Math.abs(target - lastHeight.current) >= 4) {
         lastHeight.current = target;
         void invoke("actions_resize", { width: 390, height: target });
@@ -138,6 +144,8 @@ export function Actions() {
   const token = s.confirmation?.id;
   const modeLabel = "Automático";
   const ps = s.providerStatus;
+  const clipboardActive = Boolean(s.clipboard && !s.busy && !s.confirmation);
+  const duplicateClipboardTitle = s.activity === "Texto del portapapeles";
 
   return (
     <main
@@ -151,6 +159,7 @@ export function Actions() {
           e.preventDefault();
           if (s.confirmation) request("cancel-confirm", token);
           else if (s.consent) request("cancel-consent", s.consentToken);
+          else if (s.clipboard) request("discard-clipboard", s.clipboardToken);
           else request("close");
         }
       }}
@@ -159,7 +168,7 @@ export function Actions() {
         <div>
           <strong>{s.activity || "Actividad"}</strong>
           <small>
-            {s.executable || "AresDive"} · {modeLabel}
+            {(clipboardActive ? "Portapapeles" : s.executable || "AresDive")} · {modeLabel}
           </small>
           {ps && (
             <div className="provider-chip-row">
@@ -173,13 +182,15 @@ export function Actions() {
                 <span className="provider-dot" aria-hidden="true" />
                 <span>{ps.label}</span>
               </button>
-              <button
-                type="button"
-                className="provider-chip-btn"
-                onClick={() => request("test-provider")}
-              >
-                {t("provider_test_now")}
-              </button>
+              {ps.state !== "unconfigured" && (
+                <button
+                  type="button"
+                  className="provider-chip-btn"
+                  onClick={() => request("test-provider")}
+                >
+                  {t("provider_test_now")}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -195,8 +206,8 @@ export function Actions() {
           >
             <Pin size={13} />
           </button>
-          <button type="button" aria-label={t("actions_close")} onClick={() => request("close")}>
-            ×
+          <button type="button" aria-label={t("actions_close")} title={t("actions_close")} onClick={() => request("close")}>
+            <X size={14} />
           </button>
         </div>
       </header>
@@ -243,14 +254,19 @@ export function Actions() {
             </div>
           </section>
         )}
-        {s.clipboard && !s.busy && !s.confirmation && (
+        {actionError && (
+          <p className="actions-error" role="alert">
+            {actionError}
+          </p>
+        )}
+        {clipboardActive && s.clipboard && (
           <section className="actions-decision">
-            <strong>Texto del portapapeles</strong>
+            {!duplicateClipboardTitle && <strong>Texto del portapapeles</strong>}
             <p className="actions-clipboard">
               {s.clipboard.slice(0, 320)}
               {s.clipboard.length > 320 ? "…" : ""}
             </p>
-            <div>
+            <div className="actions-decision-actions">
               <Button variant="outline" onClick={() => request("discard-clipboard", s.clipboardToken)}>
                 Descartar
               </Button>

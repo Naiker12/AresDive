@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Run each streamed planner line once (ported from Freefall `brain/stream_guard.py`).
 
 Deduplicates repeated offset chunks, reassembles out-of-order chunks up to

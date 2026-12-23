@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Real backend telemetry state and on-demand performance event streaming.
 use serde::Serialize;
 use serde_json::Value;

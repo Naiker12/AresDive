@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Mutex};
 use tauri::{Emitter, Manager};
@@ -95,6 +97,20 @@ impl NoticeQueue {
 #[derive(Default)]
 pub struct NoticeState(Mutex<NoticeQueue>);
 
+impl NoticeState {
+    pub fn has_exit_confirmation(&self) -> bool {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|q| {
+                q.current
+                    .as_ref()
+                    .map(|n| n.action.as_deref() == Some("confirm-exit"))
+            })
+            .unwrap_or(false)
+    }
+}
+
 pub fn valid_action(action: &str) -> bool {
     matches!(
         action,
@@ -149,6 +165,13 @@ pub fn notice_width(notice: &Notice) -> u32 {
 }
 
 fn present_notice(app: &tauri::AppHandle, notice: &Notice) -> Result<(), String> {
+    if notice.action.as_deref() != Some("confirm-exit") {
+        if let Some(actions) = app.get_webview_window("actions") {
+            if actions.is_visible().unwrap_or(false) {
+                return Ok(());
+            }
+        }
+    }
     let window = app.get_webview_window("notice").ok_or("Aviso no disponible")?;
     let width = notice_width(notice);
     window.set_size(tauri::LogicalSize::new(width, 32)).map_err(|e| e.to_string())?;

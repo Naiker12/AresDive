@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Tests for ported Benson core helpers: StreamingActionScanner, TurnBudget."""
 from aresdive_brain.agent import (
     BatchStreamProcessor,

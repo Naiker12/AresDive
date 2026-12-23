@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Streaming `execute_batch` tool-call processor combining scanner, translation, and verify."""
 from __future__ import annotations
 

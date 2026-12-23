@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Settings2, SlidersHorizontal } from "lucide-react";

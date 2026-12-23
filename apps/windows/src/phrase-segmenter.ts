@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /**
  * Pure, testable continuous phrase segmenter for hands-free listening mode.
  * Operates on 16 kHz mono PCM16 frames (zero DOM / Web Audio dependencies).

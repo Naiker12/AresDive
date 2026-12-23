@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import providerCatalog from "../../../../packages/protocol/providers.json";
 import type { AgentVisualState } from "@/components/agent-mark";
 
@@ -91,7 +93,7 @@ export const WINDOWS_RELEASES_URL = `${REPO_URL}/releases`;
  * Cuando publiques el instalador (.exe / .msi) en GitHub Releases o tu servidor,
  * pega aquí la URL directa para activar automáticamente el botón de descarga.
  */
-export const WINDOWS_DOWNLOAD_URL = "https://github.com/Naiker12/AresDive/releases/download/v0.1.2/AresDive_0.1.2_x64-setup.exe";
+export const WINDOWS_DOWNLOAD_URL = "https://github.com/Naiker12/AresDive/releases/download/v0.1.3/AresDive_0.1.3_x64-setup.exe";
 
 export const NAV_LINKS = [
   { label: "Cómo funciona", href: "#how" },

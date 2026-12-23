@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Physical window pixels <-> model image pixels. Never infer desktop coordinates.
 use serde_json::Value;
 use windows::Win32::{

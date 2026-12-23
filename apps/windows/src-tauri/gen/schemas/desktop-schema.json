@@ -261,10 +261,22 @@
           "markdownDescription": "Enables the clear_annotations command without any pre-configured scope."
         },
         {
+          "description": "Enables the clear_file_index command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-file-index",
+          "markdownDescription": "Enables the clear_file_index command without any pre-configured scope."
+        },
+        {
           "description": "Enables the clear_history command without any pre-configured scope.",
           "type": "string",
           "const": "allow-clear-history",
           "markdownDescription": "Enables the clear_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_memory command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-memory",
+          "markdownDescription": "Enables the clear_memory command without any pre-configured scope."
         },
         {
           "description": "Enables the command_bar_ready command without any pre-configured scope.",
@@ -289,6 +301,12 @@
           "type": "string",
           "const": "allow-confirmation-visibility",
           "markdownDescription": "Enables the confirmation_visibility command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_memory_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-memory-entry",
+          "markdownDescription": "Enables the delete_memory_entry command without any pre-configured scope."
         },
         {
           "description": "Enables the delete_provider_key command without any pre-configured scope.",
@@ -381,6 +399,12 @@
           "markdownDescription": "Enables the install_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-update",
+          "markdownDescription": "Enables the install_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the install_whisper command without any pre-configured scope.",
           "type": "string",
           "const": "allow-install-whisper",
@@ -415,6 +439,12 @@
           "type": "string",
           "const": "allow-load-history",
           "markdownDescription": "Enables the load_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the load_memory command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-memory",
+          "markdownDescription": "Enables the load_memory command without any pre-configured scope."
         },
         {
           "description": "Enables the load_preferences command without any pre-configured scope.",
@@ -729,10 +759,22 @@
           "markdownDescription": "Denies the clear_annotations command without any pre-configured scope."
         },
         {
+          "description": "Denies the clear_file_index command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-file-index",
+          "markdownDescription": "Denies the clear_file_index command without any pre-configured scope."
+        },
+        {
           "description": "Denies the clear_history command without any pre-configured scope.",
           "type": "string",
           "const": "deny-clear-history",
           "markdownDescription": "Denies the clear_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_memory command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-memory",
+          "markdownDescription": "Denies the clear_memory command without any pre-configured scope."
         },
         {
           "description": "Denies the command_bar_ready command without any pre-configured scope.",
@@ -757,6 +799,12 @@
           "type": "string",
           "const": "deny-confirmation-visibility",
           "markdownDescription": "Denies the confirmation_visibility command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_memory_entry command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-memory-entry",
+          "markdownDescription": "Denies the delete_memory_entry command without any pre-configured scope."
         },
         {
           "description": "Denies the delete_provider_key command without any pre-configured scope.",
@@ -849,6 +897,12 @@
           "markdownDescription": "Denies the install_status command without any pre-configured scope."
         },
         {
+          "description": "Denies the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-update",
+          "markdownDescription": "Denies the install_update command without any pre-configured scope."
+        },
+        {
           "description": "Denies the install_whisper command without any pre-configured scope.",
           "type": "string",
           "const": "deny-install-whisper",
@@ -883,6 +937,12 @@
           "type": "string",
           "const": "deny-load-history",
           "markdownDescription": "Denies the load_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_memory command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-memory",
+          "markdownDescription": "Denies the load_memory command without any pre-configured scope."
         },
         {
           "description": "Denies the load_preferences command without any pre-configured scope.",

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Read-only detection of locally running model servers and installed agent CLIs.
 //!
 //! Ported from Freefall `src/freefall/accounts.py`:

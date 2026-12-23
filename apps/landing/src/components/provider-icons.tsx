@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import type { ComponentType } from "react";
 import openaiSvg from "@/assets/svgl/openai.svg";
 import anthropicSvg from "@/assets/svgl/anthropic.svg";

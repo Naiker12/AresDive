@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Tests for Phase 2 agent module, grammar extensions, and tiered risk policy."""
 import pytest
 

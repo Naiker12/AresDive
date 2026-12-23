@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import type { CSSProperties } from "react";
 import { AgentMark } from "@/components/agent-mark";
 import type { UiState } from "../../ui-state";

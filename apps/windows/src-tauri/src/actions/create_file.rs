@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Confirmed, exclusive file creation; only files created in this task can be opened.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{

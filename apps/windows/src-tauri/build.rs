@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
@@ -20,11 +22,14 @@ fn main() {
                 "check_updates",
                 "install_update",
                 "clear_annotations",
+                "clear_file_index",
                 "clear_history",
+                "clear_memory",
                 "command_bar_ready",
                 "confirm_action",
                 "confirmation_visibility",
                 "confirmation_ready",
+                "delete_memory_entry",
                 "delete_provider_key",
                 "delete_whisper_model",
                 "edit_shortcut",
@@ -41,6 +46,7 @@ fn main() {
                 "list_provider_models",
                 "list_providers",
                 "load_history",
+                "load_memory",
                 "load_preferences",
                 "show_notice",
                 "dismiss_notice",

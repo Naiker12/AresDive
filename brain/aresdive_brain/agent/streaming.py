@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Incremental JSON scanner for streamed `execute_batch` tool-call payloads.
 
 Ported from Benson's `StreamingActionScanner.cs` (MIT License): emits each action

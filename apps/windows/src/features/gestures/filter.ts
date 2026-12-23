@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /**
  * One Euro Filter for low-latency smoothing of hand landmark coordinates.
  * Reference: Casiez, Roussel, Vogel (CHI 2012).

@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Tests for mutual HMAC-SHA256 authentication between client and brain."""
 from __future__ import annotations
 

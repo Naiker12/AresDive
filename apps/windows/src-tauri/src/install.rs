@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Unified, persistent progress & cancellation state for local model installations.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

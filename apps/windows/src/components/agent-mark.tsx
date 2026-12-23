@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import type { UiState } from "../ui-state";
 export function AgentMark({state = "idle"}: {state?: UiState}) {
   return <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

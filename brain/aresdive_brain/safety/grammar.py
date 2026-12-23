@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import json
@@ -12,6 +14,7 @@ class InvalidCommand(ValueError):
 _TOKEN = re.compile(r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|[^\s"]+')
 _INTEGER = re.compile(r'-?(?:0|[1-9][0-9]*)\Z')
 _ELEMENT = re.compile(r'#[1-9][0-9]*\Z')
+_FILE_ID = re.compile(r'f[1-9][0-9]*\Z')
 _KEY = re.compile(r'[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*\Z')
 _ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:-]*\Z')
 
@@ -57,11 +60,17 @@ def parse_line(line: str) -> tuple[str, str]:
         return bool(_KEY.fullmatch(value))
 
     valid = False
-    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url'}:
+    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url', 'find_app', 'focus_window', 'find_files', 'remember', 'forget'}:
         valid = len(args) == 1 and quoted(args[0])
         if valid and name == 'open_url':
             from ..agent.tools import validate_url
             valid = validate_url(json.loads(args[0]))
+        if valid and name == 'remember':
+            valid = len(json.loads(args[0])) <= 240
+    elif name == 'read_file':
+        valid = len(args) == 1 and quoted(args[0]) and bool(_FILE_ID.fullmatch(json.loads(args[0])))
+    elif name == 'list_windows':
+        valid = not args
     elif name in {'create_file', 'open_file'}:
         from ..file_commands import valid_filename
         valid = len(args) == (2 if name == 'create_file' else 1) and quoted(args[0]) and valid_filename(json.loads(args[0]))
@@ -101,7 +110,7 @@ def parse_line(line: str) -> tuple[str, str]:
         valid = len(args) == 1 and bool(_ID.fullmatch(args[0]))
     if not valid:
         raise InvalidCommand(f'Invalid or unsupported command: {name}')
-    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url'}:
+    if name in {'say', 'note', 'done', 'open', 'open_app', 'open_url', 'find_app', 'focus_window', 'find_files', 'read_file', 'remember', 'forget'}:
         return name, json.loads(args[0])
     return name, line[matches[0].end():].strip()
 

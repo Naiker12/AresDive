@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Automatic GitHub Releases updater using Windows System32 `curl.exe` (Schannel TLS)
 //! and mandatory SHA-256 verification before launching the NSIS installer.
 use serde_json::{json, Value};

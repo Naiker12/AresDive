@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+# SPDX-License-Identifier: MIT
 """Portable filename policy, mirrored by the native exclusive-create implementation."""
 import re
 

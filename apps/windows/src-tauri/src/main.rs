@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 mod accelerators;
 mod actions;
 mod annotations;
@@ -9,6 +11,7 @@ mod binding;
 mod brain_ipc;
 #[path = "perception/capture.rs"]
 mod capture;
+mod context;
 #[path = "actions/start_menu.rs"]
 mod start_menu;
 #[path = "actions/create_file.rs"]

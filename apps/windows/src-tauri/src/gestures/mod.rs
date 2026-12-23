@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Local hand-gesture input adapter (disabled by default; no frames stored or sent).
 //! Marks injected mouse events with `ARESDIVE_EXTRA_INFO` so `stop_hook.rs` does not
 //! confuse them with physical user movement, and releases buttons on heartbeat timeout.

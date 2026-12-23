@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -26,6 +28,7 @@ export type Preferences = {
   block_fullscreen_shortcuts: boolean;
   clipboard_key: string;
   excluded_apps: string[];
+  indexed_folders: string[];
   history_days: number;
   autostart: boolean;
   language: string;
@@ -116,6 +119,7 @@ export const defaults: Preferences = {
   block_fullscreen_shortcuts: false,
   clipboard_key: "Ctrl+Alt+KeyV",
   excluded_apps: [],
+  indexed_folders: [],
   history_days: 0,
   autostart: false,
   language: "es",

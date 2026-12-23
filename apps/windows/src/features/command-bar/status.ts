@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import type { Preferences } from "@/app/preferences";
 import type { ProviderStatusInfo } from "@/actions";
 import type { Message } from "../../../../../packages/protocol/message";

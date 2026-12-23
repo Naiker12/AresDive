@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Narrow, foreground-only SendInput actions used by experimental Drive mode.
 use std::collections::BTreeSet;
 use windows::Win32::{

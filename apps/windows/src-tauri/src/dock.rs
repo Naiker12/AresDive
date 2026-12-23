@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use std::sync::Mutex;
 use tauri::{Manager, PhysicalPosition, Runtime, WebviewWindow};
 

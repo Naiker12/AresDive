@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 use super::*;
 
 #[cfg(test)]
@@ -90,6 +92,15 @@ mod session_tests {
         assert!(is_informational("done \"ok\""));
         assert!(!is_informational("click 1 2"));
         assert!(!is_informational("run_program x"));
+        assert!(is_drive_allowed("list_windows"));
+        assert!(is_drive_allowed(r#"find_app "calc""#));
+        assert!(is_drive_allowed(r#"focus_window "navegador""#));
+        assert!(is_drive_allowed(r#"find_files "cv""#));
+        assert!(is_drive_allowed(r#"read_file "f1""#));
+        assert!(is_drive_allowed(r#"remember "prefiero español""#));
+        assert!(is_drive_allowed(r#"forget "español""#));
+        assert!(!is_drive_allowed(r#"read_file "1""#));
+        assert!(!is_drive_allowed(r#"read_file "C:\\Windows\\win.ini""#));
     }
     #[test]
     fn envelopes_are_versioned_and_distinct() {

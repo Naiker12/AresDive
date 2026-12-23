@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 //! Read-only inspection of the foreground window. No values or password names are read.
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::HWND;

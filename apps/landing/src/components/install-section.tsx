@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 import { useState } from "react";
 import { ArrowUpRight, Check, Clock, Copy, Download, Terminal } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Naiker Codes (https://naiker.codes)
+// SPDX-License-Identifier: MIT
 /** Logarithmic spectrum banding and framerate-independent asymmetric smoothing. */
 export const VOICE_BANDS = 24;
 
