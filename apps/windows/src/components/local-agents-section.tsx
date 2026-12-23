@@ -42,15 +42,20 @@ interface LocalAgentsSectionProps {
 export function LocalAgentsSection({ onUseServer }: LocalAgentsSectionProps) {
   const [agents, setAgents] = useState<DetectedAgent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<string>("");
+  const [error, setError] = useState<string>("");
 
   const scan = useCallback(async () => {
     if (!isTauri()) return;
     setLoading(true);
+    setError("");
     try {
       const list = await invoke<DetectedAgent[]>("detect_local_agents");
       setAgents(Array.isArray(list) ? list : []);
-    } catch {
+      setCheckedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    } catch (err) {
       setAgents([]);
+      setError(String(err));
     } finally {
       setLoading(false);
     }
@@ -66,15 +71,24 @@ export function LocalAgentsSection({ onUseServer }: LocalAgentsSectionProps) {
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}>
           <Terminal size={13} />
           Agentes locales detectados
+          <span style={{ fontWeight: 400, fontSize: 10.5, color: "var(--muted-foreground)" }}>
+            (opcional)
+          </span>
         </span>
         <Button type="button" variant="outline" size="sm" onClick={() => void scan()} disabled={loading}>
           <RefreshCw size={12} className={loading ? "ad-spin" : undefined} />
           {loading ? "Buscando…" : "Actualizar"}
         </Button>
       </div>
-      {agents.length === 0 ? (
-        <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted-foreground)" }}>
-          No se detectaron servidores ni agentes locales activos en este equipo.
+      {error ? (
+        <p role="alert" style={{ margin: 0, fontSize: 11.5, color: "var(--destructive, #ef4444)" }}>
+          Error al buscar agentes locales: {error}
+        </p>
+      ) : agents.length === 0 ? (
+        <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted-foreground)", lineHeight: 1.45 }}>
+          Opcional: si usas un proveedor en la nube (Gemini, OpenAI, Groq, Anthropic u OpenRouter),
+          puedes ignorar esta sección. No se encontraron servidores (puertos 11434, 1234, 8000, 8080)
+          ni CLIs locales en PATH{checkedAt ? ` · Revisado ${checkedAt}` : ""}.
         </p>
       ) : (
         <div style={{ display: "grid", gap: 6 }}>
