@@ -95,6 +95,7 @@ export const WINDOWS_DOWNLOAD_URL = "https://github.com/Naiker12/AresDive/releas
 
 export const NAV_LINKS = [
   { label: "Cómo funciona", href: "#how" },
+  { label: "Gestos", href: "#gestures" },
   { label: "Casos de uso", href: "#use-cases" },
   { label: "Para quién", href: "#accessibility" },
   { label: "Comparar", href: "#compare" },

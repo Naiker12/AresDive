@@ -8,6 +8,7 @@ import { TrustStrip } from "@/components/trust-strip";
 import { ProvidersShowcase } from "@/components/providers-showcase";
 import { RealAppShowcase } from "@/components/real-app-showcase";
 import { HowItWorks } from "@/components/how-it-works";
+import { GesturesSection } from "@/components/gestures-section";
 import { CompanionStage } from "@/components/companion-stage";
 import { UseCases } from "@/components/use-cases";
 import { StoriesCarousel } from "@/components/stories-carousel";
@@ -31,6 +32,7 @@ export function App() {
           <RealAppShowcase />
           <ProvidersShowcase />
           <HowItWorks />
+          <GesturesSection />
           <CompanionStage />
           <UseCases />
           <StoriesCarousel />
