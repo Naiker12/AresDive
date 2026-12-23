@@ -17,6 +17,7 @@
     "allow-has-provider-key",
     "allow-hide-settings",
     "allow-check-updates",
+    "allow-install-update",
     "allow-install-ollama",
     "allow-install-status",
     "allow-install-whisper",

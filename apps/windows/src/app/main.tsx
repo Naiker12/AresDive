@@ -8,6 +8,7 @@ import { Mic, Settings2, ScanSearch, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GestureWindow } from "../features/gestures/GestureWindow";
 import { OnboardingTour } from "../features/onboarding/OnboardingTour";
+import { UpdateGate } from "../features/updater/UpdateGate";
 import { CommandBar } from "../command-bar";
 import { Notice } from "../notice";
 import { Actions } from "../actions";
@@ -113,6 +114,7 @@ function App() {
       {preview && <div><p>Proceso {preview.process_id} · {preview.width} × {preview.height}</p><img className="preview" src={preview.data_url} alt="Captura local de la ventana seleccionada" /><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Borrar captura</Button></div>}
       {observation && <><p>Proceso {observation.process_id} · {observation.elements.length} controles{observation.truncated ? " · vista limitada" : ""}</p><ol className="tree">{observation.elements.map(element => <li key={element.id} style={{ paddingLeft: `${element.depth * 12}px` }}><code>#{element.id} · {element.name || "(sin nombre)"}</code></li>)}</ol></>}
     </section><footer className="dashboard-footer"><span className="privacy-dot" /> El micrófono se activa al pulsar · {modelProfile.provider}{modelProfile.model ? ` · ${modelProfile.model}` : ""}</footer>
+    <UpdateGate />
     {prefsLoaded && showTour && (
       <OnboardingTour
         initialPreferences={modelProfile}

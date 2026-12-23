@@ -111,9 +111,9 @@ def test_generated_types_are_up_to_date():
         root / 'packages/protocol/message.ts',
         root / 'packages/protocol/providers.json',
     ]
-    before = [path.read_bytes() for path in outputs]
+    before = [path.read_text(encoding='utf-8').replace('\r\n', '\n') for path in outputs]
     subprocess.run([sys.executable, str(root / 'tools/generate_protocol.py')], cwd=root, check=True)
-    assert [path.read_bytes() for path in outputs] == before
+    assert [path.read_text(encoding='utf-8').replace('\r\n', '\n') for path in outputs] == before
 
 
 def test_client_receives_simulated_windows_command(monkeypatch):

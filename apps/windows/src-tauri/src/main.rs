@@ -31,6 +31,7 @@ mod input;
 #[path = "actions/open.rs"]
 mod open;
 mod install;
+mod updater;
 mod local_agents;
 mod notifications;
 mod notice;
