@@ -6,6 +6,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 SUPPORTED_OPS = frozenset({
+    "create_file",
+    "open_file",
     "open_app",
     "open_url",
     "ui_press",
@@ -42,6 +44,8 @@ EXECUTE_BATCH_TOOL: dict[str, Any] = {
                         "required": ["op"],
                         "properties": {
                             "op": {"type": "string", "enum": sorted(SUPPORTED_OPS)},
+                            "filename": {"type": "string"},
+                            "content": {"type": "string"},
                             "app": {"type": "string", "description": "Nombre de la app del menú Inicio (open_app)."},
                             "url": {"type": "string", "description": "URL http/https (open_url)."},
                             "id": {"type": "integer", "minimum": 1, "description": "ID de control UI Automation."},
@@ -91,6 +95,17 @@ def _q(text: str) -> str:
 def batch_action_to_line(action: dict[str, Any]) -> str:
     """Translate a structured `execute_batch` action into an AresDive command line."""
     op = str(action.get("op", "")).strip()
+    if op in {"create_file", "open_file"}:
+        from ..file_commands import valid_filename
+        name = str(action.get("filename", ""))
+        if not valid_filename(name):
+            raise ValueError("Nombre de archivo inválido")
+        if op == "open_file":
+            return f"open_file {_q(name)}"
+        content = str(action.get("content", ""))
+        if not content or len(content.encode('utf-8')) > 100_000:
+            raise ValueError("Contenido inválido")
+        return f"create_file {_q(name)} {_q(content)}"
     if op == "open_app":
         app = str(action.get("app") or action.get("text") or "").strip()
         if not app:

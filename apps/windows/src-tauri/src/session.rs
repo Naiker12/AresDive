@@ -45,7 +45,7 @@ pub(crate) fn is_informational(line: &str) -> bool {
 }
 
 pub(crate) fn is_drive_allowed(line: &str) -> bool {
-    open::is_launch(line) || input::validate_command(line).is_ok()
+    open::is_launch(line) || crate::create_file::parse(line).is_ok() || input::validate_command(line).is_ok()
 }
 
 pub(crate) fn matches_approval(command: &Value, approval: &Value) -> bool {
@@ -428,24 +428,29 @@ pub(crate) fn maybe_capture_screenshot<R: Runtime>(
     app: &tauri::AppHandle<R>,
     target: &executor::Target,
     last_sig: &mut Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]>,
+    frame_map: &mut Option<crate::frame_map::FrameMap>,
 ) -> Option<String> {
     let prefs = settings::load_preferences(app.clone()).ok()?;
     if !prefs.send_screenshots {
         return None;
     }
     let hwnd = windows::Win32::Foundation::HWND(target.hwnd as *mut std::ffi::c_void);
-    let (preview, sig) =
-        capture::capture_for_model(hwnd, prefs.redact_faces, prefs.redact_text, 1280).ok()?;
-    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/png;base64,")
+    let (preview, sig, map) = match capture::capture_for_model(hwnd, prefs.redact_faces, prefs.redact_text, 1280) {
+        Ok(frame) => frame,
+        Err(message) => { notify(app, json!({"type":"capture_warning","message":message})); return None; }
+    };
+    if preview.data_url.len() > 2_000_000 || !preview.data_url.starts_with("data:image/jpeg;base64,")
     {
+        notify(app, json!({"type":"capture_warning","message":"Se descartó la captura: supera el tamaño permitido o usa un formato incompatible."}));
         return None;
     }
     if let Some(prev) = last_sig.as_ref() {
-        if !capture::frames_differ(prev, &sig, 2) {
+        if *frame_map == Some(map) && !capture::frames_differ(prev, &sig, 2) {
             return None;
         }
     }
     *last_sig = Some(sig);
+    *frame_map = Some(map);
     emit_capture_indicator(app);
     Some(preview.data_url)
 }
@@ -472,6 +477,7 @@ pub(crate) fn run_session<R: Runtime>(
 ) -> Result<(), String> {
     let mut observation = observation;
     let mut task_auto_approve = false;
+    let mut created_files = std::collections::HashMap::<String, (std::path::PathBuf, String)>::new();
     let mut note: Option<std::path::PathBuf> = None;
     let live = endpoint.ends_with("/live");
     let voice = live && provider_config["live_voice"] == true;
@@ -487,6 +493,7 @@ pub(crate) fn run_session<R: Runtime>(
     let mut approval: Option<Value> = None;
     let mut approval_deadline: Option<Instant> = None;
     let mut snapshot: Option<binding::Snapshot> = None;
+    let mut frame_map = observation.as_ref().map(|(t, _, _, _, _, _, _)| crate::frame_map::FrameMap::for_window(t.hwnd, 1280)).transpose()?;
     let mut last_frame_sig: Option<[u8; capture::THUMB_SIDE * capture::THUMB_SIDE]> = None;
     let mut expected_target = if real_mode {
         let (_, _, _, _, application, window, _) =
@@ -613,7 +620,7 @@ pub(crate) fn run_session<R: Runtime>(
             privacy::ensure_consent(app, &prefs.provider, &prefs.endpoint)?;
             let target = &observation.as_ref().ok_or("Falta ventana.")?.0;
             target.verify().map_err(str::to_string)?;
-            if let Some(shot) = maybe_capture_screenshot(app, target, &mut last_frame_sig) {
+            if let Some(shot) = maybe_capture_screenshot(app, target, &mut last_frame_sig, &mut frame_map) {
                 if CANCELLED.load(Ordering::SeqCst)
                     || stop_hook::is_stopped()
                     || stop_hook::take_human_input()
@@ -727,12 +734,13 @@ pub(crate) fn run_session<R: Runtime>(
                     task["observation"] = json!(elements);
                     if real_mode {
                         if let Some(shot) =
-                            maybe_capture_screenshot(app, target, &mut last_frame_sig)
+                            maybe_capture_screenshot(app, target, &mut last_frame_sig, &mut frame_map)
                         {
                             task["screenshot"] = json!(shot);
                         }
                     }
                 }
+                if let Some(map) = frame_map { map.observation(&mut task["observation"]); }
                 send(&mut socket, &task)?;
             }
             Some("command") => {
@@ -777,6 +785,15 @@ pub(crate) fn run_session<R: Runtime>(
                 }
                 notify(app, value.clone());
                 let id = value["id"].as_str().ok_or("Comando sin identificador")?;
+                let screen_line = if let Some(map) = frame_map {
+                    if let Some((t, _, _, _, _, _, _)) = &observation {
+                        if crate::frame_map::FrameMap::for_window(t.hwnd, 1280)? != map {
+                            return Err("La ventana cambió de posición o tamaño. Solicita una nueva observación.".into());
+                        }
+                    }
+                    map.command(line)?
+                } else { line.to_string() };
+                let line = screen_line.as_str();
                 let target_rects = observation.as_ref().map(|(_, _, _, _, _, _, r)| r);
                 let target_hwnd = observation.as_ref().map(|(t, _, _, _, _, _, _)| t.hwnd);
                 // Preserve the pre-action bounds even if the click closes its window.
@@ -796,7 +813,21 @@ pub(crate) fn run_session<R: Runtime>(
                     }
                     notify(app, json!({"type":"action-start", "line":line}));
                 }
-                let execution = if real_mode && !is_informational(line) {
+                let execution = if real_mode && matches!(line.split_whitespace().next(),Some("create_file"|"open_file")) {
+                    let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
+                    if value["task"].as_str()!=Some(binding.task.as_str()) { return Err("Tarea de archivo incorrecta.".into()); }
+                    binding.target.verify().map_err(str::to_string)?;
+                    if approval.take().is_none() { return Err("La creación y apertura de archivos exige confirmación.".into()); }
+                    let (verb,name,content) = crate::create_file::parse(line)?;
+                    let operation = if verb=="create_file" {
+                        let content=content.ok_or("Falta contenido.")?;
+                        let dir=app.path().document_dir().map_err(|_|"Documentos no disponible.")?.join("AresDive");
+                        crate::create_file::create(&dir,&name,&content).map(|path| { created_files.insert(name,(path,content)); })
+                    } else if let Some((path,content))=created_files.get(&name) {
+                        crate::create_file::open(path,content)
+                    } else { Err("Solo se pueden abrir archivos creados en esta tarea.".into()) };
+                    operation.map(|_|None).map_err(|_|"No se pudo crear o abrir el archivo de forma segura.")
+                } else if real_mode && !is_informational(line) {
                     let binding = snapshot.as_ref().ok_or("Falta contexto de tarea.")?;
                     let _trace =
                         if drive_mode && visual.as_ref().is_some_and(|v| v["click"] == true) {
@@ -837,10 +868,13 @@ pub(crate) fn run_session<R: Runtime>(
                             return Err("Cambió el documento de destino.".into());
                         }
                     }
+                    let mut screen_command = value.clone();
+                    screen_command["line"] = json!(line);
+                    let mut screen_approval = approval.take().map(|mut card| { card["action"] = json!(line); card });
                     binding::execute_approved(
                         binding,
-                        &value,
-                        &mut approval,
+                        &screen_command,
+                        &mut screen_approval,
                         drive_mode,
                         pointer_speed,
                         note.as_deref(),
@@ -884,6 +918,7 @@ pub(crate) fn run_session<R: Runtime>(
                     task_auto_approve = false;
                     next_frame = Instant::now();
                     last_frame_sig = None;
+                    frame_map = None;
                 }
                 if let Some(event) = &mut visual {
                     event["phase"] = json!(if execution.is_ok() {
@@ -994,10 +1029,13 @@ pub(crate) fn run_session<R: Runtime>(
                                         app,
                                         &new_target,
                                         &mut last_frame_sig,
+                                        &mut frame_map,
                                     ) {
                                         result["screenshot"] = json!(shot);
                                     }
                                 }
+                                if frame_map.is_none() { frame_map = Some(crate::frame_map::FrameMap::for_window(new_target.hwnd, 1280)?); }
+                                if let Some(map) = frame_map { map.observation(&mut result["observation"]); }
                                 if let Some(snap) = snapshot.as_mut() {
                                     snap.epoch = new_epoch;
                                     snap.elements = new_map.clone();

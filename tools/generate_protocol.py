@@ -7,8 +7,8 @@ root = Path(__file__).resolve().parents[1]
 schema = adapter.json_schema()
 schema['$schema'] = 'https://json-schema.org/draft/2020-12/schema'
 out = root / 'packages/protocol'
-(out / 'message.schema.json').write_text(json.dumps(schema, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-(out / 'providers.json').write_text(json.dumps(PROVIDER_CATALOG, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+(out / 'message.schema.json').write_text(json.dumps(schema, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+(out / 'providers.json').write_text(json.dumps(PROVIDER_CATALOG, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
 
 
 def ts_type(node: dict) -> str:
@@ -46,4 +46,4 @@ for name, definition in schema['$defs'].items():
         lines.append(f'  {json.dumps(key)}{optional}: {ts_type(value)};')
     lines.extend(['}', ''])
 lines.append(f'export type Message = {ts_type(schema)};')
-(out / 'message.ts').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+(out / 'message.ts').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')

@@ -185,7 +185,7 @@ def test_live_endpoint_gates_tools_confirms_gui_dedups_calls_and_filters_frames(
             final = ws.receive_json()
             assert final["type"] == "state"
             assert final["outcome"]["verdict"] == "stopped"
-            assert final["outcome"]["executed"] == 2
+            assert final["outcome"]["executed"] == 1  # say does not count as an executed action
             assert final["outcome"]["blocked"] == 1
 
     assert backend.closed is True

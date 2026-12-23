@@ -656,6 +656,7 @@
         "verdict": {
           "enum": [
             "executed",
+            "answered",
             "simulated",
             "needs_confirmation",
             "blocked",
@@ -697,6 +698,19 @@
           ],
           "default": null,
           "title": "Reason"
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answer"
         }
       },
       "required": [

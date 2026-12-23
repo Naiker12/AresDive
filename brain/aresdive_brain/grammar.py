@@ -62,6 +62,11 @@ def parse_line(line: str) -> tuple[str, str]:
         if valid and name == 'open_url':
             from .agent.tools import validate_url
             valid = validate_url(json.loads(args[0]))
+    elif name in {'create_file', 'open_file'}:
+        from .file_commands import valid_filename
+        valid = len(args) == (2 if name == 'create_file' else 1) and quoted(args[0]) and valid_filename(json.loads(args[0]))
+        if valid and name == 'create_file':
+            valid = quoted(args[1]) and len(json.loads(args[1]).encode('utf-8')) <= 100_000
     elif name == 'move' or name == 'double':
         valid = len(args) == 2 and coords(args)
     elif name == 'click':

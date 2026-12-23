@@ -49,6 +49,7 @@ export type Event =
   | { type: "live_transcript"; role: string; text: string }
   | { type: "live_action_blocked" }
   | Message
+  | { type: "capture_warning"; message: string }
   | { type: "client_error"; message: string }
   | { type: "stopped" }
   | { type: "select-window"; seconds: number }
@@ -99,10 +100,13 @@ export function formatOutcomeMessage(
     simulated?: number;
     blocked?: number;
     reason?: string | null;
+    answer?: string | null;
   } | null,
 ): string | null {
   if (!outcome) return null;
   switch (outcome.verdict) {
+    case "answered":
+      return outcome.answer || "Respuesta del modelo";
     case "executed":
       return `Hecho: ${outcome.executed ?? 0} acciones ejecutadas`;
     case "simulated":

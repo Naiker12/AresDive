@@ -383,7 +383,10 @@ export function CommandBar() {
           setSteps(old => updateTarget(old, payload.cmd_id, payload.phase, payload.label));
         }),
         listen<Event>("brain-event", ({ payload: e }) => {
-          if (e.type === "live_transcript") {
+          if (e.type === "capture_warning") {
+            setNotice(e.message);
+            void invoke("show_notice", {text:e.message,kind:"warning",key:"capture"}).catch(() => {});
+          } else if (e.type === "live_transcript") {
             if (e.role === "user") setTranscript(e.text);
             if (e.role === "assistant") {
               liveText.current = (liveText.current + e.text).slice(-500);
@@ -436,8 +439,8 @@ export function CommandBar() {
             setNotice(text || verdictText || "Tarea terminada.");
             setLastProviderError(null);
             void invoke("show_notice", {
-              text: e.outcome && e.outcome.verdict !== "executed" ? verdictText || text || "Sin veredicto" : text || verdictText || "Tarea terminada",
-              kind: e.outcome?.verdict === "executed" ? "success" : !e.outcome || e.outcome.verdict === "simulated" ? "info" : "warning",
+              text: e.outcome && !["executed", "answered"].includes(e.outcome.verdict) ? verdictText || text || "Sin veredicto" : text || verdictText || "Tarea terminada",
+              kind: e.outcome?.verdict === "executed" ? "success" : !e.outcome || ["simulated", "answered"].includes(e.outcome.verdict) ? "info" : "warning",
               key: "task",
             }).catch(() => undefined);
             try {

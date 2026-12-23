@@ -483,8 +483,8 @@ pub(crate) fn downscale_rgb(rgb: &[u8], width: u32, height: u32, max_side: u32) 
     (out, nw, nh)
 }
 
-/// Capture, redact, and downscale a protected window PNG for multimodal model requests.
-pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u32) -> Result<(Preview, [u8; THUMB_SIDE * THUMB_SIDE]), String> {
+/// Capture, redact, and downscale a protected window JPEG for multimodal model requests.
+pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u32) -> Result<(Preview, [u8; THUMB_SIDE * THUMB_SIDE], crate::frame_map::FrameMap), String> {
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -517,26 +517,19 @@ pub(crate) fn capture_for_model(hwnd: HWND, faces: bool, text: bool, max_side: u
     verify_observation(hwnd, pid)?;
     let (scaled, sw, sh) = downscale_rgb(&pixels, width as u32, height as u32, max_side);
     let sig = thumbnail_signature(&scaled, sw, sh);
-    let mut png = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut png, sw, sh);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder
-            .write_header()
-            .map_err(|_| "No se pudo preparar la imagen.")?;
-        writer
-            .write_image_data(&scaled)
-            .map_err(|_| "No se pudo codificar la imagen.")?;
-    }
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 80)
+        .encode(&scaled, sw as u16, sh as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|_| "No se pudo codificar la imagen JPEG.")?;
     Ok((
         Preview {
             width: sw,
             height: sh,
             process_id: pid,
-            data_url: format!("data:image/png;base64,{}", STANDARD.encode(png)),
+            data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)),
         },
         sig,
+        crate::frame_map::FrameMap { left:rect.left, top:rect.top, win_w:width, win_h:height, img_w:sw, img_h:sh },
     ))
 }
 

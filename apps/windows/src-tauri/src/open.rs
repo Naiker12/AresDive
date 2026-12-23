@@ -2,6 +2,7 @@ use crate::dictate::{self, SafeApp};
 
 enum Destination {
     App(SafeApp),
+    Indexed(std::path::PathBuf),
     Web(tauri::Url),
 }
 
@@ -15,7 +16,7 @@ fn parse(line: &str) -> Option<Destination> {
                 "calculadora" | "calculator" => SafeApp::Calculator,
                 "explorador" | "explorador de archivos" | "file explorer" => SafeApp::Explorer,
                 "navegador" | "browser" => SafeApp::Browser,
-                _ => return None,
+                _ => return crate::start_menu::lookup(&name).map(Destination::Indexed),
             },
         )),
         "open_url"
@@ -152,6 +153,7 @@ pub fn launch(
 ) -> Result<Option<Target>, &'static str> {
     match parse(line).ok_or("Destino no permitido.")? {
         Destination::App(app) => open_app(app, document, cancelled).map(Some),
+        Destination::Indexed(path) => crate::start_menu::launch(&path,cancelled).map(Some),
         Destination::Web(url) => dictate::open_web_url(url.as_str())
             .map(|_| None)
             .map_err(|_| "Windows no pudo abrir el destino."),

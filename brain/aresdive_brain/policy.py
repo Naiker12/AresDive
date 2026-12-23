@@ -80,7 +80,7 @@ class Verdict:
 
 READ_ONLY = frozenset({'say', 'note', 'done', 'task', 'wait', 'point', 'circle', 'arrow', 'highlight', 'clear'})
 REVERSIBLE = frozenset({'open_app', 'open_url', 'scroll', 'move'})
-GUI = frozenset({'click', 'double', 'drag', 'type', 'press', 'hold', 'release', 'focus', 'select', 'open'})
+GUI = frozenset({'click', 'double', 'drag', 'type', 'press', 'hold', 'release', 'focus', 'select', 'open', 'create_file', 'open_file'})
 
 
 def normalize(line: str, target: Target) -> Action:
@@ -103,6 +103,8 @@ def evaluate(action: Action, user_intent: str, blocked_apps: frozenset[str] = fr
         return Verdict(Risk.R3, Decision.DENY, 'Ejecución de código o acción no permitida.')
     if not user_intent.strip():
         return Verdict(Risk.R3, Decision.DENY, 'Falta la intención del usuario.')
+    if action.kind in {'create_file', 'open_file'}:
+        return Verdict(Risk.R2, Decision.CONFIRM, '¿Confirmas crear este archivo en Documentos/AresDive?' if action.kind == 'create_file' else '¿Confirmas abrir la vista protegida de este archivo?')
     sensitive = is_high_risk_text(action.line) or is_high_risk_text(user_intent)
     if sensitive and action.kind in REVERSIBLE | GUI:
         floor = Risk.R3

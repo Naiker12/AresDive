@@ -586,10 +586,11 @@ async def live_socket(ws: WebSocket):
                                 line_results.append(f"active window: {state['target'].app}; plan again")
                             if cmd_reply.frame_epoch is not None and cmd_reply.frame_epoch > state['frame_epoch']:
                                 state['frame_epoch'] = cmd_reply.frame_epoch
-                            if req.mode == 'dry-run':
-                                state['simulated'] += 1
-                            else:
-                                state['executed'] += 1
+                            if kind not in {'say', 'note', 'done'}:
+                                if req.mode == 'dry-run':
+                                    state['simulated'] += 1
+                                else:
+                                    state['executed'] += 1
                             line_results.append(f'{verdict.line} (ok)')
                         finally:
                             state['awaiting_cmd'] = None
@@ -768,11 +769,15 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     selected_provider: PlannerProvider | None = None) -> None:
     start = time.perf_counter()
     await send(ws, State(**envelope(), state='thinking', task=task_id))
-    parser = LineParser()
+    parser = LineParser(limit=110_000)
     guard = StreamGuard()
     inference_ms = None
     dispatch_ms = 0.0
     app_ms = 0.0
+    if any(word in task.text.casefold() for word in ("diseña", "diseñar", "landing", "create_file", "crea un archivo", "design")):
+        budget.max_output_chars = max(budget.max_output_chars, 131_072)
+    invalid_lines: list[str] = []
+    valid_count = 0
     executed_count = 0
     simulated_count = 0
     blocked_count = 0
@@ -818,8 +823,9 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 try:
                     action = normalize(line, current_target)
                 except InvalidCommand:
-                    await error(ws, 'invalid_command', 'Provider produced an invalid command; discarded.')
+                    invalid_lines.append(line)
                     continue
+                valid_count += 1
                 verdict = evaluate(action, task.text, blocked)
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'evaluated')
                 if verdict.decision == Decision.DENY:
@@ -894,10 +900,11 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 history.append({'action': action.line, 'ok': True})
                 progress_notes.append(action.line)
                 audit(task_id, action.kind, verdict.risk.name, verdict.decision.value, 'simulated' if task.mode == 'dry-run' else 'client_reported_success')
-                if task.mode == 'dry-run':
-                    simulated_count += 1
-                else:
-                    executed_count += 1
+                if action.kind not in {'say', 'note', 'done'}:
+                    if task.mode == 'dry-run':
+                        simulated_count += 1
+                    else:
+                        executed_count += 1
                 app_ms += reply.app_response_ms or 0.0
                 if reply.observation is not None and reply.frame_epoch is not None and reply.frame_epoch > current_epoch:
                     current_observation = tuple(reply.observation)
@@ -925,18 +932,18 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                     if task.mode == 'dry-run':
                         outcome = TaskOutcome(
                             task=task_id,
-                            verdict='simulated' if simulated_count > 0 else 'no_safe_action',
+                            verdict='simulated' if simulated_count > 0 else 'answered',
                             simulated=simulated_count,
                             blocked=blocked_count,
-                            reason=None if simulated_count > 0 else 'sin acciones seguras planificadas',
+                            reason=None,
                         )
                     else:
                         outcome = TaskOutcome(
                             task=task_id,
-                            verdict='executed' if executed_count > 0 else 'no_safe_action',
+                            verdict='executed' if executed_count > 0 else 'answered',
                             executed=executed_count,
                             blocked=blocked_count,
-                            reason=None if executed_count > 0 else 'sin acciones ejecutadas',
+                            reason=None,
                         )
                     await send(ws, State(**envelope(), state='done', task=task_id, timings_ms=timings,
                                          usage=usage, outcome=outcome))
@@ -945,10 +952,20 @@ async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBu
                 break
         if transferred:
             # Discard any buffered lines, retry offsets and stale coordinates from the old window.
-            parser = LineParser()
+            parser = LineParser(limit=110_000)
             guard = StreamGuard()
             continue
-        parser.finish()
+        try:
+            parser.finish()
+        except InvalidCommand:
+            if valid_count:
+                raise
+            invalid_lines.append(parser.buffer)
+        if invalid_lines and not valid_count:
+            await send(ws, State(**envelope(), state='done', task=task_id,
+                outcome=TaskOutcome(task=task_id, verdict='answered', answer='\n'.join(invalid_lines)[:32768],
+                                    reason='El modelo respondió sin usar el formato de comandos.')))
+            return
         if not reobserved:
             break
         if active_mode and should_extend_turns(turn, turn_limit, progress_notes, consecutive_failures):

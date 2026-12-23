@@ -55,8 +55,8 @@ class TaskStart(Base):
             raise ValueError("Observation element IDs must be unique")
         if self.observation and self.frame_epoch < 1:
             raise ValueError("Observations require a positive epoch")
-        if self.screenshot is not None and not self.screenshot.startswith("data:image/png;base64,"):
-            raise ValueError("Screenshot must be a base64 PNG data URL")
+        if self.screenshot is not None and not self.screenshot.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+            raise ValueError("Screenshot must be a base64 PNG or JPEG data URL")
         return self
 
 class Command(Base):
@@ -79,8 +79,8 @@ class CommandResult(Base):
 
     @model_validator(mode="after")
     def validate_screenshot(self):
-        if self.screenshot is not None and not self.screenshot.startswith("data:image/png;base64,"):
-            raise ValueError("Screenshot must be a base64 PNG data URL")
+        if self.screenshot is not None and not self.screenshot.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+            raise ValueError("Screenshot must be a base64 PNG or JPEG data URL")
         return self
 
 class ConfirmRequest(Base):
@@ -99,6 +99,7 @@ class ConfirmResponse(Base):
 
 Verdict = Literal[
     "executed",
+    "answered",
     "simulated",
     "needs_confirmation",
     "blocked",
@@ -116,6 +117,7 @@ class TaskOutcome(BaseModel):
     simulated: int = Field(ge=0, default=0)
     blocked: int = Field(ge=0, default=0)
     reason: str | None = Field(default=None, max_length=200)
+    answer: str | None = Field(default=None, max_length=32768)
 
     @model_validator(mode="after")
     def coherent(self):

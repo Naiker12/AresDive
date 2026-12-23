@@ -110,11 +110,12 @@ export interface Target {
 
 export interface TaskOutcome {
   "task": string;
-  "verdict": "executed" | "simulated" | "needs_confirmation" | "blocked" | "no_safe_action" | "incomplete" | "stopped" | "error";
+  "verdict": "executed" | "answered" | "simulated" | "needs_confirmation" | "blocked" | "no_safe_action" | "incomplete" | "stopped" | "error";
   "executed"?: number;
   "simulated"?: number;
   "blocked"?: number;
   "reason"?: string | null;
+  "answer"?: string | null;
 }
 
 export interface TaskStart {
