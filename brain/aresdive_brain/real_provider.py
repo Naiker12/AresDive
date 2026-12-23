@@ -15,297 +15,81 @@ from .protocol import ObservedElement
 # Single source of truth for provider routing, metadata, and UI catalog.
 # Adding a new provider only requires adding an entry here and re-running
 # `python tools/generate_protocol.py`.
-PROVIDER_CATALOG: dict[str, dict] = {
-    'OpenAI': {
-        'route': 'openai',
-        'default_url': 'https://api.openai.com/v1',
-        'portal_url': 'https://platform.openai.com/api-keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_text': True,
-        'supports_voice': True,
-        'supports_tts': True,
-    },
-    'Anthropic': {
-        'route': 'anthropic',
-        'default_url': 'https://api.anthropic.com',
-        'portal_url': 'https://console.anthropic.com/settings/keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Google Gemini': {
-        'route': 'gemini',
-        'default_url': 'https://generativelanguage.googleapis.com',
-        'portal_url': 'https://aistudio.google.com/apikey',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'OpenRouter': {
-        'route': 'openrouter',
-        'default_url': 'https://openrouter.ai/api/v1',
-        'portal_url': 'https://openrouter.ai/settings/keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Azure OpenAI': {
-        'route': 'azure',
-        'default_url': '',
-        'portal_url': 'https://portal.azure.com/',
-        'portal_label': 'Ir al recurso',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Amazon Bedrock': {
-        'route': 'bedrock',
-        'default_url': 'Automática por región',
-        'portal_url': 'https://console.aws.amazon.com/iam/home#/security_credentials',
-        'portal_label': 'Credenciales AWS',
-        'local': False,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'Google Vertex AI': {
-        'route': 'vertex_ai',
-        'default_url': 'Automática por proyecto',
-        'portal_url': 'https://cloud.google.com/docs/authentication/provide-credentials-adc',
-        'portal_label': 'Configurar ADC',
-        'local': False,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'DeepSeek': {
-        'route': 'deepseek',
-        'default_url': 'https://api.deepseek.com',
-        'portal_url': 'https://platform.deepseek.com/api_keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Mistral': {
-        'route': 'mistral',
-        'default_url': 'https://api.mistral.ai/v1',
-        'portal_url': 'https://console.mistral.ai/api-keys/',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Cohere': {
-        'route': 'cohere_chat',
-        'default_url': 'https://api.cohere.com',
-        'portal_url': 'https://dashboard.cohere.com/api-keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Groq': {
-        'route': 'groq',
-        'default_url': 'https://api.groq.com/openai/v1',
-        'portal_url': 'https://console.groq.com/keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': True,
-    },
-    'Together AI': {
-        'route': 'together_ai',
-        'default_url': 'https://api.together.ai/v1',
-        'portal_url': 'https://api.together.ai/settings/api-keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Fireworks AI': {
-        'route': 'fireworks_ai',
-        'default_url': 'https://api.fireworks.ai/inference/v1',
-        'portal_url': 'https://fireworks.ai/account/api-keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Perplexity': {
-        'route': 'perplexity',
-        'default_url': 'https://api.perplexity.ai',
-        'portal_url': 'https://www.perplexity.ai/account/api/keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'xAI': {
-        'route': 'xai',
-        'default_url': 'https://api.x.ai/v1',
-        'portal_url': 'https://console.x.ai/',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Cerebras': {
-        'route': 'cerebras',
-        'default_url': 'https://api.cerebras.ai/v1',
-        'portal_url': 'https://cloud.cerebras.ai/platform/api-keys',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'SambaNova': {
-        'route': 'sambanova',
-        'default_url': 'https://api.sambanova.ai/v1',
-        'portal_url': 'https://cloud.sambanova.ai/apis',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Hugging Face': {
-        'route': 'huggingface',
-        'default_url': 'https://router.huggingface.co',
-        'portal_url': 'https://huggingface.co/settings/tokens',
-        'portal_label': 'Crear token',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Replicate': {
-        'route': 'replicate',
-        'default_url': 'https://api.replicate.com/v1',
-        'portal_url': 'https://replicate.com/account/api-tokens',
-        'portal_label': 'Crear token',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'NVIDIA NIM': {
-        'route': 'nvidia_nim',
-        'default_url': 'https://integrate.api.nvidia.com/v1',
-        'portal_url': 'https://build.nvidia.com/',
-        'portal_label': '',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Cloudflare Workers AI': {
-        'route': 'cloudflare',
-        'default_url': '',
-        'portal_url': 'https://dash.cloudflare.com/profile/api-tokens',
-        'portal_label': 'Crear token',
-        'local': False,
-        'external_auth': False,
-        'supports_voice': False,
-    },
-    'Ollama': {
-        'route': 'ollama_chat',
-        'default_url': 'http://127.0.0.1:11434',
-        'portal_url': 'https://docs.ollama.com/api/authentication',
-        'portal_label': 'Acceso local',
-        'local': True,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'LM Studio': {
-        'route': 'openai',
-        'default_url': 'http://127.0.0.1:1234/v1',
-        'portal_url': 'https://lmstudio.ai/docs/developer/core/authentication',
-        'portal_label': 'Acceso local',
-        'local': True,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'vLLM': {
-        'route': 'openai',
-        'default_url': 'http://127.0.0.1:8000/v1',
-        'portal_url': 'https://docs.vllm.ai/en/latest/serving/openai_compatible_server/',
-        'portal_label': 'Acceso local',
-        'local': True,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'llama.cpp': {
-        'route': 'openai',
-        'default_url': 'http://127.0.0.1:8080/v1',
-        'portal_url': 'https://github.com/ggml-org/llama.cpp/tree/master/tools/server',
-        'portal_label': 'Acceso local',
-        'local': True,
-        'external_auth': True,
-        'supports_voice': False,
-    },
-    'ElevenLabs': {
-        'route': 'elevenlabs',
-        'default_url': 'https://api.elevenlabs.io/v1',
-        'portal_url': 'https://elevenlabs.io/app/settings/api-keys',
-        'portal_label': 'Clave de ElevenLabs',
-        'local': False,
-        'external_auth': False,
-        'supports_text': False,
-        'supports_voice': True,
-        'supports_tts': True,
-    },
-    'API compatible personalizada': {
-        'route': 'openai',
-        'default_url': '',
-        'portal_url': '',
-        'portal_label': '',
-        'local': False,
-        'external_auth': True,
-        'supports_text': True,
-        'supports_voice': True,
-        'supports_tts': False,
-    },
-}
+PROVIDER_CATALOG: dict[str, dict] = {'OpenAI': {'route': 'openai',
+            'default_url': 'https://api.openai.com/v1',
+            'portal_url': 'https://platform.openai.com/api-keys',
+            'portal_label': '',
+            'local': False,
+            'external_auth': False,
+            'supports_text': True,
+            'supports_voice': True,
+            'supports_tts': True},
+ 'Anthropic': {'route': 'anthropic',
+               'default_url': 'https://api.anthropic.com',
+               'portal_url': 'https://console.anthropic.com/settings/keys',
+               'portal_label': '',
+               'local': False,
+               'external_auth': False,
+               'supports_voice': False},
+ 'Google Gemini': {'route': 'gemini',
+                   'default_url': 'https://generativelanguage.googleapis.com',
+                   'portal_url': 'https://aistudio.google.com/apikey',
+                   'portal_label': '',
+                   'local': False,
+                   'external_auth': False,
+                   'supports_voice': False},
+ 'OpenRouter': {'route': 'openrouter',
+                'default_url': 'https://openrouter.ai/api/v1',
+                'portal_url': 'https://openrouter.ai/settings/keys',
+                'portal_label': '',
+                'local': False,
+                'external_auth': False,
+                'supports_voice': False},
+ 'Groq': {'route': 'groq',
+          'default_url': 'https://api.groq.com/openai/v1',
+          'portal_url': 'https://console.groq.com/keys',
+          'portal_label': '',
+          'local': False,
+          'external_auth': False,
+          'supports_voice': True},
+ 'Ollama': {'route': 'ollama_chat',
+            'default_url': 'http://127.0.0.1:11434',
+            'portal_url': 'https://docs.ollama.com/api/authentication',
+            'portal_label': 'Acceso local',
+            'local': True,
+            'external_auth': True,
+            'supports_voice': False},
+ 'LM Studio': {'route': 'openai',
+               'default_url': 'http://127.0.0.1:1234/v1',
+               'portal_url': 'https://lmstudio.ai/docs/developer/core/authentication',
+               'portal_label': 'Acceso local',
+               'local': True,
+               'external_auth': True,
+               'supports_voice': False},
+ 'API compatible personalizada': {'route': 'openai',
+                                  'default_url': '',
+                                  'portal_url': '',
+                                  'portal_label': '',
+                                  'local': False,
+                                  'external_auth': True,
+                                  'supports_text': True,
+                                  'supports_voice': True,
+                                  'supports_tts': False}}
 
 # Curated, non-binding model suggestions used only as chips/fallback when live discovery fails.
 CATALOG_DATE = '2026-12'
-_SUGGESTED_MODELS: dict[str, dict[str, list[str]]] = {
-    'OpenAI': {
-        'text': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
-        'stt': ['whisper-1', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe'],
-        'tts': ['gpt-4o-mini-tts', 'tts-1'],
-    },
-    'Groq': {
-        'text': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
-        'stt': ['whisper-large-v3-turbo', 'whisper-large-v3'],
-        'tts': [],
-    },
-    'ElevenLabs': {
-        'text': [],
-        'stt': ['scribe_v1'],
-        'tts': ['eleven_flash_v2_5', 'eleven_multilingual_v2'],
-    },
-    'Anthropic': {
-        'text': ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
-        'stt': [],
-        'tts': [],
-    },
-    'Google Gemini': {
-        'text': ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
-        'stt': [],
-        'tts': [],
-    },
-    'DeepSeek': {
-        'text': ['deepseek-chat', 'deepseek-reasoner'],
-        'stt': [],
-        'tts': [],
-    },
-    'Mistral': {
-        'text': ['mistral-small-latest', 'mistral-large-latest'],
-        'stt': [],
-        'tts': [],
-    },
-}
+_SUGGESTED_MODELS: dict[str, dict[str, list[str]]] = {'OpenAI': {'text': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+            'stt': ['whisper-1', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe'],
+            'tts': ['gpt-4o-mini-tts', 'tts-1']},
+ 'Groq': {'text': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+          'stt': ['whisper-large-v3-turbo', 'whisper-large-v3'],
+          'tts': []},
+ 'Anthropic': {'text': ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+               'stt': [],
+               'tts': []},
+ 'Google Gemini': {'text': ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+                   'stt': [],
+                   'tts': []}}
 
 # Ensure every entry explicitly declares text/voice/tts capabilities & suggested models.
 for _name, _meta in PROVIDER_CATALOG.items():
@@ -349,16 +133,10 @@ class ProviderConfig(BaseModel):
                 raise ValueError('URL no válida.')
             if url.scheme == 'http' and url.hostname not in {'localhost', '127.0.0.1', '::1'}:
                 raise ValueError('Los servidores remotos requieren HTTPS.')
-        if self.provider not in LOCAL | {'API compatible personalizada', 'Amazon Bedrock', 'Google Vertex AI'} and not self.key.get_secret_value():
+        if self.provider not in LOCAL | {'API compatible personalizada'} and not self.key.get_secret_value():
             raise ValueError('Guarda la clave del proveedor.')
-        if self.provider in {'Azure OpenAI', 'Cloudflare Workers AI', 'API compatible personalizada'} and not self.endpoint:
+        if self.provider == 'API compatible personalizada' and not self.endpoint:
             raise ValueError('Este proveedor requiere una URL de API.')
-        if self.provider == 'Azure OpenAI' and not self.api_version:
-            raise ValueError('Azure requiere una versión de API.')
-        if self.provider == 'Amazon Bedrock' and not self.region:
-            raise ValueError('Bedrock requiere una región AWS.')
-        if self.provider == 'Google Vertex AI' and not (self.project and self.region):
-            raise ValueError('Vertex requiere proyecto y región; autentica con ADC en el equipo.')
         return self
 
 
@@ -438,28 +216,7 @@ class RealProvider:
         if endpoint:
             args['api_base'] = endpoint.rstrip('/')
         key = c.key.get_secret_value()
-        if c.provider == 'Amazon Bedrock':
-            args['aws_region_name'] = c.region
-            if key:
-                try:
-                    credentials = json.loads(key)
-                    if not isinstance(credentials, dict) or not all(isinstance(v, str) for v in credentials.values()):
-                        raise ValueError()
-                    allowed = {'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'}
-                    if set(credentials) - allowed or not {'aws_access_key_id', 'aws_secret_access_key'} <= set(credentials):
-                        raise ValueError()
-                    args.update(credentials)
-                except (ValueError, TypeError):
-                    raise ProviderError('Bedrock: usa el JSON de credenciales AWS indicado o la cadena de credenciales del equipo.') from None
-        elif c.provider == 'Google Vertex AI':
-            if key:
-                # ADC supports large service-account files without putting them in the UI.
-                raise ProviderError('Vertex usa Application Default Credentials (ADC); borra la clave y configura gcloud en el equipo.')
-            args.update(vertex_project=c.project, vertex_location=c.region)
-        else:
-            args['api_key'] = key or 'local-no-key'
-        if c.api_version and c.provider == 'Azure OpenAI':
-            args['api_version'] = c.api_version
+        args['api_key'] = key or 'local-no-key'
         return args
 
     async def test(self) -> dict:

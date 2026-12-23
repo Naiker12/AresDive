@@ -94,28 +94,17 @@ export function ProviderCredentials({
     const typed = effectiveTyped;
     if (
       [
-        "Azure OpenAI",
-        "Cloudflare Workers AI",
         "API compatible personalizada",
       ].includes(provider) &&
       !endpoint.trim()
     )
       return result("Indica la URL para listar modelos.");
     if (
-      ["Amazon Bedrock", "Google Vertex AI"].includes(provider) &&
-      (!region || (provider === "Google Vertex AI" && !project))
-    )
-      return result("Completa la región y los datos del proveedor.");
-    if (
       !typed &&
       !effectiveHasKey &&
       ![
-        "Amazon Bedrock",
-        "Google Vertex AI",
         "Ollama",
         "LM Studio",
-        "vLLM",
-        "llama.cpp",
         "API compatible personalizada",
       ].includes(provider)
     )
@@ -141,8 +130,7 @@ export function ProviderCredentials({
                 ? provider === "Ollama"
                   ? "Sin modelos instalados. Usa ID manual para instalar."
                   : "El proveedor no devolvió modelos compatibles. Usa ID manual o elige uno sugerido."
-                : provider === "Azure OpenAI"
-                  ? "Azure puede requerir el nombre del despliegue."
+
                   : typed
                     ? "Pulsa «Guardar cambios» para persistir la clave."
                     : "",
@@ -233,12 +221,10 @@ export function ProviderCredentials({
   return (
     <fieldset disabled={busy || checking} className="credentials">
       <legend className="sr-only">Credenciales y prueba de conexión</legend>
-      {profile.provider !== "Google Vertex AI" && (
+      {(
         <Field>
           <FieldLabel htmlFor="provider-key">
-            {profile.provider === "Amazon Bedrock"
-              ? "Credenciales AWS (JSON opcional)"
-              : "Clave API"}
+            Clave API
           </FieldLabel>
           <Input
             id="provider-key"
@@ -259,13 +245,6 @@ export function ProviderCredentials({
             }
           />
 
-          {profile.provider === "Amazon Bedrock" && (
-            <FieldDescription>
-              {
-                'Formato: {"aws_access_key_id":"…","aws_secret_access_key":"…","aws_session_token":"…"}. Sin JSON se usa la cadena AWS del equipo.'
-              }
-            </FieldDescription>
-          )}
           <div className="actions">
             <Button
               type="button"
@@ -298,12 +277,6 @@ export function ProviderCredentials({
             )}
           </div>
         </Field>
-      )}
-      {profile.provider === "Google Vertex AI" && (
-        <FieldDescription>
-          Vertex utiliza Application Default Credentials del equipo. Ejecuta
-          gcloud auth application-default login y configura proyecto y región.
-        </FieldDescription>
       )}
       <div className="credentials-footer">
         <Button

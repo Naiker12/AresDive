@@ -141,42 +141,6 @@ export function ProviderPicker({
         value={value.endpoint}
         onChange={(endpoint) => onChange({ ...value, endpoint })}
       />
-      {["Amazon Bedrock", "Google Vertex AI"].includes(value.provider) && (
-        <Field>
-          <FieldLabel htmlFor="region">Región</FieldLabel>
-          <Input
-            id="region"
-            value={value.region}
-            maxLength={100}
-            onChange={(e) => onChange({ ...value, region: e.target.value })}
-          />
-        </Field>
-      )}
-      {value.provider === "Google Vertex AI" && (
-        <Field>
-          <FieldLabel htmlFor="project">Proyecto de Google Cloud</FieldLabel>
-          <Input
-            id="project"
-            value={value.project}
-            maxLength={200}
-            onChange={(e) => onChange({ ...value, project: e.target.value })}
-          />
-        </Field>
-      )}
-      {value.provider === "Azure OpenAI" && (
-        <Field>
-          <FieldLabel htmlFor="api-version">Versión de API de Azure</FieldLabel>
-          <Input
-            id="api-version"
-            value={value.api_version}
-            maxLength={100}
-            placeholder="Versión habilitada en tu recurso"
-            onChange={(e) =>
-              onChange({ ...value, api_version: e.target.value })
-            }
-          />
-        </Field>
-      )}
     </>
   );
 }

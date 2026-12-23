@@ -80,7 +80,7 @@ def test_classifies_403_missing_scope_and_401_missing_permission():
     body_401 = json.dumps({'detail': {'status': 'missing_permissions', 'message': 'Key lacks models_read permission'}}).encode()
     url, _, srv, th = _serve(lambda p, h: (401, 'application/json', body_401))
     try:
-        res = _call(url, provider='ElevenLabs')
+        res = _call(url, provider='OpenAI')
         assert res['code'] == 'missing_scope'
     finally:
         srv.shutdown(); srv.server_close(); th.join(timeout=2)

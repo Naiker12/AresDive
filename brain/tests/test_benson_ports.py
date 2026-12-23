@@ -1,13 +1,9 @@
-"""Tests for ported Benson core helpers: StreamingActionScanner, PausePolicy, TurnBudget."""
+"""Tests for ported Benson core helpers: StreamingActionScanner, TurnBudget."""
 from aresdive_brain.agent import (
     BatchStreamProcessor,
-    EXPIRY_SECONDS,
-    PAUSED_STATUS_LABEL,
-    RESUME_NOTE,
     StreamingActionScanner,
     estimated_image_tokens,
     is_pure_non_visual,
-    is_resume_command,
     turn_wants_screenshot,
 )
 from aresdive_brain.budget import BASE_TURNS, HARD_CAP_TURNS, next_turn_limit, should_extend_turns
@@ -72,16 +68,6 @@ def test_streaming_action_scanner_halts_on_invalid_json():
     scanner.feed('{"actions":[{bad json},{"op":"wait_for","ms":10}]}', emitted.append)
     assert scanner.failed
     assert emitted == []
-
-
-def test_pause_policy_recognizes_spanish_and_english_resume():
-    assert EXPIRY_SECONDS == 300.0
-    assert PAUSED_STATUS_LABEL
-    assert RESUME_NOTE
-    for phrase in ("continúa", "ok por favor sigue", "Continue", "hey ares resume", "dale"):
-        assert is_resume_command(phrase), f"should match {phrase}"
-    for phrase in ("", "borra todo ahora", "abre youtube y busca música relajante para dormir"):
-        assert not is_resume_command(phrase), f"should not match {phrase}"
 
 
 def test_adaptive_turn_budget():

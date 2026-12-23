@@ -87,20 +87,12 @@ def test_authenticated_brain_transcribes_audio_and_keeps_test_response_small(mon
             raise AssertionError("unauthenticated transcription was accepted")
 
 
-def test_elevenlabs_catalog_and_capability_guards():
-    from aresdive_brain.real_provider import PROVIDER_CATALOG, ProviderConfig, ProviderError, RealProvider
-    meta = PROVIDER_CATALOG["ElevenLabs"]
-    assert meta["supports_voice"] is True
-    assert meta["supports_tts"] is True
-    assert meta["supports_text"] is False
-    cfg = ProviderConfig(provider="ElevenLabs", model="scribe_v1", key="el-fixture-key")
-    assert speech.speech_kwargs(cfg)["model"] == "elevenlabs/scribe_v1"
-    try:
-        RealProvider(cfg).kwargs()
-    except ProviderError as exc:
-        assert "voz/audio" in str(exc)
-    else:
-        raise AssertionError("voice-only provider should not be allowed for text planning")
+def test_removed_provider_is_rejected():
+    import pytest
+    from pydantic import ValidationError
+    from aresdive_brain.real_provider import ProviderConfig
+    with pytest.raises(ValidationError):
+        ProviderConfig(provider="ElevenLabs", model="scribe_v1", key="fixture")
 
 
 def test_segmenter_style_pcm16_16khz_mono_wav_is_accepted():
@@ -125,7 +117,7 @@ def test_tts_endpoint_requires_auth_and_returns_binary_audio(monkeypatch):
     monkeypatch.setenv("ARESDIVE_TOKEN", TEST_TOKEN)
 
     async def fake_synth(config, text, voice=""):
-        assert config.provider == "ElevenLabs"
+        assert config.provider == "OpenAI"
         assert text == "Hola mundo"
         assert voice == "voice_abc"
         return b"ID3fake-mp3-bytes"
@@ -136,8 +128,8 @@ def test_tts_endpoint_requires_auth_and_returns_binary_audio(monkeypatch):
             handshake(ws)
             ws.send_json({
                 "type": "provider_config",
-                "provider": "ElevenLabs",
-                "model": "eleven_flash_v2_5",
+                "provider": "OpenAI",
+                "model": "tts-1",
                 "key": "el-fixture-key",
                 "text": "Hola mundo",
                 "voice": "voice_abc",
@@ -145,7 +137,7 @@ def test_tts_endpoint_requires_auth_and_returns_binary_audio(monkeypatch):
             assert ws.receive_bytes() == b"ID3fake-mp3-bytes"
         try:
             with client.websocket_connect("/tts") as ws:
-                ws.send_json({"type": "provider_config", "provider": "ElevenLabs", "model": "x", "text": "hi"})
+                ws.send_json({"type": "provider_config", "provider": "OpenAI", "model": "x", "text": "hi"})
                 ws.receive_json()
         except Exception:
             pass

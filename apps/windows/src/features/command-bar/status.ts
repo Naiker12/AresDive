@@ -2,7 +2,7 @@ import type { Preferences } from "@/preferences";
 import type { ProviderStatusInfo } from "@/actions";
 import type { Message } from "../../../../../packages/protocol/message";
 
-export const LOCAL_PROVIDERS = new Set(["Ollama", "LM Studio", "vLLM", "llama.cpp"]);
+export const LOCAL_PROVIDERS = new Set(["Ollama", "LM Studio"]);
 
 export function deriveProviderStatus(
   profile: Preferences,

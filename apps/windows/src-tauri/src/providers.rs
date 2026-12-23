@@ -384,7 +384,7 @@ pub async fn synthesize_speech(
         .and_then(|m| m["supports_tts"].as_bool())
         .unwrap_or(false);
     if !supports_tts {
-        return Err("Selecciona OpenAI o ElevenLabs para TTS en la nube.".into());
+        return Err("Selecciona OpenAI para TTS en la nube.".into());
     }
     let mut tts_profile = p.clone();
     tts_profile.provider = p.tts_provider.clone();
@@ -663,10 +663,6 @@ fn catalog_worker(config: Value) -> CatalogResponse {
         code: Some(code.to_string()),
         error: Some(msg.to_string()),
     };
-    let cloud = matches!(
-        config["provider"].as_str(),
-        Some("Amazon Bedrock" | "Google Vertex AI")
-    );
     let launcher = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .map(|p| p.join("Programs/Python/Launcher/py.exe"))
@@ -680,7 +676,7 @@ fn catalog_worker(config: Value) -> CatalogResponse {
         })
         .map(|p| p.join("Scripts/python.exe"))
         .filter(|p| p.is_file());
-    let mut cmd = if let Some(exe) = env_python.filter(|_| cloud || !launcher.is_file()) {
+    let mut cmd = if let Some(exe) = env_python.filter(|_| !launcher.is_file()) {
         Command::new(exe)
     } else {
         let mut c = Command::new(launcher);

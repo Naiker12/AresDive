@@ -127,49 +127,15 @@ def fetch(url, headers, timeout, secret=""):
         raise last_exc
 
 
-def bedrock(region, key):
-    import boto3
-    from botocore.config import Config
-    credentials = json.loads(key) if key else {}
-    if not isinstance(credentials, dict) or set(credentials) - {
-        'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'
-    }:
-        raise CatalogError("invalid_key", "Revisa las credenciales de AWS.")
-    client = boto3.client('bedrock', region_name=region, **credentials,
-                          config=Config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 1}))
-    return [m['modelId'] for m in client.list_foundation_models()['modelSummaries']]
-
-
-def vertex_headers(project):
-    import google.auth
-    from google.auth.transport.requests import Request as Refresh
-    credentials, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
-    credentials.refresh(Refresh())
-    return {'Authorization': 'Bearer ' + credentials.token, 'X-Goog-User-Project': project}
-
-
 def route(p):
     provider, key = p['provider'], p['key']
     base = (p['endpoint'] or p['default']).rstrip('/')
     headers = {'Authorization': 'Bearer ' + key} if key else {}
     suffix = '/models'
     query = {}
-    if provider == 'Google Vertex AI':
-        region = p['region']
-        if not re.fullmatch('[a-z0-9-]+', region) or not p['project']:
-            raise CatalogError("unknown", "Indica proyecto y región de Vertex AI.")
-        host = '' if region == 'global' else region + '-'
-        base = 'https://' + host + 'aiplatform.googleapis.com/v1beta1/publishers/google'
-        headers = vertex_headers(p['project'])
-    elif provider == 'Azure OpenAI':
-        headers = {'api-key': key}
-        if not base.endswith('/openai/v1'):
-            base += '/v1' if base.endswith('/openai') else '/openai/v1'
-    elif provider == 'Anthropic':
+    if provider == 'Anthropic':
         headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
         query['limit'] = 100
-    elif provider == 'ElevenLabs':
-        headers = {'xi-api-key': key}
     elif provider == 'Google Gemini':
         headers = {'x-goog-api-key': key}
         query['pageSize'] = 100
@@ -177,10 +143,7 @@ def route(p):
             base += '/v1beta'
     elif provider == 'Ollama':
         suffix = '/tags' if base.endswith('/api') else '/api/tags'
-    elif provider == 'Cloudflare Workers AI':
-        suffix = '/models/search' if base.endswith('/ai') else '/ai/models/search'
-        query.update(page=1, per_page=50)
-    if provider in ('Anthropic', 'Cohere', 'Hugging Face') and not base.endswith('/v1'):
+    if provider == 'Anthropic' and not base.endswith('/v1'):
         base += '/v1'
     url = base + suffix
     parsed = urlsplit(url)
@@ -203,14 +166,10 @@ def ids(page, provider):
         if isinstance(row, str):
             yield row
         elif isinstance(row, dict):
-            if provider == 'Replicate' and row.get('owner') and row.get('name'):
-                yield row['owner'] + '/' + row['name']
-            elif provider in ('Google Gemini', 'Google Vertex AI'):
+            if provider == 'Google Gemini':
                 yield row.get('name', '').split('models/')[-1]
-            elif provider in ('Ollama', 'Cohere', 'Cloudflare Workers AI'):
+            elif provider == 'Ollama':
                 yield row.get('name') or row.get('model')
-            elif provider == 'ElevenLabs':
-                yield row.get('model_id') or row.get('id') or row.get('name')
             else:
                 yield row.get('id') or row.get('name')
 
@@ -236,8 +195,6 @@ def next_page(page, query):
 
 def discover(p, request=fetch):
     provider = p['provider']
-    if provider == 'Amazon Bedrock':
-        return bedrock(p['region'], p['key'])
     url, headers, query = route(p)
     found = set()
     seen = set()

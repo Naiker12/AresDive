@@ -857,9 +857,7 @@ export function Settings() {
                         className="voice-control-full"
                         aria-label="Modelo TTS"
                         placeholder={
-                          draft.tts_provider === "ElevenLabs"
-                            ? "ej. eleven_flash_v2_5"
-                            : "ej. gpt-4o-mini-tts / tts-1"
+                          "ej. gpt-4o-mini-tts / tts-1"
                         }
                         value={draft.tts_model}
                         onChange={(e) => change("tts_model", e.target.value)}
@@ -870,9 +868,7 @@ export function Settings() {
                         <input
                           aria-label="ID de voz TTS"
                           placeholder={
-                            draft.tts_provider === "ElevenLabs"
-                              ? "ID de voz de ElevenLabs"
-                              : "ej. alloy"
+                            "ej. alloy"
                           }
                           value={draft.tts_voice}
                           onChange={(e) => change("tts_voice", e.target.value)}
