@@ -1,5 +1,12 @@
 """Bounded task orchestration, independent of route registration."""
 from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from fastapi import WebSocket
+    from .budget import TaskBudget
+    from .protocol import TaskStart
+    from .provider import PlannerProvider
 
 async def _run_task(ws: WebSocket, task: TaskStart, task_id: str, budget: TaskBudget,
                     selected_provider: PlannerProvider | None = None) -> None:

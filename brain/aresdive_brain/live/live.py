@@ -29,10 +29,10 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from .frame_ring import ScreenFrame
-from .grammar import InvalidCommand
-from .policy import Decision, evaluate, normalize
-from .protocol import Target
-from .real_provider import ProviderError
+from ..grammar import InvalidCommand
+from ..policy import Decision, evaluate, normalize
+from ..protocol import Target
+from ..real_provider import ProviderError
 
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
