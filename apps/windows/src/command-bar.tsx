@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, m } from "motion/react";
-import { Mic, Square, X, LoaderCircle, Send, Settings } from "lucide-react";
+import { Mic, Square, X, LoaderCircle, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isBarSettingsClick } from "./pointer-options";
 import { useLiveAudio } from "./features/voice/live-audio";
@@ -29,7 +29,7 @@ import {
   type Event, type ConsentPrompt, type SetupPrompt, type AppContextInfo,
 } from "./features/command-bar/status";
 import { LuminousOrb } from "./features/command-bar/LuminousOrb";
-import { navigateHistoryDown, navigateHistoryUp, pushHistory } from "./features/command-bar/history";
+import { CommandInput, useCommandInput } from "./features/command-bar/CommandInput";
 
 export function CommandBar() {
   // Tauri hides the native window until ready. Render before its first show event.
@@ -72,15 +72,12 @@ export function CommandBar() {
   const liveMic = useLiveAudio(busy && liveActive ? liveTask : null, profile.microphone, paused || !!confirmation);
   const liveText = useRef("");
   const [mode, setMode] = useState<ExecutionMode>(defaults.execution_mode);
-  const [typedText, setTypedText] = useState("");
-  const cmdHistory = useRef<string[]>([]);
-  const historyIdx = useRef<number | null>(null);
-  const historyDraft = useRef("");
+  const commandInput = useCommandInput(value => { setTranscript(value); void submit(value); });
+  const { value: typedText, inputRef: textInputRef } = commandInput;
   const gearRef = useRef<HTMLButtonElement>(null);
   const gearCursor = useRef<HTMLSpanElement>(null);
   const gearMotion = useRef<Animation | null>(null);
   useEffect(() => () => gearMotion.current?.cancel(), []);
-  const textInputRef = useRef<HTMLInputElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const micButton = useRef<HTMLButtonElement>(null);
   const toggleRef = useRef<() => void>(() => undefined);
@@ -1005,65 +1002,7 @@ ${text}`); } break;
                               : confirmation ? "Esperando confirmación" : speaking ? "Hablando…" : (activity || uiLabels[uiState])}
                   </strong>
                 ) : (
-                  <form
-                    className="launcher-text-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const value = typedText.trim();
-                      if (!value || busy) return;
-                      setTypedText("");
-                      cmdHistory.current = pushHistory(cmdHistory.current, value);
-                      historyIdx.current = null;
-                      historyDraft.current = "";
-                      setTranscript(value);
-                      void submit(value);
-                    }}
-                  >
-                    <input
-                      ref={textInputRef}
-                      type="text"
-                      className="launcher-text-input"
-                      aria-label="Escribir orden para AresDive"
-                      placeholder={inlineError || "Controla tu ordenador"}
-                      spellCheck={false}
-                      autoComplete="off"
-                      maxLength={4096}
-                      value={typedText}
-                      onChange={(e) => { setInlineError(""); setTypedText(e.target.value); }}
-                      onKeyDown={(e) => {
-                        if (e.key === "ArrowUp") {
-                          e.preventDefault();
-                          const next = navigateHistoryUp(cmdHistory.current, historyIdx.current, typedText, historyDraft.current);
-                          historyIdx.current = next.index;
-                          historyDraft.current = next.draft;
-                          setTypedText(next.value);
-                        } else if (e.key === "ArrowDown") {
-                          e.preventDefault();
-                          const next = navigateHistoryDown(cmdHistory.current, historyIdx.current, typedText, historyDraft.current);
-                          historyIdx.current = next.index;
-                          historyDraft.current = next.draft;
-                          setTypedText(next.value);
-                        } else if (e.key === "Escape" && typedText) {
-                          e.stopPropagation();
-                          historyIdx.current = null;
-                          historyDraft.current = "";
-                          setTypedText("");
-                        }
-                      }}
-                    />
-                    {typedText.trim().length > 0 && (
-                      <Button
-                        type="submit"
-                        variant="ghost"
-                        size="icon"
-                        className="launcher-text-send"
-                        aria-label="Enviar orden"
-                        disabled={busy}
-                      >
-                        <Send size={13} />
-                      </Button>
-                    )}
-                  </form>
+                  <CommandInput input={commandInput} busy={busy} error={inlineError} clearError={() => setInlineError("")} />
                 )}
               </div>
               <div
