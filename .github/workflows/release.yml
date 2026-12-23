@@ -59,7 +59,7 @@ jobs:
             Instaladores de Windows para AresDive (`NSIS .exe` y `.msi`).
             Nota: los ejecutables aún no están firmados digitalmente, por lo que Windows SmartScreen puede pedir confirmación ("Más información → Ejecutar de todas formas").
             macOS y Linux se añadirán cuando se completen sus adaptadores nativos de accesibilidad y entrada.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
 
       - name: Generate SHA-256 checksums for built installers

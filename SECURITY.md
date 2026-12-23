@@ -44,7 +44,7 @@ Si encuentras un problema de seguridad, por favor **no abras un issue público**
 
 - [x] `bundle.active` habilitado en `apps/windows/src-tauri/tauri.conf.json` (`nsis`, `msi`).
 - [x] Actualizador bloqueante desde GitHub Releases con verificación `SHA-256` en tiempo constante.
-- [x] Checksums `SHA-256` publicados en los artefactos de release (`v0.1.3`).
+- [x] Checksums `SHA-256` publicados en los artefactos de release (`v0.1.4`).
 - [x] Dependencias de Python fijadas con hashes (`brain/requirements.lock`).
 - [ ] Firmar el instalador de Windows con certificado **Authenticode**.
 - [ ] Publicar SBOM por versión y ejecutar `pip-audit`, `cargo audit` y `npm audit` en CI antes de cada release.

@@ -1,6 +1,6 @@
 [package]
 name = "aresdive-windows"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 authors = ["Naiker Codes <https://naiker.codes>"]
 license = "MIT"

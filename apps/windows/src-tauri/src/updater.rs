@@ -142,7 +142,7 @@ fn file_sha256(path: &std::path::Path) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn check_updates() -> Result<Value, String> {
+pub async fn check_updates(app: tauri::AppHandle) -> Result<Value, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let endpoint = std::env::var("ARESDIVE_UPDATE_URL")
         .unwrap_or_else(|_| DEFAULT_RELEASES_API.to_string());
@@ -186,7 +186,7 @@ pub async fn check_updates() -> Result<Value, String> {
 
     if let Some(asset) = select_windows_installer(&release, ALLOWED_DOWNLOAD_PREFIX) {
         let available = is_newer_version(current_ver, &asset.latest);
-        return Ok(json!({
+        let payload = json!({
             "checked": true,
             "current": current_ver,
             "latest": asset.latest,
@@ -202,7 +202,11 @@ pub async fn check_updates() -> Result<Value, String> {
             } else {
                 format!("Actualizado a la última versión (v{current_ver})")
             }
-        }));
+        });
+        if available {
+            let _ = app.emit("update:available", &payload);
+        }
+        return Ok(payload);
     }
 
     let up_to_date = latest_raw

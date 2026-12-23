@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { LuminousOrb } from "../command-bar/LuminousOrb";
 import "./updater.css";
 
-interface UpdateInfo {
+export interface UpdateInfo {
   checked: boolean;
   current: string;
   latest: string | null;
@@ -38,24 +38,44 @@ function formatMb(bytes: number): string {
  * prevents interacting with the app until the verified NSIS update downloads and installs.
  * Silently stays out of the way when offline or up to date.
  */
-export function UpdateGate() {
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+export function UpdateGate({ initialUpdate }: { initialUpdate?: UpdateInfo | null } = {}) {
+  const [update, setUpdate] = useState<UpdateInfo | null>(initialUpdate ?? null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (initialUpdate?.available && initialUpdate.url && initialUpdate.name && initialUpdate.sha256) {
+      setUpdate(initialUpdate);
+      setError("");
+    }
+  }, [initialUpdate]);
+
+  useEffect(() => {
     if (!isTauri()) return;
     let active = true;
-    void invoke<UpdateInfo>("check_updates")
-      .then((res) => {
-        if (active && res.available && res.url && res.name && res.sha256) {
-          setUpdate(res);
-        }
-      })
-      .catch(() => {
-        // Offline or unreachable GitHub API: allow normal local usage.
-      });
+    if (initialUpdate === undefined) {
+      void invoke<UpdateInfo>("check_updates")
+        .then((res) => {
+          if (active && res.available && res.url && res.name && res.sha256) {
+            setUpdate(res);
+          }
+        })
+        .catch(() => {
+          // Offline or unreachable GitHub API: allow normal local usage.
+        });
+    }
+
+    let disposeAvailable: (() => void) | undefined;
+    void listen<UpdateInfo>("update:available", (e) => {
+      const res = e.payload;
+      if (active && res?.available && res.url && res.name && res.sha256) {
+        setUpdate(res);
+      }
+    }).then((fn) => {
+      if (active) disposeAvailable = fn;
+      else fn();
+    });
 
     let dispose: (() => void) | undefined;
     void listen<UpdateProgress>("update:progress", (e) => {
@@ -67,9 +87,10 @@ export function UpdateGate() {
 
     return () => {
       active = false;
+      disposeAvailable?.();
       dispose?.();
     };
-  }, []);
+  }, [initialUpdate === undefined]);
 
   if (!update || !update.available) return null;
 

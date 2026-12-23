@@ -2,7 +2,7 @@
 
 Asistente de voz y automatización para Windows desarrollado por **Naiker Codes** ([naiker.codes](https://naiker.codes)) bajo la [Licencia MIT](LICENSE). Combina una barra flotante, transcripción local o remota, rutas locales instantáneas sin IA, contexto acotado del sistema, gestos opcionales con cámara y confirmaciones obligatorias para las acciones que modifican el equipo.
 
-> Proyecto en desarrollo activo (`v0.1.3`). Todas las capacidades, cifras y comparaciones de este documento reflejan únicamente lo verificable en el código actual. No se publican afirmaciones de velocidad de red sin medirlas.
+> Proyecto en desarrollo activo (`v0.1.4`). Todas las capacidades, cifras y comparaciones de este documento reflejan únicamente lo verificable en el código actual. No se publican afirmaciones de velocidad de red sin medirlas.
 
 ![Barra flotante real de AresDive en Windows](docs/images/barra-flotante.png)
 
@@ -16,7 +16,7 @@ Asistente de voz y automatización para Windows desarrollado por **Naiker Codes*
 
 - **Repositorio:** https://github.com/Naiker12/AresDive
 - **Página web / landing:** https://naiker12.github.io/AresDive/
-- **Última release (Windows):** [v0.1.3 en GitHub Releases](https://github.com/Naiker12/AresDive/releases/latest) (instalador NSIS con sidecar independiente `aresdive-brain.exe`, sin necesidad de instalar Python aparte).
+- **Última release (Windows):** [v0.1.4 en GitHub Releases](https://github.com/Naiker12/AresDive/releases/latest) (instalador NSIS con sidecar independiente `aresdive-brain.exe`, sin necesidad de instalar Python aparte).
 - **Sitio del autor:** [naiker.codes](https://naiker.codes)
 - **Seguridad:** [SECURITY.md](SECURITY.md) · **Modelo de amenazas:** [docs/threat-model.md](docs/threat-model.md)
 
@@ -24,7 +24,7 @@ Asistente de voz y automatización para Windows desarrollado por **Naiker Codes*
 
 Comparación basada estrictamente en capacidades verificables en el repositorio de cada proyecto. **No se comparan latencias de red ni de modelo** porque todavía no se han medido en condiciones idénticas.
 
-| Capacidad | AresDive (`v0.1.3`) | Flujo manual / dictado simple | Agente GUI genérico sin capa de política |
+| Capacidad | AresDive (`v0.1.4`) | Flujo manual / dictado simple | Agente GUI genérico sin capa de política |
 |---|---|---|---|
 | Plataforma principal | Windows 10/11 (Tauri + Rust + FastAPI) | Windows | Variable |
 | Licencia | MIT ([LICENSE](LICENSE)) | — | Variable (frecuentemente propietario) |

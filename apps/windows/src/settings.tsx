@@ -41,6 +41,7 @@ import { version } from "../package.json";
 import { FieldDescription } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { appearanceOf, defaults, type Preferences } from "./app/preferences";
+import { UpdateGate, type UpdateInfo } from "./features/updater/UpdateGate";
 import { toast } from "sonner";
 import {
   ProviderCredentials,
@@ -106,13 +107,21 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [updateInfo, setUpdateInfo] = useState("");
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [showUpdateGate, setShowUpdateGate] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const runUpdateCheck = async () => {
     setCheckingUpdates(true);
     setUpdateInfo("");
     try {
-      const res = await invoke<{ message: string }>("check_updates");
-      setUpdateInfo(res.message);
+      const res = await invoke<UpdateInfo>("check_updates");
+      setUpdateInfo(res.message ?? "");
+      if (res.available && res.url && res.name && res.sha256) {
+        setAvailableUpdate(res);
+        setShowUpdateGate(true);
+      } else {
+        setAvailableUpdate(null);
+      }
     } catch (e) {
       setUpdateInfo(String(e));
     } finally {
@@ -1476,6 +1485,11 @@ export function Settings() {
                   >
                     {checkingUpdates ? "Comprobando…" : t("check_updates")}
                   </Button>
+                  {availableUpdate && (
+                    <Button onClick={() => setShowUpdateGate(true)}>
+                      Actualizar a v{availableUpdate.latest}
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => openLink("docs")}>
                     {t("documentation")}
                   </Button>
@@ -1615,6 +1629,9 @@ export function Settings() {
           </Button>
         </footer>
       </div>
+      {showUpdateGate && availableUpdate && (
+        <UpdateGate initialUpdate={availableUpdate} />
+      )}
     </main>
   );
 }
